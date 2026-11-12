@@ -1,0 +1,10 @@
+.venv/
+.deps/
+__pycache__/
+.pytest_cache/
+.env
+*.sqlite*
+*.db*
+*.pem
+*.key
+.uv-cache/

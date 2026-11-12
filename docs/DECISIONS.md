@@ -1,0 +1,80 @@
+# Quyết định thiết kế OpenGuard Kids
+
+Ngày lập: 2026-11-12. Phạm vi: giai đoạn 0, chỉ phân tích và thiết kế. Tài liệu này không phải bằng chứng chức năng đã chạy. Nguồn gốc là [DOCX](requirements/DoAn_UD_QL_SD_PC_TreEm.docx), [MASTER_PROMPT](MASTER_PROMPT.md) và [AGENTS](../AGENTS.md). Các định vị TnRm trong ma trận là bảng n, hàng m của DOCX theo thứ tự XML, tính cả hàng tiêu đề.
+
+## Thẩm quyền và phạm vi
+
+DOCX là nguồn yêu cầu gốc; quyết định đã chốt trong MASTER_PROMPT cụ thể hóa điểm mơ hồ và không được vượt danh mục cấm. Yêu cầu hiện tại của người dùng giới hạn công việc ở bốn tài liệu kế hoạch, ghi đè chỉ dẫn bắt đầu lập trình ở cuối MASTER_PROMPT. Tất cả BẮT BUỘC, NÊN CÓ và CÓ THÌ TỐT được đưa vào lộ trình. Báo cáo học thuật và video được giữ trong danh mục bàn giao cuối, nhưng hoãn ngoài đợt phát triển này, không xóa khỏi yêu cầu.
+
+Trạng thái quyết định: **Đã chốt** = có trong chỉ dẫn; **Chọn ở giai đoạn 0** = lựa chọn kỹ thuật được ghi nhận để triển khai; **Giới hạn nghiệm thu** = không thể bảo đảm tuyệt đối, phải có kết quả thực nghiệm và trình bày khi bảo vệ.
+
+## Các quyết định đã chốt
+
+| ID | Quyết định | Căn cứ và hệ quả |
+|---|---|---|
+| D01 | N = 3 ngày = 72 giờ; hết hạn fail-open | MP XV, AGENTS §4. Chỉ phản hồi server đã xác thực mới gia hạn; tắt mọi giới hạn và lịch sử app/domain khi hết hạn. Không truy thu khoảng fail-open. |
+| D02 | Quota theo trẻ, chung nhiều thiết bị; sử dụng đồng thời cộng dồn | MP V, VI. Hai thiết bị dùng 10 phút tiêu 20 phút. Server giữ chỗ trước khi cấp quyền sử dụng online hoặc offline. |
+| D03 | Asia/Ho_Chi_Minh là timezone mặc định của hồ sơ | UTC khi lưu; ngày quota và báo cáo theo timezone hồ sơ, không theo timezone máy lập trình. |
+| D04 | Bài thử 3 phút khóa tại 180 giây | MP §6.3. 60 giây cuối để lưu bài, không cộng thành 240 giây. Có cấu hình grace-after riêng, mặc định tắt; chỉ đổi nghiệm thu sau xác nhận của giảng viên. |
+| D05 | CSV cho xuất tuần; HTTPS path proxy chỉ một domain lab | MP X, XX. Không xây WFP như tính năng thứ hai bắt buộc; vẫn so sánh WFP trong M2. |
+| D06 | Python 3.11+, FastAPI/Uvicorn, SQLAlchemy 2/Alembic/SQLite WAL, pywin32/psutil, Jinja2/HTMX | Giữ kiến trúc client–server, không thay stack để tránh tích hợp thật. Chọn PySide6 cho tray. |
+| D07 | Đúng bảy trường F3 và chín event type | DOCX §F3. Không đưa clock_tamper, uninstall hoặc ID vận chuyển vào event. Dữ liệu nghiệp vụ tối thiểu để bảng riêng. |
+| D08 | Minh bạch là điều kiện để agent hoạt động | NT1, F5. Không có tray được xác nhận trong phiên được quản lý thì dừng theo dõi, tháo enforcement, phục hồi mạng rồi dừng agent an toàn. Không có phiên thì service chỉ chờ, không thu thập. |
+| D09 | Không thay DNS/proxy/CA/firewall/service trên máy thật khi chưa được cho phép | AGENTS §6. Giai đoạn 0 không thao tác cấu hình OS. Giai đoạn sau thử đặc quyền trong VM được ủy quyền. Không push/deploy tự động. |
+| D10 | Mọi hạng mục được phép đều phải triển khai và kiểm chứng | AGENTS §2, §8. TOTP, nhiệm vụ thưởng giờ, nghỉ mắt, pause, CSV và HTTPS lab đều thuộc phạm vi, không loại để thành MVP. |
+
+## Lựa chọn kỹ thuật ở giai đoạn 0
+
+| ID | Lựa chọn | Lý do và kiểm chứng cần thực hiện |
+|---|---|---|
+| D11 | Monolith FastAPI, một tiến trình Uvicorn và một scheduler nền ở bản lab | Phù hợp SQLite và 3 sinh viên/6 tuần; không cần broker. Outbox DB giữ việc phát WS không bị mất sau commit. Kiểm thử crash/restart; nhiều worker chỉ sau khi có cơ chế coordination tương ứng. |
+| D12 | HMAC-SHA256 theo thiết bị, JSON canonical RFC 8785, key_id và key rotation | Agent không nhận khóa gốc toàn hệ thống. Khóa HMAC cần đọc để ký nên server mã hóa AES-GCM, không thể chỉ hash; access/refresh token chỉ lưu hash. Agent giữ khóa bằng DPAPI và ACL. HMAC không chống được chủ máy đã chiếm SYSTEM; ghi residual risk. |
+| D13 | Lease online 10 giây, xin tiếp sau 5 giây; giữ chỗ chung trong transaction | Lease ngắn hạn giảm khoảng trễ nhưng expiry không phải bằng chứng hoàn trả. Giữ tối đa lease hiện tại và kế tiếp; khi idle sớm đóng và trả phần chưa dùng có chứng cứ. Không grant trùng khi retry. |
+| D14 | Offline grant theo thiết bị, ngày quota và pool; phụ huynh cấp phần dự trữ rõ ràng | Mặc định không dự trữ ngầm toàn quota. UI giải thích phần khả dụng, đã dùng và đang giữ chỗ. Có thể đặt ngân sách cho các ngày giao với cửa sổ 72 giờ, nhưng từng ngày phải giữ chỗ riêng và có nguồn thời gian tin cậy. |
+| D15 | Cộng quota và thưởng được thực hiện trên server một lần, không dựa trên số lần nhận WS | UNIQUE theo business operation; command add_15_minutes chỉ thông báo kết quả transaction đã cấp. Task approval và request approval dùng cùng dịch vụ reward. |
+| D16 | Thời lượng lấy monotonic; ngày quota lấy trusted UTC anchor | Idle tính 0–300 giây, dừng phần sau 300; khóa/sleep dừng ngay. Dùng adapter thời gian phân biệt active elapsed và elapsed gồm sleep. Offline reboot với thời gian không thể chứng minh chuyển safe-open sớm có audit, không tạo entitlement mới. Đây là giới hạn có chủ đích, không thay đổi N cấu hình. |
+| D17 | Policy revision bất biến; receipt và transport tách F3 | Bảng events có đúng bảy cột khai báo; dùng SQLAlchemy Core thay vì thêm ORM id. Không cần API sửa/xóa một event riêng; retention/xóa theo trẻ và thời gian. Receipt atomic với insert event và aggregate, không phụ thuộc khóa chính bổ sung của event. Giữ revision cũ khi còn event/lease tham chiếu; nhận lịch sử hợp lệ không đồng nghĩa cho rollback enforcement. |
+| D18 | Reports total từ usage ledger; top app từ duration foreground; top domain từ số truy vấn DNS | Tránh lấy duration của cả app_start và app_stop để trừ quota hai lần. duration nằm ở app_stop của đoạn foreground; event không phải nguồn cấp quyền tiêu quota. |
+| D19 | Agent bind một child profile và Windows SID; phạm vi lab một phiên tương tác được quản lý | DNS loopback không xác định chắc chắn user/process phát sinh truy vấn. Không quy mọi DNS máy nhiều user thành lịch sử của trẻ. Khi phiên không thuộc SID hoặc có phiên khác gây nhập nhằng, ngừng thu thập/enforcement và báo hạn chế; thử bypass tài khoản khác trong M3. |
+| D20 | Parent pause 2 giờ và unlock override mặc định 15 phút là trạng thái có hạn server ký | Pause bỏ các giới hạn thường và không ghi activity/không trừ quota. Unlock bỏ chặn phiên do lock_now/quota/schedule theo scope rõ ràng, không mở Windows từ xa và không mặc nhiên miễn app/domain rules. Lệnh unlock mới hợp lệ kết thúc lock_now cũ; lock_now mới thắng pause/override cũ. |
+| D21 | Chặn DNS dùng NXDOMAIN kèm giải thích tray; TCP và UDP port 53 | Không giả trang chặn HTTPS của website thật. Proxy lab có trang giải thích riêng vì chỉ giải mã domain được kiểm soát. Fail-open/pause bỏ cả SafeSearch, DoH blocking và enforcement DNS đang sở hữu. |
+| D22 | Xóa toàn bộ hồ sơ có deletion job, fence epoch và tombstone tối thiểu | Agent offline luôn PENDING. Thu hồi quyền API thường ngay; credential deletion-only được phép lấy chỉ thị xóa/ACK, không được upload activity. Chặn hồi sinh dữ liệu trước khi ingest. |
+| D23 | Thời hạn activity và dữ liệu mô tả hành vi tối đa 90 ngày | Job server chạy mỗi giờ; query không hiển thị quá hạn; purge trước upload và khi agent khởi động. Bản backup mã hóa áp retention 90 ngày và tombstone khi restore. OS/browser logs ngoài sản phẩm không được tuyên bố đã xóa. |
+| D24 | Safety allowlist có ưu tiên trong phạm vi loại hành động | Miễn chặn domain không đồng nghĩa miễn khóa phiên hoặc mở browser trên lock screen. Không đụng các cơ chế emergency có sẵn; trường học được parent xác minh, emergency seed xác minh riêng. |
+| D25 | Khung đo SLA tính từ thao tác phụ huynh đến ACK áp dụng có kiểm tra trạng thái thật | Heartbeat 60s vẫn giữ; WS tức thời và poll policy/commands 2s khi WS đứt để có dư địa SLA. Chỉ đo SLA mạng/server khỏe; offline là trạng thái riêng, không gọi là đạt SLA online. |
+| D26 | Không dùng CDN, analytics, external QR hoặc telemetry activity | Static assets đóng gói cùng server; TLS/log có redaction. DNS forwarding chuẩn tới resolver lab phân biệt với export lịch sử giám sát. Không kết luận tuân thủ pháp luật chỉ vì có enrollment. |
+
+## Mâu thuẫn và giới hạn cần theo dõi
+
+| ID | Hai yêu cầu hoặc rủi ro | Cách xử lý và tác động nghiệm thu |
+|---|---|---|
+| C01 | DOCX F1: quota 3 phút và ân hạn 60s có thể hiểu thành 240s | Giữ D04 đã chốt: cửa sổ lưu bài nằm trong 180s. Ma trận giữ cả hai yêu cầu, thử cảnh báo 10/5/1 với quota dài. Nêu diễn giải khi vấn đáp. |
+| C02 | MP XVII xếp lock_now trước fail-open, MP XV yêu cầu dừng khóa sau 72h | lock_now chỉ hợp lệ đến expires_at, tối đa 15 phút và không quá freshness deadline. Lệnh hết hạn bị bỏ trước bước xếp ưu tiên. Không giữ lock_now cũ qua 72h; chỉ lệnh server mới đã xác thực mới làm mới freshness. Thử pending/replayed command tại ranh giới 72h. |
+| C03 | DOCX 50 miền, phụ lục cộng thành 60; “chặn ≥95%” không thể có nghĩa chặn cả giáo dục | Giữ 50 ca chính (20/10/8/7/5) + 10 bổ sung (5 DoH/5 mô phỏng). Báo tỷ lệ đúng tổng ≥48/50, block recall ≥95% trên tập expected-block, false positive 0/20 giáo dục. Không lấy accuracy thay recall. Không loại các hàng phụ lục. |
+| C04 | Không có trusted clock qua mọi reboot/tắt máy/RTC giả | D16 safe-open khi không thể chứng minh freshness, audit technical; không cấp lại quota, không tuyên bố chống tuyệt đối. Test live monotonic đủ 72h và test reboot bất định tách riêng. |
+| C05 | Quota toàn cục + nhiều thiết bị offline + không overspend | Escrow giữ chỗ trước, không trả chỉ vì timeout. Đổi policy/giảm quota không thu hồi ngay khoản offline đã cấp. UI báo pending device; stop cấp thêm, revoke và chờ ACK. Không hứa SLA 60s cho máy offline. |
+| C06 | Xóa đồng thời server/agent nhưng agent hoàn toàn offline | Server purge ngay, PENDING đến local ACK. Không báo “hoàn tất” nếu máy không thể liên lạc; tombstone chặn restore/resync. Không giới hạn chờ bằng cách tự ghi ACK. |
+| C07 | F3 bảy trường/chín type so với clock alert, uninstall, receipts, audit IP | D17 và bảng nghiệp vụ/security riêng; child-facing audit che IP/secret nhưng giữ cùng sự kiện thay đổi luật. Schema test cấm extra field trên DB lẫn API. |
+| C08 | NT1 tray phải luôn hiển thị vs Service Recovery và Windows hidden icon area | Không thể bảo đảm pixel tray luôn nhìn thấy nếu người dùng đổi shell. Có startup window, icon đăng ký, heartbeat IPC và hướng dẫn pin icon. Mất shell/tray thì dừng; SCM không tự tái kích hoạt theo dõi khi chưa xác nhận tray. Đây là giới hạn cần demo thật, không chỉ kiểm tra process tồn tại. |
+| C09 | Khóa Windows vs NT6 và nút xin giờ | Không triển khai Credential Provider, thu mật khẩu Windows hoặc UI trên secure desktop. Giải thích miễn lọc mạng khác quyền truy cập màn hình khóa. Có yêu cầu trước khóa, parent xử lý khi khóa và đăng nhập Windows bình thường sau unlock. |
+| C10 | Kill process/DNS port 53 có thể ảnh hưởng máy hoặc dịch vụ hệ thống | Chỉ PID thuộc SID được quản lý, kiểm tra PID reuse/file hash, safety list; inventory port và adapter IPv4/IPv6/VPN trước cài. Không tranh cổng, không kill DNS khác. Lưu cấu hình gốc, rollback các thay đổi do OGK sở hữu. |
+| C11 | DoH/DoT/VPN/IP/USB/admin có thể bypass | Dùng Standard User, browser policy và firewall được duyệt; thực nghiệm toàn bộ 9 kỹ thuật M3. Nêu giới hạn DNS không chặn được mọi kênh, không hạ bảo mật Windows/TLS. |
+| C12 | TLS path filtering cần xem đường dẫn trong khi cấm lưu URL/nội dung | Xử lý path tạm thời trong memory cho duy nhất domain lab, không log path/query/header/body. Domain ngoài phạm vi không giải mã. CA tạo/gỡ có ủy quyền, test rò rỉ dữ liệu vào log/trace. |
+| C13 | Event 90 ngày vs retry lâu hơn, tombstone/revoke phải bền | Receipt và high-watermark không chứa activity, thời hạn riêng tối thiểu theo lifecycle; event quá 90 ngày bị từ chối, không hồi sinh. Tombstone pseudonymous tồn tại đến mọi thiết bị ACK và backup hết hạn; device mất vĩnh viễn giữ tối thiểu fence, UI vẫn pending. |
+| C14 | Sáu tuần, ba sinh viên, tất cả bonus, VM hai OS và hai thiết bị | Chia cổng acceptance nhỏ; làm spike rủi ro sớm. Ước lượng không phải cam kết hoàn thành; nếu thiếu VM/thời gian thì BLOCKED/NOT TESTED, không hạ scope hay bịa PASS. |
+| C15 | DOCX nhắc D1 nhưng không có mục định nghĩa D1; thiếu số mục 3/7 | Giữ cấu trúc tài liệu gốc, không suy diễn có trang bị thiếu. D1 dùng checklist MP XXX. Báo cáo 20–30 trang và video 5–7 phút hoãn theo người dùng/MP I, vẫn giữ requirement. |
+| C16 | Game website cần quota nhóm nhưng DNS không biết thời lượng tab | Quota nhóm ứng dụng đo foreground executable; web games chỉ kiểm tra số dư nhóm khi quyết định DNS. Nếu muốn tính browser vào trò chơi, parent phải phân loại toàn executable và biết ảnh hưởng. Không suy thời gian trang từ DNS; cache/kết nối đang mở có thể tiếp tục. Test giới hạn và ghi báo cáo. |
+| C17 | Đổi quota giảm xuống thấp hơn đã tiêu/đã giữ chỗ | Giữ lịch sử grant hợp lệ; số dư cấp mới = max(0, entitlement hiện tại − consumed − outstanding). Hiển thị excess do giảm chính sách, không ghi số âm hoặc sửa lịch sử. Revoke online + ACK, không tự thu hồi escrow offline. |
+| C18 | Thu hồi token/xóa profile cần vẫn giao được lệnh xóa | Kênh deletion-only theo D22 kiểm tra fingerprint/device credential hash thu hồi chỉ cho endpoint control, TTL/retention theo job. Không cho refresh/access thông thường; xóa credential cuối sau ACK/retention được quy định. |
+| C19 | Cấm screen capture trong sản phẩm vs ảnh Wireshark/kết quả test bắt buộc | Agent không có capture API. Minh chứng thủ công do nhóm tạo trên VM giả lập được ủy quyền, không dữ liệu trẻ thật; không tạo video/báo cáo cuối ở đợt này. |
+| C20 | Mất tray/agent crash trong lúc DNS trỏ loopback có thể làm hỏng mạng | Installer ghi recovery manifest; SCM restart chỉ phục hồi mạng/chờ UI. Watchdog minh bạch và rollback, fail-open network test bắt buộc. Không hứa phục hồi tức thời nếu OS/service controller hỏng. |
+
+## Căn cứ kỹ thuật kiểm tra trong giai đoạn 0
+
+Các nguồn ngoài chỉ kiểm tra tính khả thi, không thay yêu cầu đồ án:
+
+- Microsoft xác định `LockWorkStation` cần interactive desktop và lời gọi thành công chưa chứng minh đã khóa. Thiết kế dùng tray/session adapter, kiểm tra WTS state trước ACK: [Microsoft LockWorkStation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-lockworkstation).
+- SQLite chỉ có một write transaction đồng thời; `BEGIN IMMEDIATE` có thể trả SQLITE_BUSY. Thiết kế dùng transaction ngắn, bounded retry và idempotency, không dựa vào WAL như khóa nghiệp vụ: [SQLite transactions](https://www.sqlite.org/lang_transaction.html).
+- Chữ ký policy dùng canonical serialization thống nhất và test vector hai phía: [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785.html).
+
+Nhận định pháp lý trong DOCX được giữ dưới dạng mục tiêu LO5/consent, chưa phải ý kiến xác nhận tuân thủ pháp luật hiện hành. Trước test trên người thật hoặc triển khai ngoài lab, cần rà soát pháp lý/đồng ý phù hợp; không thực hiện việc đó ở giai đoạn 0.
