@@ -191,3 +191,15 @@ Ngày lập: 2026-11-12. Phạm vi gồm toàn bộ DOCX gốc, các bổ sung M
 | T9 | Phụ lục 60 mục | DATA01, F204–F208, BAN06 |
 
 Các đoạn ngoài bảng LO1–6, danh mục cấm, sơ đồ kiến trúc, vòng đời/enrollment/heartbeat/WS/offline, F3, F4 và quy định dữ liệu thử đều có hàng riêng phía trên. Không đánh dấu hoàn thành sản phẩm dựa trên việc đã lập ma trận.
+
+
+
+## Bằng chứng runtime backend nền tảng ngày 2026-11-13
+
+| Yêu cầu | Bằng chứng kiểm thử | Phạm vi |
+|---|---|---|
+| ARC03, DEL02 | [Foundation](../tests/test_foundation.py), [TLS loopback](../tests/test_tls_integration.py) | SQLite WAL/FK/check, migration, seed và login demo, CA/hostname, TLS tối thiểu. Bàn giao cài sạch ở P14 |
+| NET01, F401, F505 | [Policy và thiết bị](../tests/test_policy_device_integration.py) | Một code chỉ một người thắng, timeout/attempt, nhiều thiết bị, ownership, refresh rotation/replay/revoke |
+| F403, F404 | [Policy và thiết bị](../tests/test_policy_device_integration.py), [Foundation](../tests/test_foundation.py) | Revision/ETag, outbox và audit, canonical JSON/MAC, rollback/sai thiết bị, key rotation, ẩn IP child-view. SLA và agent cache thuộc các phase sau |
+| F501–F503, F507 | [Auth](../tests/test_auth_integration.py), [Policy và thiết bị](../tests/test_policy_device_integration.py) | Argon2id/lockout/IP rate, CSRF/rotation/expiry, TOTP/recovery, roles và truy vấn cách ly. QR UI và SID/tray chưa nghiệm thu |
+| F504, F506 | [TLS loopback](../tests/test_tls_integration.py), [Foundation](../tests/test_foundation.py), [Policy và thiết bị](../tests/test_policy_device_integration.py) | CA/hostname, AES-GCM/AAD và hash credential. Pinning và DPAPI cần agent Windows |

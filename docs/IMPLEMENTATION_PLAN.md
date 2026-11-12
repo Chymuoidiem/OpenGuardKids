@@ -2,6 +2,10 @@
 
 Ngày lập: 2026-11-12. Đây là thiết kế giai đoạn 0 cho toàn bộ sản phẩm được phép trong DOCX và MASTER_PROMPT. Chưa có feature code, migration, service hoặc test runtime được thực hiện. Bắt đầu triển khai chỉ sau prompt tiếp theo. [Ma trận](REQUIREMENTS_MATRIX.md) giữ mọi yêu cầu và mức gốc; [quyết định](DECISIONS.md) ghi diễn giải/mâu thuẫn; [tiến độ](PROGRESS.md) ghi bằng chứng thực tế.
 
+## Trạng thái triển khai ngày 2026-11-13
+
+Lượt backend nền tảng đã thực hiện P01 backend, phần server của P02 và phần Policy API/versioning/xác minh của P04 theo yêu cầu. P03 vẫn là dependency tiếp theo cho quota và grants. P04 còn giao nhận outbox, heartbeat/WS/commands, fallback polling và nghiệm thu SLA. P07 còn SID/tray, pinning và DPAPI. Xem [kết quả thực tế](PROGRESS.md), [API](API.md) và [giao thức policy](POLICY_PROTOCOL.md).
+
 ## 1. Phạm vi và điều kiện hoàn thành
 
 Giữ Python 3.11+, FastAPI/Uvicorn, SQLite WAL, SQLAlchemy 2/Alembic, Windows Service pywin32, psutil, DNS proxy local, HTTPS, dashboard responsive Jinja2/HTMX và tray PySide6. Sản phẩm phục vụ Windows 10/11 x64, Standard User cho trẻ, server LAN hoặc VPS lab do nhóm quản lý.

@@ -1,6 +1,41 @@
 # Tiến độ OpenGuard Kids
 
-Ngày cập nhật: 2026-11-12. Giai đoạn hiện tại: **P00 — hoàn tất phân tích và thiết kế**. Phạm vi công việc chỉ là bốn tài liệu kế hoạch. Chưa bắt đầu P01 hoặc lập trình tính năng. Chưa có chức năng nào được nghiệm thu PASS.
+Ngày cập nhật: 2026-11-13. Giai đoạn hiện tại: **Backend nền tảng**. Phạm vi lượt này gồm phần backend của P01, P02 và Policy API/versioning/xác minh của P04 theo yêu cầu.
+
+## Đã triển khai trong lượt này
+
+- FastAPI, SQLAlchemy 2, SQLite file-backed và Alembic. Migration `0001` tạo schema nền tảng với khóa ngoại, constraints, indexes và bảng `events` đúng bảy cột. SQLite bật WAL, foreign keys, secure delete và busy timeout.
+- Đăng nhập Argon2id, khóa tài khoản 15 phút sau 5 lần sai, rate limit, cookie Secure/HttpOnly/SameSite=Lax, CSRF kèm kiểm Origin, rotation và logout phía server. TOTP có xác minh trước khi bật, chống phát lại, mã khôi phục dùng một lần và xác thực lại để tắt.
+- Truy vấn hồ sơ và thiết bị theo quyền sở hữu. Parent quản lý hồ sơ và thu hồi credential. Child-view 30 phút chỉ đọc hồ sơ được gán. Admin không được cấp quyền đọc dữ liệu gia đình mặc định.
+- Ghép đôi 8 ký tự trong 10 phút, dùng một lần, giới hạn 5 lần thử theo mã, ghi phiên bản thông báo đồng ý và tạo thiết bị trong một transaction. Access token 15 phút, refresh token 30 ngày xoay vòng, phát lại refresh token thu hồi cả họ credential. Credential chỉ lưu hash.
+- Policy immutable revision, ETag/If-Match, lịch sử, idempotency, audit và outbox nguyên tử. HMAC riêng từng thiết bị trên RFC 8785 canonical JSON, khóa mã hóa AES-GCM, verifier chống sửa payload, sai scope và rollback. Thiết bị xác nhận áp dụng bằng version và digest, có giao thức chuẩn bị/kích hoạt khóa mới.
+- Seed demo idempotent với `demo.parent`, hai hồ sơ giả và policy ban đầu. Mật khẩu do người chạy nhập. Uvicorn có entry point HTTPS TLS 1.2+.
+
+## File và kiểm chứng backend
+
+| File | Nội dung |
+|---|---|
+| `pyproject.toml`, `uv.lock`, `.gitignore` | Dependency khóa phiên bản, pytest và bỏ qua file runtime cục bộ |
+| `alembic.ini`, `server/migrations/`, `server/app/models.py` | Schema, migration, WAL và trigger bất biến |
+| `server/app/`, `server/seed/` | API, security, verifier, HTTPS và seed |
+| `tests/` | Unit test và integration test qua FastAPI, SQLite thực và TLS loopback |
+| `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/POLICY_PROTOCOL.md` | Kiến trúc, hướng dẫn chạy/demo và contract đang dùng |
+| `docs/IMPLEMENTATION_PLAN.md`, `docs/DECISIONS.md`, `docs/REQUIREMENTS_MATRIX.md`, `docs/PROGRESS.md` | Trạng thái, quyết định và bằng chứng |
+
+- Windows, Python 3.14.3. `python -m pytest -q -o faulthandler_timeout=25` kết quả **21 passed in 10.89s** khi chạy lại trực tiếp tại Bright. Suite bao phủ upgrade/downgrade/upgrade, Alembic check, seed chạy lặp và đăng nhập demo, CSRF/Origin/expiry/lockout/MFA, ownership/RBAC, ghép đôi cạnh tranh, refresh/thu hồi, ETag tranh chấp, MAC/rollback/rotation, audit và TLS loopback với CA/hostname đúng và sai.
+- Windows sandbox chặn loopback mà asyncio dùng để tạo event loop. Suite chạy với quyền loopback và tạo chứng chỉ thử tạm, không cài CA vào Windows. Lần chạy đầu phát hiện fixture thử refresh hết hạn lại dùng phiên parent đã hết hạn, đã sửa fixture để tạo credential trước khi dịch đồng hồ.
+- Bright là thư mục dự án chỉ định và chưa có `.git`. Ba nguồn gốc được xác minh SHA-256.
+
+## Phạm vi xác minh và bước tiếp theo
+
+- P01 đã qua kiểm tra backend. P02 đã có identity backend, revocation phía server, xác thực lại và TLS. SID/tray challenge, pinning và DPAPI cần agent Windows ở P07. UI QR TOTP dùng provisioning URI do API cấp, thuộc P11.
+- P04 mới có policy revision/ETag, HMAC, ACK và outbox lưu trong DB. Giao nhận outbox, heartbeat, WS/commands, fallback polling và SLA chưa được nghiệm thu. ACK ghi trạng thái thiết bị báo về.
+- Policy có cấu trúc freshness fail-open 72 giờ, offline grant refs và danh sách miễn chặn. Nguồn grant, anchor offline và ngoại lệ enforcement sẽ tích hợp ở các phase tương ứng. API revoke vô hiệu credential phía server. Lệnh dừng/xóa phía agent, retention và cleanup thực hiện ở P12.
+- Bước tiếp theo theo dependency là P03 quota ledger, entitlement, lease và escrow đa thiết bị. Các hạng mục còn lại theo kế hoạch và ma trận.
+
+## Mốc P00
+
+Ngày cập nhật P00: 2026-11-12. Giai đoạn **P00 — hoàn tất phân tích và thiết kế**. Phạm vi khi đó là bốn tài liệu kế hoạch.
 
 ## Đã hoàn thành trong P00
 
@@ -49,7 +84,7 @@ Kiểm tra cấu trúc Markdown, link tương đối, ID yêu cầu/phase/test, 
 
 ## Công việc còn lại và điểm cần kiểm chứng
 
-P01–P14 đều **NOT STARTED**. Chưa tạo ARCHITECTURE/API/POLICY_PROTOCOL/TEST_PLAN/PRIVACY/THREATMODEL/AI_USAGE/README vì thuộc các phase triển khai sau. Chưa thử VM, cài service, đổi DNS/proxy/CA/firewall, pairing, TLS, workload hoặc benchmark.
+Tại mốc P00, P01–P14 đều **NOT STARTED**. Chưa tạo ARCHITECTURE/API/POLICY_PROTOCOL/TEST_PLAN/PRIVACY/THREATMODEL/AI_USAGE/README vì thuộc các phase triển khai sau. Chưa thử VM, cài service, đổi DNS/proxy/CA/firewall, pairing, TLS, workload hoặc benchmark.
 
 Các rủi ro đáng chú ý: 72h qua reboot/RTC không tin cậy; tray visibility trong Windows shell; DNS cấp máy không xác định user/tab; không hoàn escrow offline khi chưa có chứng cứ; policy giảm quota không thu hồi tức thì máy offline; xóa offline phải pending; bypass DoH/DoT/VPN/admin/USB; khối lượng toàn bộ scope trong sáu tuần. Xem C01–C20 để biết cách xử lý và tác động nghiệm thu, không bỏ yêu cầu.
 
@@ -65,4 +100,5 @@ Kiểm tra tự động bằng Python bundled trên bốn bản Markdown: không
 
 ## Bước tiếp theo
 
-**Dừng sau P00, chờ prompt triển khai tiếp theo.** Khi được yêu cầu, bắt đầu P01: scaffold và dependency lock, DB/migration/seed contract, config/schema tests; chưa tự chuyển sang P02. Trước bất kỳ thay đổi OS đặc quyền, xác nhận môi trường VM được ủy quyền theo AGENTS. Mỗi phase cập nhật file thay đổi, test commands/actual results, matrix evidence và quyết định mới.
+Bước tiếp theo được ghi nhận ở cuối P00 là P01: scaffold và dependency lock, DB/migration/seed contract, config/schema tests; chưa tự chuyển sang P02. Trước bất kỳ thay đổi OS đặc quyền, xác nhận môi trường VM được ủy quyền theo AGENTS. Mỗi phase cập nhật file thay đổi, test commands/actual results, matrix evidence và quyết định mới.
+

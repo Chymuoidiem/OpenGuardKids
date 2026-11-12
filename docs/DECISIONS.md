@@ -78,3 +78,12 @@ Các nguồn ngoài chỉ kiểm tra tính khả thi, không thay yêu cầu đ�
 - Chữ ký policy dùng canonical serialization thống nhất và test vector hai phía: [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785.html).
 
 Nhận định pháp lý trong DOCX được giữ dưới dạng mục tiêu LO5/consent, chưa phải ý kiến xác nhận tuân thủ pháp luật hiện hành. Trước test trên người thật hoặc triển khai ngoài lab, cần rà soát pháp lý/đồng ý phù hợp; không thực hiện việc đó ở giai đoạn 0.
+
+
+
+## Quyết định khi triển khai backend nền tảng
+
+- D27 — Enrollment dùng chứng minh preimage của định danh cài đặt ngẫu nhiên 32 byte qua TLS, không thu serial phần cứng. Scope parent/child được lấy từ bản ghi mã. SID/tray challenge thuộc P07.
+- D28 — Phiên child-view do parent mở có scope một trẻ trong 30 phút và thay thế phiên parent hiện tại. Thu hồi thiết bị trong lượt backend vô hiệu credential và ghi outbox. Cleanup sau thu hồi thuộc vòng đời agent.
+- D29 — Xoay khóa policy qua hai bước prepare và activate của thiết bị đã xác thực, để client có thể lưu khóa mới trước khi server chuyển sang ký. Cửa sổ khóa cũ theo thời hạn freshness 72 giờ.
+- D30 — Profile timezone đồng bộ với policy revision. Đổi timezone qua PUT policy có If-Match để config mà server và thiết bị đọc có cùng version.
