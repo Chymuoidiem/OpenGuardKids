@@ -6,10 +6,21 @@ OpenGuard Kids giúp phụ huynh quản lý thời gian sử dụng máy tính, 
 
 - Python 3.11 trở lên và `uv`.
 - PowerShell và trình duyệt web.
-- Chạy các lệnh từ thư mục gốc chứa `pyproject.toml` và `alembic.ini`. Với bản Bright trên máy hiện tại:
+
+## Tải mã nguồn
+
+Nếu dùng Git, mở PowerShell tại thư mục bạn muốn lưu dự án rồi chạy:
 
 ```powershell
-Set-Location -LiteralPath 'E:\2026-2027\Học kỳ 1\Computer Network\project\OpenGuardKids\Bright'
+git clone https://github.com/Chymuoidiem/OpenGuardKids.git
+Set-Location -LiteralPath '.\OpenGuardKids'
+```
+
+Nếu đã tải ZIP, giải nén rồi mở PowerShell ngay trong thư mục chứa `pyproject.toml` và `alembic.ini`. Chạy các lệnh dưới đây từ thư mục đó. Nếu repo để riêng tư, tài khoản GitHub của bạn cần quyền truy cập để tải mã.
+
+## Cài dependency
+
+```powershell
 python --version
 uv --version
 uv sync --locked --no-install-project
