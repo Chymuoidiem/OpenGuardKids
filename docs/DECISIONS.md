@@ -87,3 +87,33 @@ Nhận định pháp lý trong DOCX được giữ dưới dạng mục tiêu LO
 - D28 — Phiên child-view do parent mở có scope một trẻ trong 30 phút và thay thế phiên parent hiện tại. Thu hồi thiết bị trong lượt backend vô hiệu credential và ghi outbox. Cleanup sau thu hồi thuộc vòng đời agent.
 - D29 — Xoay khóa policy qua hai bước prepare và activate của thiết bị đã xác thực, để client có thể lưu khóa mới trước khi server chuyển sang ký. Cửa sổ khóa cũ theo thời hạn freshness 72 giờ.
 - D30 — Profile timezone đồng bộ với policy revision. Đổi timezone qua PUT policy có If-Match để config mà server và thiết bị đọc có cùng version.
+
+## Quyết định khi triển khai Windows Agent
+
+- D31 — Một SID Standard User và console vật lý/VM trên mỗi lần cài. SCM LocalSystem khởi chạy Tray bằng WTS user token; pywin32 + Tcl/Tk hiển thị giao diện. Chỉ phát lease khi loop GUI phản hồi và shell nhận icon; chấp nhận rủi ro can thiệp từ cùng tài khoản, fail-open khi mất lease.
+- D32 — WSS chỉ báo có thay đổi; control và ACK thật đi qua HTTPS đã pin. Boot ID/sequence chống heartbeat lặp theo phiên chạy; nonce/scope qua TLS đã pin là bằng chứng freshness. Khi restart hoặc mất mốc monotonic, chờ heartbeat mới, không giả định đồng hồ RTC đáng tin cậy.
+- D33 — SQLite ProgramData giữ state và payload event ở dạng DPAPI user scope (LocalSystem), ACL chỉ SYSTEM/Administrators. Xoay SPKI do quản trị viên cài 2 pin qua kênh đã xác minh, giữ overlap rồi bỏ pin cũ.
+- D34 — Lệnh khóa chỉ xác nhận applied khi WTS báo phiên đã khóa; thời gian giữ lệnh bị giới hạn bởi TTL và freshness. Gỡ khóa ghi cửa sổ mặc định 15 phút cho OGK và không đụng Credential Provider. Credit add15 áp dụng đúng một lần ở hồ sơ; P03 sẽ đưa credit vào số dư/quota và không tự mở lịch.
+
+
+## Quyết định khi hoàn thiện F1 (2026-11-13)
+
+- D35 — Quota ledger dùng account child/day/pool, SQLite BEGIN IMMEDIATE, grant ký riêng purpose, cumulative receipt/sequence và seal bền trước close. Không hoàn R do timeout; quota giảm có thể nhỏ hơn C+R của escrow đã cấp, available clamp 0. Credit P07 được backfill idempotent vào account khi cần.
+- D36 — Common và group có cumulative/credit lẻ riêng trong cùng lease nhiều pool. Không tính common hai lần khi foreground đổi nhóm giữa một giây. Dư prepaid giữ trong RAM khi idle/chuyển nhóm; crash giữ charge bảo thủ ≤1s cho common và ≤1s mỗi group đang có prepaid. Server không suy usage từ event F3 để tránh trừ lần hai.
+- D37 — Counter/deadline chạy riêng với HTTP; active elapsed high-resolution monotonic và Windows unbiased precise, freshness elapsed gồm sleep. Nạp unbiased precise qua API-set vì Windows build thử không export trực tiếp từ Kernel32. Không dùng wall-clock Windows để cộng ngày quota.
+- D38 — F1 UI tại /f1 chỉ hoàn thiện thao tác thời gian, lịch, nhóm, offline budgets, task/reward và pause. Không đánh dấu dashboard P11 toàn bộ hoặc F2 đã xong. Adapter dừng nhóm chỉ phục vụ hết quota nhóm; không triển khai allow/blocklist F2.
+- D39 — Warning claim online scope child/day/version/threshold, checkpoint local offline. Không hứa dedup hiển thị xuyên hai máy đang chia cắt mạng. SLA khóa thật/accuracy một giờ thực phải nghiệm thu VM; unit fake clock, API TLS hay lệnh dispatch chưa chứng minh WTS locked.
+
+
+## Quyết định triển khai F2
+
+- D41 — App rule có SHA-256 chỉ khớp hash, hỗ trợ đổi tên. Trong cùng độ ưu tiên, block thắng. Khi hash chưa xác minh và có rule hash, agent đợi để tránh chặn nhầm một hash được cho phép. Process ứng viên giới hạn theo phiên console, SID và ổ cố định.
+- D42 — DNS đi qua resolver do lab cấu hình. Quy tắc được xét trước cache DNS. Group game web dùng số dư F1 để kiểm tra tại thời điểm DNS; DNS không tính thời gian tab. Giá trị truyền vào event là registrable domain theo Public Suffix List.
+- D43 — Lab HTTPS chỉ nhận CONNECT đúng hostname đã khai báo, kiểm SNI và CA origin, chuyển tiếp GET/HEAD của hai đường dẫn cho phép thử. Yêu cầu browser thử nghiệm dùng cấu hình proxy giới hạn theo hostname. Cơ chế khôi phục DNS/Chrome/Edge là manifest lab có ACL và gọi khi RemoveService.
+
+## Task 5
+
+- Báo cáo ghép ngày theo múi giờ hồ sơ. Tổng sử dụng theo quota chung đã đối soát. Mỗi thiết bị/ngày có một giới hạn quy gán thời lượng cho app dựa trên lease đã chấp nhận.
+- Xóa toàn bộ hồ sơ dùng HMAC fingerprint làm tombstone. Proof cài đặt dùng được riêng cho kiểm tra và ACK xóa, kể cả khi token thường đã thu hồi. Phụ huynh chỉ thấy số thứ tự thiết bị và mốc ACK.
+- Trình duyệt child-view tái sử dụng phiên scoped 30 phút. Trẻ gửi yêu cầu qua API của hồ sơ. Chấp thuận xin thêm giờ cấp 15 phút một lần qua ledger cũ.
+- Giữ quy trình lab đã có cho proxy và chứng chỉ được cài thủ công. Installer khôi phục DNS/DoH đã quản lý. Administrator có đường phục hồi gỡ offline và phải thu hồi thiết bị từ dashboard khi server hoạt động trở lại.

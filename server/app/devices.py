@@ -7,7 +7,7 @@ from fastapi import APIRouter, Query, Request
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from .auth import use_capability
+from .auth import use_capability, verify_login
 from .db import transaction
 from .http import (
     ApiError, active_device, audit, browser, device_query, engine, missing, now,
@@ -16,7 +16,7 @@ from .http import (
 from .models import Child, Device, DeviceCredential, DevicePolicyKey, Enrollment, Outbox
 from .schemas import (
     Capability, DeviceTokens, DeviceViewResponse, EnrollmentCode, EnrollmentResult,
-    EnrollComplete, EnrollCreate, PolicyKey, Refresh, utc_text,
+    EnrollComplete, EnrollCreate, PolicyKey, Refresh, UninstallLogin, utc_text,
 )
 from .security import ALPHABET, decrypt, digest, encode, encrypt, keyed_hash, new_id, secret_hash, token
 
@@ -95,20 +95,43 @@ def revoke(device_id: UUID, body: Capability, request: Request):
             return serialize_device(device)
         timestamp = now(request)
         use_capability(db, actor, body.reauth_token, "device-revoke", timestamp)
+        revoke_device(db, request, actor.user.id, device, timestamp)
+        return serialize_device(device)
+
+
+def revoke_device(db, request, actor_id, device, timestamp, *, action="device.revoked"):
+    previous = device.status
+    if previous != "revoked":
         device.status = "revoked"
         device.credential_epoch += 1
         db.execute(update(DeviceCredential).where(
-            DeviceCredential.device_id == device.id, DeviceCredential.revoked_at.is_(None),
-        ).values(revoked_at=timestamp))
+            DeviceCredential.device_id == device.id,
+            DeviceCredential.revoked_at.is_(None)).values(revoked_at=timestamp))
         db.execute(update(DevicePolicyKey).where(
             DevicePolicyKey.device_id == device.id,
-            DevicePolicyKey.retire_at.is_(None) | (DevicePolicyKey.retire_at > timestamp),
+            DevicePolicyKey.retire_at.is_(None) | (DevicePolicyKey.retire_at > timestamp)
         ).values(retire_at=timestamp))
-        audit(db, request, actor.user.id, "device.revoked", device.id, child_id=device.child_id,
-              old={"status": "active"}, new={"status": "revoked"})
-        db.add(Outbox(id=new_id(), topic="device.revoked", target=device.id, payload={},
-                      created_at=timestamp))
-        return serialize_device(device)
+        db.add(Outbox(id=new_id(), topic="device.revoked", target=device.id, payload={}, created_at=timestamp))
+    audit(db, request, actor_id, action, device.id, child_id=device.child_id,
+          old={"status": previous}, new={"status": "revoked"})
+
+
+def authorize_local_removal(db, request, user, proof, stamp):
+    if user.role != "parent":
+        return None
+    device = db.scalar(select(Device).join(Child, Child.id == Device.child_id).where(
+        Device.installation_fingerprint_hash == digest(bytes.fromhex(proof)),
+        Child.parent_id == user.id, Child.lifecycle == "active"))
+    if device:
+        revoke_device(db, request, user.id, device, stamp, action="device.uninstall_authorized")
+        return {"authorized": True}
+
+
+@router.post("/devices/authorize-uninstall")
+def authorize_uninstall(body: UninstallLogin, request: Request):
+    if "origin" in request.headers or "cookie" in request.headers:
+        raise unauthorized()
+    return verify_login(body, request, uninstall_proof=body.installation_proof)
 
 
 @router.post("/enroll/create", status_code=201, response_model=EnrollmentCode)
@@ -149,7 +172,11 @@ def enroll_complete(body: EnrollComplete, request: Request):
             installation_exists = db.scalar(select(Device.id).where(
                 Device.installation_fingerprint_hash == body.installation_id_hash,
             ))
-            if valid_proof and not installation_exists:
+            from .privacy import proof_hash
+            from .privacy_models import DeletionTarget
+            deleted_installation = db.get(DeletionTarget, proof_hash(
+                settings(request).master_key, body.installation_id_hash))
+            if valid_proof and not installation_exists and deleted_installation is None:
                 device = Device(id=new_id(), child_id=record.child_id, enrolled_at=timestamp,
                                 installation_fingerprint_hash=body.installation_id_hash)
                 db.add(device)

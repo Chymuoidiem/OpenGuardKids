@@ -1,0 +1,34 @@
+{
+  "date": "2026-11-13",
+  "hypervisor": "Oracle VirtualBox 7.2.22r175245",
+  "vm_names": [
+    "OGK-F1-A",
+    "OGK-F1-B"
+  ],
+  "snapshot": "empty-before-windows",
+  "windows_guest_ready": false,
+  "backend_host_tls_http_status": 200,
+  "regression": {
+    "pass": 56,
+    "fail": 0,
+    "skipped": 0,
+    "seconds": 191.352
+  },
+  "e2e": {
+    "W-F1-01": "BLOCKED",
+    "W-F1-02": "BLOCKED",
+    "W-F1-03": "BLOCKED",
+    "W-F1-04": "BLOCKED",
+    "W-F1-05": "BLOCKED",
+    "W-F1-06": "BLOCKED",
+    "W-F1-07": "BLOCKED"
+  },
+  "reason": "Windows setup pending; no usable guest console or installed agent when recorded",
+  "vm_pass": 0,
+  "vm_fail": 0,
+  "measurements": {
+    "dispatch_180s": "NOT TESTED",
+    "wts_lock": "NOT TESTED",
+    "active_1h": "NOT TESTED"
+  }
+}

@@ -1,0 +1,162 @@
+"""Windows foreground/idle adapters. No keys, titles, paths or content are logged."""
+import ctypes
+from concurrent.futures import ThreadPoolExecutor
+from ctypes import wintypes
+import os
+from pathlib import Path
+import time
+
+import psutil
+import pywintypes
+import win32api
+import win32con
+import win32gui
+import win32process
+import win32security
+import win32ts
+from .ipc import managed_handle
+from .executable import file_identity, hash_file
+from .filter_policy import SAFETY_APPS
+
+_realtime = ctypes.WinDLL("api-ms-win-core-realtime-l1-1-2.dll", winmode=0x00000800)
+_unbiased_precise = _realtime.QueryUnbiasedInterruptTimePrecise
+_unbiased_precise.argtypes = [ctypes.POINTER(ctypes.c_ulonglong)]
+_unbiased_precise.restype = None
+
+
+_query_image = ctypes.WinDLL("kernel32", use_last_error=True).QueryFullProcessImageNameW
+_query_image.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+_query_image.restype = wintypes.BOOL
+
+
+def image_path(handle):
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = wintypes.DWORD(len(buffer))
+    if not _query_image(int(handle), 0, buffer, ctypes.byref(length)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return Path(buffer.value)
+
+
+class LastInput(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+
+def elapsed_clock():
+    # Includes suspend/hibernate, so policy freshness cannot be extended by sleep.
+    function = ctypes.windll.kernel32.GetTickCount64
+    function.restype = ctypes.c_ulonglong
+    return function() / 1000
+
+
+def awake_clock():
+    value = ctypes.c_ulonglong()
+    # The tick-based variant quantizes each sample up to ~15.6ms. The precise
+    # Windows 10+ API avoids accumulating that quantization in usage accounting.
+    _unbiased_precise(ctypes.byref(value))
+    return value.value / 10_000_000
+
+
+def tray_sample():
+    value = LastInput(ctypes.sizeof(LastInput), 0)
+    if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(value)):
+        raise ctypes.WinError()
+    _, pid = win32process.GetWindowThreadProcessId(win32gui.GetForegroundWindow())
+    idle = ((int(elapsed_clock()*1000) & 0xffffffff) - value.dwTime) & 0xffffffff
+    return {"idle_sec": min(idle / 1000, 86400), "pid": pid}
+
+
+class Identity:
+    def __init__(self):
+        self.cache = {}
+        self.hash_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ogk-identity")
+        self.pending = {}
+
+    @staticmethod
+    def user_sid(handle):
+        with managed_handle(win32security.OpenProcessToken(handle, win32con.TOKEN_QUERY)) as token:
+            return win32security.ConvertSidToStringSid(
+                win32security.GetTokenInformation(token, win32security.TokenUser)[0])
+
+    def sample(self, value, session, expected_sid=None):
+        if not value or value["pid"] <= 0:
+            return None
+        try:
+            pid = value["pid"]
+            if (win32ts.WTSGetActiveConsoleSessionId() != session
+                    or win32ts.ProcessIdToSessionId(pid) != session):
+                return None
+            process = psutil.Process(pid)
+            created = process.create_time()
+            with managed_handle(win32api.OpenProcess(win32con.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)) as handle:
+                sid = self.user_sid(handle)
+                if expected_sid and sid != expected_sid:
+                    return None
+                path = image_path(handle)
+            if not path.drive or path.drive.startswith("\\\\") or ctypes.windll.kernel32.GetDriveTypeW(path.anchor) != win32con.DRIVE_FIXED:
+                return None
+            identity = file_identity(path.stat())
+            key = (path, identity)
+            hashed = self.cache.get(key)
+            state = "ready" if hashed else "pending"
+            if hashed is None:
+                for stale in tuple(self.pending):
+                    pending = self.pending[stale]
+                    if pending.done():
+                        del self.pending[stale]
+                        try:
+                            digest = pending.result()
+                        except OSError:
+                            digest = None
+                        self.cache[stale] = digest
+                if key in self.cache:
+                    hashed = self.cache[key]
+                    state = "ready" if hashed else "failed"
+                elif key not in self.pending and len(self.pending) < 8:
+                    self.pending[key] = self.hash_worker.submit(hash_file, path, identity)
+                if len(self.cache) > 128:
+                    self.cache.pop(next(iter(self.cache)))
+            return {"app": path.name.casefold(), "sha256": hashed, "hash_state": state,
+                    "idle_sec": value["idle_sec"], "pid": pid, "created": created, "sid": sid,
+                    "awake_mono": awake_clock(), "image_identity": identity}
+        except (OSError, psutil.Error, pywintypes.error):
+            return None
+
+    def candidates(self, session, sid):
+        for pid in psutil.pids():
+            if pid > 4:
+                sample = self.sample({"pid": pid, "idle_sec": 0}, session, sid)
+                if sample:
+                    yield sample
+
+    def close(self):
+        self.hash_worker.shutdown(wait=False, cancel_futures=True)
+
+    def block_group(self, sample, session):
+        """Use the same kernel handle for final validation and termination."""
+        if sample["app"] in SAFETY_APPS or session is None or not sample.get("sid"):
+            return False
+        try:
+            if win32ts.WTSGetActiveConsoleSessionId() != session:
+                return False
+            pid = sample["pid"]
+            access = win32con.PROCESS_QUERY_LIMITED_INFORMATION | win32con.PROCESS_TERMINATE
+            with managed_handle(win32api.OpenProcess(access, False, pid)) as handle:
+                if (win32ts.ProcessIdToSessionId(pid) != session or self.user_sid(handle) != sample["sid"]
+                        or psutil.Process(pid).create_time() != sample["created"]):
+                    return False
+                critical = wintypes.BOOL()
+                if not ctypes.windll.kernel32.IsProcessCritical(wintypes.HANDLE(int(handle)), ctypes.byref(critical)):
+                    return False
+                if critical.value:
+                    return False
+                path = image_path(handle).resolve(strict=True)
+                windows = Path(os.environ["SystemRoot"]).resolve(strict=True)
+                if (path.is_relative_to(windows) or path.name.casefold() != sample["app"]
+                        or file_identity(path.stat()) != sample["image_identity"]):
+                    return False
+                if win32ts.WTSGetActiveConsoleSessionId() != session:
+                    return False
+                win32api.TerminateProcess(handle, 1)
+                return True
+        except (OSError, psutil.Error, pywintypes.error):
+            return False

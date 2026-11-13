@@ -1,18 +1,24 @@
 # Kế hoạch triển khai OpenGuard Kids
 
-Ngày lập: 2026-11-12. Đây là thiết kế giai đoạn 0 cho toàn bộ sản phẩm được phép trong DOCX và MASTER_PROMPT. Chưa có feature code, migration, service hoặc test runtime được thực hiện. Bắt đầu triển khai chỉ sau prompt tiếp theo. [Ma trận](REQUIREMENTS_MATRIX.md) giữ mọi yêu cầu và mức gốc; [quyết định](DECISIONS.md) ghi diễn giải/mâu thuẫn; [tiến độ](PROGRESS.md) ghi bằng chứng thực tế.
+Ngày lập: 2026-11-12. Đây là thiết kế giai đoạn 0 cho toàn bộ sản phẩm được phép trong DOCX và MASTER_PROMPT. Tại mốc P00 chưa có feature code, migration, service hoặc test runtime; trạng thái hiện tại nằm ở mục cập nhật bên dưới. [Ma trận](REQUIREMENTS_MATRIX.md) giữ mọi yêu cầu và mức gốc; [quyết định](DECISIONS.md) ghi diễn giải/mâu thuẫn; [tiến độ](PROGRESS.md) ghi bằng chứng thực tế.
 
 ## Trạng thái triển khai ngày 2026-11-13
 
-Lượt backend nền tảng đã thực hiện P01 backend, phần server của P02 và phần Policy API/versioning/xác minh của P04 theo yêu cầu. P03 vẫn là dependency tiếp theo cho quota và grants. P04 còn giao nhận outbox, heartbeat/WS/commands, fallback polling và nghiệm thu SLA. P07 còn SID/tray, pinning và DPAPI. Xem [kết quả thực tế](PROGRESS.md), [API](API.md) và [giao thức policy](POLICY_PROTOCOL.md).
+Lượt backend nền tảng đã thực hiện P01 backend, phần server của P02 và phần Policy API/versioning/xác minh của P04 theo yêu cầu. P03 vẫn là dependency tiếp theo cho quota và grants. Tại mốc đó, giao nhận outbox, heartbeat/WS/commands, fallback polling, SID/Tray, pinning và DPAPI vẫn chưa triển khai. Xem [kết quả thực tế](PROGRESS.md), [API](API.md) và [giao thức policy](POLICY_PROTOCOL.md).
+
+Lượt Windows Agent đã triển khai code P07 và các điểm nối P04 cần để điều khiển thiết bị thật: HTTPS/WSS pinning, heartbeat/HTTP fallback, policy cache/ACK, event queue, SCM/Tray/IPC và khóa khẩn. Tại mốc P07, SCM/desktop vẫn chờ nghiệm thu VM và quota/counter chưa triển khai; mốc F1 dưới đây thay thế trạng thái quota/counter. Xem [Windows Agent](WINDOWS_AGENT.md) và [PROGRESS](PROGRESS.md).
+
+Lượt F2 đã triển khai luồng lọc ứng dụng, DNS, SafeSearch, DoH và HTTPS lab ở P09/P10. Bằng chứng kiểm thử và các bài Windows còn lại xem [PROGRESS](PROGRESS.md) và [F2](F2_FILTERING.md).
+
+Lượt F1: **F1 IMPLEMENTATION COMPLETE – WINDOWS E2E PENDING**, 56 PASS / 0 FAIL / 0 SKIPPED (30 F1), hoàn thiện P03, phần task/reward/pause P05, counter/offline P08 và UI F1. Các phần P07/SCM đã có được tái sử dụng. F2/P09/DNS/P10 và dashboard toàn bộ không thuộc lượt này. Trạng thái kiểm thử cuối, giới hạn Windows E2E và điều kiện chuyển bước xem [PROGRESS](PROGRESS.md) và [F1_TIME_QUOTA](F1_TIME_QUOTA.md).
 
 ## 1. Phạm vi và điều kiện hoàn thành
 
-Giữ Python 3.11+, FastAPI/Uvicorn, SQLite WAL, SQLAlchemy 2/Alembic, Windows Service pywin32, psutil, DNS proxy local, HTTPS, dashboard responsive Jinja2/HTMX và tray PySide6. Sản phẩm phục vụ Windows 10/11 x64, Standard User cho trẻ, server LAN hoặc VPS lab do nhóm quản lý.
+Giữ Python 3.11+, FastAPI/Uvicorn, SQLite WAL, SQLAlchemy 2/Alembic, Windows Service pywin32, psutil, DNS proxy local, HTTPS, dashboard responsive Jinja2/HTMX và Tray Windows (P07 dùng Tcl/Tk và pywin32, phương án tương đương được MASTER_PROMPT cho phép). Sản phẩm phục vụ Windows 10/11 x64, Standard User cho trẻ, server LAN hoặc VPS lab do nhóm quản lý.
 
 Tất cả BẮT BUỘC/NÊN CÓ/CÓ THÌ TỐT gồm TOTP, CSV, app group budget, nhiệm vụ thưởng, nghỉ mắt, pause 2h, uninstall hợp pháp và HTTPS path proxy lab. WFP là phương án so sánh, không phải tính năng thứ hai vì DOCX cho lựa chọn proxy **hoặc** WFP. Không làm báo cáo Word/PDF và video cuối trong đợt phát triển này; vẫn chuẩn bị M1–M6 và D1.
 
-Không thay cấu hình DNS/proxy/CA/firewall/service máy hiện tại ở giai đoạn 0. Mọi test đặc quyền sau này chỉ trong VM được ủy quyền. Không push/deploy khi chưa được yêu cầu. Thư mục đích hiện chỉ có ba file nguồn, chưa có `.git`; không tự khởi tạo Git hoặc giả định có branch/worktree.
+Không thay cấu hình DNS/proxy/CA/firewall/service máy hiện tại ở giai đoạn 0. Mọi test đặc quyền sau này chỉ trong VM được ủy quyền. Không push/deploy khi chưa được yêu cầu. Tại mốc P00 thư mục chỉ có ba file nguồn và chưa có `.git`; hiện Bright đã có Git và thay đổi chưa commit, phải giữ nguyên tiến độ.
 
 ## 2. Kiến trúc và ranh giới tin cậy
 
@@ -356,6 +362,8 @@ P00 tương ứng phần phân tích và kiến trúc của M XXXII. P01–P14 c
 | P12 Privacy security uninstall | P02/P06/P07/P10/P11 | deletion+retention+backup, authorization audit, uninstaller/recovery, PRIVACY/THREATMODEL | Offline delete pending/no resurrection; 90d purge; stolen/revoked token; ACL/IPC/security suite; uninstall restore/revoke, offline admin recovery |
 | P13 Nghiệm thu tích hợp và đo | P08–P12 | tests windows_e2e/network/security/performance, evidence scripts, M1–M6/D1 checklist | ≥15 unit/5 integration tối thiểu và mọi 28/12 topics M; cả hai OS; ≥30 mẫu mỗi đo; 9 bypass; fault recovery; actual logs |
 | P14 Cài sạch và bàn giao kỹ thuật | P13 | README/setup/cleanup/AI_USAGE/docs freeze, final acceptance matrix | Rehearsal install≤15m theo prerequisites, rollback/uninstall; all allowed requirements verified; no critical unresolved hidden; ghi giới hạn; chưa FNL files |
+
+Task 5 tích hợp P05/P06/P11 và các phần retention, xóa, bảo mật, gỡ của P12 trên Bright. Các bài Windows của P07/P13 và diễn tập backup/restore vẫn chờ. Xem [tiến độ](PROGRESS.md) và [kiểm chứng](TASK5_VERIFICATION.md).
 
 Lịch tham khảo sáu tuần: W1 P00–P02 và spike VM feasibility; W2 P03–P06; W3 P07–P09; W4 P10 và chuẩn bị UI; W5 P11–P12; W6 P13–P14/fix. Đây là ước lượng cho ba sinh viên, chưa đo velocity. Spike P07 về Session0/tray và P10 về port53/CA được phép thử sớm sau P01 để phát hiện blocker, nhưng không đánh dấu phase hoàn thành trước dependency. Thiếu VM/giấy phép/ủy quyền thì ghi BLOCKED và tiếp tục phần không phụ thuộc; không bỏ requirement.
 

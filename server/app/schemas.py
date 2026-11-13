@@ -43,6 +43,10 @@ class Login(Closed):
     recovery_code: SecretToken | None = None
 
 
+class UninstallLogin(Login):
+    installation_proof: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+
 class Reauthenticate(Closed):
     password: Password
     otp: Otp | None = None
@@ -136,6 +140,15 @@ class AppRule(Closed):
         return normalized
 
 
+def normalize_domain(value):
+    value = idna.encode(value.removesuffix("."), uts46=True, std3_rules=True).decode("ascii")
+    labels = value.split(".")
+    if (len(value) > 253 or len(labels) < 2 or labels[-1].isdigit()
+            or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)):
+        raise ValueError("Expected DNS domain, without URL or IP")
+    return value
+
+
 class DomainRule(Closed):
     id: UUID
     domain: Annotated[str, StringConstraints(min_length=1, max_length=253)]
@@ -147,13 +160,7 @@ class DomainRule(Closed):
     @field_validator("domain")
     @classmethod
     def domain_only(cls, value):
-        value = idna.encode(value.removesuffix("."), uts46=True, std3_rules=True).decode("ascii")
-        labels = value.split(".")
-        if (len(value) > 253 or len(labels) < 2 or labels[-1].isdigit()
-                or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
-                       for label in labels)):
-            raise ValueError("Expected DNS domain, without URL or IP")
-        return value
+        return normalize_domain(value)
 
 
 class GroupBudget(Closed):
@@ -163,8 +170,8 @@ class GroupBudget(Closed):
 
 class SafeSearch(Closed):
     enabled: StrictBool = True
-    providers: Annotated[list[Literal["google", "bing"]], Field(max_length=2)] = Field(
-        default_factory=lambda: ["google", "bing"],
+    providers: Annotated[list[Literal["google", "bing", "youtube"]], Field(max_length=3)] = Field(
+        default_factory=lambda: ["google", "bing", "youtube"],
     )
 
 
@@ -176,6 +183,18 @@ class Warnings(Closed):
     grace_duration_sec: Literal[0, 60] = 60
 
 
+class FilterSettings(Closed):
+    default_app_action: Literal["allow", "block"] = "allow"
+    block_doh: StrictBool = True
+    doh_endpoints: Annotated[list[str], Field(max_length=30)] = Field(default_factory=list)
+    verified_schools: Annotated[list[str], Field(max_length=30)] = Field(default_factory=list)
+
+    @field_validator("doh_endpoints", "verified_schools")
+    @classmethod
+    def normalized_domains(cls, values):
+        return sorted({normalize_domain(value) for value in values})
+
+
 class PolicyDraft(Closed):
     timezone: Annotated[str, StringConstraints(min_length=1, max_length=80)]
     quota: Quota
@@ -185,6 +204,7 @@ class PolicyDraft(Closed):
     group_budgets: Annotated[list[GroupBudget], Field(max_length=50)] = Field(default_factory=list)
     safesearch: SafeSearch = Field(default_factory=SafeSearch)
     warnings: Warnings = Field(default_factory=Warnings)
+    f2: FilterSettings | None = None
     default_unknown_domain_action: Literal["block_with_review", "allow"] = "block_with_review"
 
     @field_validator("timezone")

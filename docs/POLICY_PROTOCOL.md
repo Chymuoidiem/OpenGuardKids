@@ -8,4 +8,9 @@ Verifier trong `server/app/policy.py` kiểm tra JSON trùng khóa, schema, MAC,
 
 Khóa HMAC bootstrap riêng theo thiết bị. Khi xoay, client đã xác thực chuẩn bị khóa kế tiếp, lưu vào nơi bảo vệ bí mật, rồi gọi activate. Server chuyển sang ký bằng khóa mới sau activate và ghi deadline nghỉ khóa cũ là 72 giờ. Client có trách nhiệm giữ khóa cũ theo cửa sổ chuyển đổi và tôn trọng deadline. ETag của thiết bị đổi cả khi khóa thay đổi.
 
-Freshness của policy khai báo 259200 giây và `fail_open`. Agent sẽ xác lập mốc bằng trao đổi xác thực theo thiết kế. GET policy hoặc 304 tự nó không gia hạn mốc offline. Trước khi ghép đôi, agent phải xác minh hostname và chain TLS rồi kiểm pin từ cấu hình tin cậy đã cấp sẵn. P07 triển khai pinning, bảo vệ khóa DPAPI và xác minh vòng đời cache. Các phase quota và enforcement cấp dữ liệu thật cho offline grant references và danh sách miễn chặn.
+Freshness của policy khai báo 259200 giây và `fail_open`. Agent sẽ xác lập mốc bằng trao đổi xác thực theo thiết kế. GET policy hoặc 304 tự nó không gia hạn mốc offline. Trước khi ghép đôi, agent phải xác minh hostname và chain TLS rồi kiểm pin từ cấu hình tin cậy đã cấp sẵn. Agent P07 dùng pin SPKI (tối đa current/next), bảo vệ state/khóa bằng DPAPI và ACL, chống rollback version/digest. Trên lần chạy mới phải lấy heartbeat nonce qua TLS đã pin trước khi kích hoạt cache. Agent chuẩn bị và lưu khóa kế tiếp trước khi activate, sau đó tải envelope mới và loại khóa cũ sau tối đa 72 giờ. Các phase quota và enforcement cấp dữ liệu thật cho offline grant references và danh sách miễn chặn.
+
+
+## Trường lọc F2
+
+Bản sửa policy có thể chứa `f2.default_app_action`, `f2.block_doh`, `f2.doh_endpoints` và `f2.verified_schools`. Domain được chuẩn hóa và sắp xếp trước khi ký. Các revision cũ thiếu toàn bộ `f2` giữ đúng biểu diễn ban đầu khi gửi hoặc xác thực. Agent áp mặc định tương thích cho revision cũ, và danh sách SafeSearch giữ đúng các provider đã ký trong revision. Dashboard lưu cấu hình F2 qua cùng PUT, ETag, outbox và audit.

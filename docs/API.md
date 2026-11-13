@@ -36,8 +36,52 @@ OpenAPI có ở `/openapi.json`. Mọi đường dẫn trong bảng dùng tiền
 | `GET/PUT /policy/{child_id}`, `GET /policy/{child_id}/history` | Parent hoặc child-view đọc theo scope. Thiết bị dùng Bearer để tải policy hiện hành có MAC. Parent sửa với `If-Match` |
 | `POST /policy/{child_id}/ack` | Thiết bị xác nhận version và digest. Chỉ kết quả `applied` tăng phiên bản đã áp dụng |
 | `POST /devices/{id}/policy-key/prepare`, `POST /devices/{id}/policy-key/{key_id}/activate` | Thiết bị xác thực bằng access token, nhận khóa kế tiếp rồi xác nhận đã lưu |
+| `POST /heartbeat`, `POST /agent/control` | Bearer thiết bị; nonce, epoch, thời gian server, version hiện hành, credit trong ngày và lệnh đang chờ. Heartbeat thêm boot ID, sequence, policy version, trạng thái Tray và độ dài queue. |
+| `GET /devices/{id}/agent-status` | Parent hoặc child-view được cấp scope; hai mốc heartbeat của cùng lần khởi động và trạng thái Tray. |
+| `WSS /ws/device/{id}` | Bearer header phải khớp ID trong path. Frame `{"type":"control_changed"}` đánh thức client gọi HTTPS control; không chứa token hay dữ liệu trẻ. |
+| `POST /commands`, `GET /commands/{id}`, `POST /commands/{id}/ack` | Parent tạo/đọc lệnh cho thiết bị sở hữu, device đích ACK. `operation_id` là UUID idempotency, `ttl_seconds` 30–3600. Credit 900 giây thuộc hồ sơ và được ghi một lần vào quota ledger F1. |
+| `POST /events/batch` | Bearer thiết bị; tối đa 100 event đúng bảy trường. Trả `batch_id` và số hàng đã nhận; retry cùng UUID và nội dung không ghi lần hai. |
+| `GET /children/{id}/transparency`, `GET /children/{id}/agent-requests` | Device, parent hoặc child-view cùng scope; tổng app đã đồng bộ, lịch sử phiên bản, credit trong ngày và lịch sử yêu cầu. |
+| `POST /agent/requests`, `PATCH /agent/requests/{id}` | Device gửi yêu cầu có UUID thao tác; parent ghi trạng thái `reviewed` hoặc `rejected` và phản hồi. Không tự động cấp quota từ phản hồi. |
 | `GET /audit?child_id=...` | Parent xem audit hồ sơ thuộc quyền sở hữu. Child-view xem thay đổi policy của mình với IP đã ẩn |
 
 Để ghép đôi, tạo 32 byte ngẫu nhiên cho từng cài đặt. Gửi biểu diễn hex dưới `device_proof` và SHA-256 của 32 byte đó dưới `installation_id_hash`. Cất credential và khóa trả về qua kênh lưu bí mật của client. Mã có 8 ký tự, hết hạn đúng 10 phút, giới hạn 5 lần thử đối với mã còn hiệu lực. Access token có hạn 15 phút, refresh token mới có hạn 30 ngày.
 
 `POST /children` và `PUT /policy/{child_id}` hỗ trợ `Idempotency-Key` trong 24 giờ. Phản hồi token và mã ghép đôi chỉ cấp trong lần thành công để tránh lưu plaintext có thể phát lại. Khi PUT policy, gửi ETag hiện tại (ví dụ `If-Match: "1"`) và `PolicyDraft` theo OpenAPI. Lược bỏ metadata revision và trường `actor` trong từng rule khi chuyển từ payload đọc sang draft chỉnh sửa.
+
+
+## F1 — quota, nhiệm vụ và pause
+
+Giao diện phụ huynh cùng origin tại `/f1`; các API bên dưới vẫn có prefix `/api/v1`. Đăng nhập, CSRF/Origin và ownership dùng nền tảng hiện có. Không dùng dữ liệu UI làm nguồn số dư.
+
+| API | Quyền và contract |
+|---|---|
+| POST `/quota/leases` | Device bearer: `operation_id`, `day` ISO, `version`, `group_id` nullable, `requested_sec` 1–10. Trả `{payload,mac}`. Common+group reservation atomic, tối đa hai online lease mở. |
+| POST `/quota/offline-grants` | Parent: operation UUID, device_id sở hữu, ngày hôm nay hoặc hai ngày tới, group_id nullable, requested_sec 1–86400. Có thể cấp ít hơn yêu cầu nếu số dư nhỏ hơn. |
+| GET `/quota/leases` | Device: grant đang mở của chính máy, cumulative lớn nhất đã chấp nhận và sequence. Dùng khôi phục response cấp grant bị mất. |
+| POST `/quota/leases/{id}/usage` | Device sở hữu lease: sequence tăng, cumulative common, group_cumulative tùy chọn, sealed=false. Replay sequence giống body là no-op; body khác/số giảm/vượt grant trả 409. |
+| POST `/quota/leases/{id}/close` | Cùng receipt nhưng bắt buộc sealed=true đã lưu trước tại agent. Hoàn đúng phần chưa dùng mỗi pool; timeout không hoàn. |
+| GET `/quota/{child_id}?day=YYYY-MM-DD` | Parent/child-view/device cùng hồ sơ; base/reward/consumed/reserved/available, pause_until và reservation chưa đối soát. |
+| POST `/quota/warnings/claim` | Device: day/version/threshold 600,300,60; claim theo hồ sơ, trả claimed. |
+| POST/GET `/children/{id}/tasks` | Parent tạo: operation_id/title/description/reward_sec/deadline UTC epoch; người xem cùng hồ sơ lấy danh sách. Mô tả mã hóa AES-GCM trong DB. |
+| POST `/tasks/{id}/submit` | Device đúng hồ sơ đánh dấu hoàn thành trước deadline. |
+| POST `/tasks/{id}/decision` | Parent own: approve boolean. Chỉ submitted chưa hết hạn; transaction duyệt và reward một lần trên ngày duyệt. |
+| POST/DELETE `/children/{id}/pause` | Parent own; POST operation_id tạo TTL7200, DELETE hủy. Control/heartbeat trả pause_until cho mọi máy cùng trẻ. |
+| POST `/agent/security` | Device: operation_id, code clock_tamper/elapsed_gap, ts. Idempotent audit riêng, không thay schema F3. |
+
+`add_15_minutes` đã tích hợp ledger, không còn credit chỉ hiển thị như mốc P07. Thưởng task cũng có trong `bonus_seconds_today`. Grant ký riêng purpose quota; không dùng MAC policy cho grant. Late usage phải đúng device/epoch/lease, được đối soát vào ngày cũ dù current policy đã tăng version. Xem [F1_TIME_QUOTA](F1_TIME_QUOTA.md) về rounding, reboot, offline và giới hạn nghiệm thu.
+
+## Task 5 — Báo cáo và vòng đời dữ liệu
+
+| API | Contract |
+|---|---|
+| `GET /reports/{id}?week=YYYY-MM-DD` | Parent sở hữu hoặc child-view đúng scope. Thứ Hai được suy từ ngày đã chọn. Tổng dùng lấy pool common, app được đối chiếu lease, domain đếm DNS. |
+| `GET /reports/{id}/weekly.csv?week=YYYY-MM-DD` | Parent sở hữu. Cùng nguồn tổng hợp, BOM UTF-8, escape ô công thức. |
+| `POST /children/{id}/agent-requests` | Child-view cùng scope, CSRF và UUID thao tác. Parent PATCH quyết định, chấp thuận yêu cầu thêm giờ cấp 900 giây một lần. `reviewed` tiếp tục đọc được với client trước đây. |
+| `POST /privacy/deletion` | Parent gửi `child_id`, `confirm:true`, `reauth_token` mục đích `data-delete`. Server trả 202 với tiến độ từng agent. |
+| `GET /privacy/deletion`, `GET /privacy/deletion/{id}` | Parent sở hữu job. Mốc `completed_at` rỗng khi còn agent chờ xác nhận. |
+| `POST /device-control/check`, `POST /device-control/deletion-ack` | Agent dùng proof cài đặt qua HTTPS đã pin. Check nhận `proof`. ACK nhận `proof` và `job_id`, retry an toàn. Proof này không được dùng cho API upload. |
+| `GET /auth/totp/status`, `GET /auth/totp/qr` | Parent đang đăng nhập. QR SVG chỉ trả trong lúc thiết lập còn hiệu lực và được sinh tại server. |
+| `POST /devices/authorize-uninstall` | Xác thực tại máy với thông tin parent và `installation_proof`, qua HTTPS đã pin. Dùng kiểm tra mật khẩu, TOTP hoặc recovery, ownership, audit và thu hồi. Endpoint không tạo phiên trình duyệt. |
+
+Lệnh cộng giờ ghi entitlement vào quota chung đúng một lần. Trạng thái lệnh chỉ chuyển sang `applied` khi thiết bị đích ACK. Nếu thiết bị không ACK trước hạn, lệnh hết hạn với trạng thái tương ứng. Giờ thưởng đã ghi vẫn thuộc hồ sơ.

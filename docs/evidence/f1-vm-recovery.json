@@ -1,0 +1,34 @@
+{
+  "date": "2026-11-13",
+  "checkpoint": "21:07 +07:00",
+  "e2e": "BLOCKED",
+  "reason": "No usable Windows guest console with completed setup",
+  "vm_a": {
+    "prior": "Setup stalled at 42%; reset and Setup-requested reboot returned to unexpected restart dialog",
+    "snapshot": "stalled-unattended-preserved",
+    "current": "Manual Windows 11 Enterprise Evaluation installation started on a new empty 80 GiB VDI; guest NIC disconnected"
+  },
+  "vm_b": {
+    "current": "Existing unattended Setup remains at 23%; last disk write 16:35:08 +07:00"
+  },
+  "iso_bytes": 8225329152,
+  "iso_sha256": "bc3f24086ebadc94489066b5ad78089e2cf5c3491e90e790bb81a2b199c10e38",
+  "host_backend_tls_http_status": 200,
+  "verified_source_hashes": 48,
+  "retained_regression": {
+    "pass": 56,
+    "fail": 0,
+    "skip": 0
+  },
+  "wts_lock": "NOT TESTED",
+  "active_1h": "NOT TESTED",
+  "cases": {
+    "W-F1-01": "BLOCKED",
+    "W-F1-02": "BLOCKED",
+    "W-F1-03": "BLOCKED",
+    "W-F1-04": "BLOCKED",
+    "W-F1-05": "BLOCKED",
+    "W-F1-06": "BLOCKED",
+    "W-F1-07": "BLOCKED"
+  }
+}

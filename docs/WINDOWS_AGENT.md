@@ -1,0 +1,50 @@
+# Windows Agent: cài đặt và kiểm thử VM
+
+Agent hỗ trợ Windows 10/11 x64, Python 3.11+ cài cho mọi người dùng trong Program Files (có Tcl/Tk), và một tài khoản Windows Standard User được chỉ định. Dùng máy ảo được phép với hồ sơ trẻ giả. Backend thật phải chạy migration đến `head` (xem [API](API.md)). Không cần đổi DNS, proxy, firewall hoặc kho chứng chỉ hệ điều hành.
+
+1. Chuẩn bị CA/chứng chỉ lab có SAN đúng hostname của backend. Đặt `OGK_ORIGIN` đúng origin đó và dùng `alembic upgrade head` trước khi khởi động HTTPS. Tính pin từ **chứng chỉ đã nhận qua kênh tin cậy**:
+   ```powershell
+   uv run --locked --no-install-project python -c "import ssl; from pathlib import Path; from agent.transport import spki_pin; print(spki_pin(ssl.PEM_cert_to_DER_cert(Path('lab-cert.pem').read_text())))"
+   ```
+2. Trong **Windows PowerShell 5.1 nâng quyền** ở VM, xem trước bằng `powershell.exe -NoProfile -File .\scripts\Install-WindowsAgent.ps1`. Sau đó chạy lệnh cài đặt với các đường dẫn thật:
+   ```powershell
+   .\scripts\Install-WindowsAgent.ps1 -Apply -Origin $origin -Pins @($pin) -ChildAccount $childAccount -CaPem $caFile -PythonExe $pythonAllUsers -UvExe $uvExe
+   .\scripts\Test-WindowsAgentVm.ps1 -Stage CheckService
+   ```
+3. Đăng nhập **console** của VM bằng tài khoản Standard User đó, đợi Tray mở cửa sổ chào và xuất hiện biểu tượng khiên. Kiểm tra với `.\scripts\Test-WindowsAgentVm.ps1 -Stage CheckChild -ChildAccount $childAccount` từ chính phiên đó. Windows có thể xếp icon vào vùng tràn; dùng cài đặt Taskbar của tài khoản để ghim icon ra ngoài nếu cần. Không chạy qua RDP.
+4. Từ máy quản trị có thể đến backend, dùng API hoặc script lab. Mật khẩu chỉ nhập ở prompt. Trước hết dùng `--child-id` của hồ sơ giả trong backend, hoặc `GET /children` để tìm hồ sơ trong một phiên parent đã đăng nhập. Ví dụ PowerShell:
+   ```powershell
+   $vmArgs = @('--authorized-vm','--origin',$origin,'--ca',$caFile,'--pin',$pin,'--login','demo.parent')
+   uv run --locked --no-install-project python scripts/test_agent_vm_backend.py @vmArgs --mode pair-code --child-id $childId
+   uv run --locked --no-install-project python scripts/test_agent_vm_backend.py @vmArgs --mode devices
+   ```
+   Nhập mã vào Tray và lấy Device ID của lần ghép đôi. Dùng `--otp` nếu parent đã bật TOTP. Các lệnh sau dùng ID của thiết bị VM:
+   ```powershell
+   uv run --locked --no-install-project python scripts/test_agent_vm_backend.py @vmArgs --mode heartbeat --device-id $deviceId
+   uv run --locked --no-install-project python scripts/test_agent_vm_backend.py @vmArgs --mode lock --device-id $deviceId
+   uv run --locked --no-install-project python scripts/test_agent_vm_backend.py @vmArgs --mode unlock --device-id $deviceId
+   ```
+
+Các ca **chưa nghiệm thu trên VM** phải ghi kết quả thực tế riêng:
+
+| Ca | Kiểm tra |
+|---|---|
+| V-AG01 | Service chạy LocalSystem/Session 0; Tray chạy bằng SID trẻ. ProgramData từ chối đọc từ Standard User; Program Files từ chối ghi. Kiểm tra console thứ hai và đổi sang SID khác: không có Tray giám sát của trẻ trong phiên đó. |
+| V-AG02 | Mở bảng giải thích NT1–NT6, gửi một yêu cầu thêm giờ và một báo chặn nhầm bằng tên miền giả. Parent đọc và phản hồi qua API; xem phản hồi ở Tray. Chỉnh policy và xác minh số phiên bản/giới hạn, lịch sử từ backend. |
+| V-AG03 | Đo nhịp tim 60 s. Ở console tương tác, khi gửi Khóa ngay, nhìn thấy lý do rồi Windows vào màn hình khóa. Đăng nhập lại trong TTL trước khi gỡ lệnh phải khóa lại. Gửi Gỡ khóa và xác nhận Windows vẫn yêu cầu đăng nhập; đăng nhập bình thường thì không bị lệnh cũ khóa lại. Script đo từ parent đến ACK, và ACK chỉ ghi sau thông báo khóa từ SCM. |
+| V-AG04 | Đăng xuất/chuyển sang SID không được ghép đôi: chạy `--mode expect-no-tray` sau heartbeat kế tiếp; lệnh khóa thử không được tác động lên tài khoản khác. Dừng hoặc tạm treo Tray trong VM để quan sát safe stop; Service có thể khởi chạy lại một Tray công khai sau khi tiến trình cũ thoát. |
+| V-AG05 | Với kiểm soát có sẵn, tắt backend lab và giữ Tray; kiểm tra fail-open khi mất mốc sau restart và giới hạn thời gian từ lần heartbeat tin cậy. Khởi động lại backend kiểm tra tải lại policy và đồng bộ sự kiện. Dùng fixture đồng hồ để kiểm ranh giới 72 giờ; không chỉnh giờ hệ điều hành thật. |
+| V-AG06 | Test pin sai qua pytest; trên VM cập nhật pin theo quy trình bên dưới. Giữ CA và hostname đúng, xoay chứng chỉ với pin mới, rồi bỏ pin cũ. Kiểm tra trường hợp IPC đối tác sai bằng bài named pipe cục bộ và kiểm tra ACL thực ở VM. |
+| V-AG07 | Dùng `Install-WindowsAgent.ps1 -Action RemoveService -Apply` từ thư mục nguồn trong VM. Xác thực parent tại máy. Kiểm tra audit, credential thu hồi, Tray/SCM dừng, DNS trở về giá trị ban đầu và dữ liệu cục bộ đã xóa. Ca này còn BLOCKED. |
+
+Để xoay pin: chạy `Install-WindowsAgent.ps1 -Action UpdateTrust -Apply -Origin $origin -Pins @($oldPin,$newPin)`; nếu đổi CA thì truyền PEM chứa chuỗi CA cần trong giai đoạn chuyển tiếp. Đổi chứng chỉ backend, kiểm tra kết nối, rồi chạy lại với `@($newPin)`. Nguồn cấp pin do quản trị viên xác minh và cài đặt. Pin chỉ là bước kiểm tra thêm sau chain/hostname; cả HTTPS và WSS đều từ chối pin sai trước khi gửi token.
+
+Agent chỉ xử lý khóa ở console đã ràng buộc, không thao tác mật khẩu, Credential Provider hoặc chức năng khẩn cấp. [Microsoft: LockWorkStation](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-lockworkstation) xác định thao tác là bất đồng bộ; Agent chờ sự kiện phiên Windows trước khi báo áp dụng. Thư mục Service được ACL bảo vệ, còn DPAPI chạy theo tài khoản LocalSystem ([Microsoft: CryptProtectData](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)). IPC kiểm chủ sở hữu SYSTEM và PID của SCM ở phía Tray; phía Service kiểm PID đã khởi chạy, SID, session và HMAC challenge mới. Tiến trình cùng người dùng có thể làm gián đoạn Tray hoặc can thiệp tiến trình đó; mất tín hiệu khiến Agent ngừng thực thi an toàn.
+
+Policy ACK xác nhận cache đã được kiểm tra và hoạt động trong Agent. Tính giờ/lease/escrow, lọc app/DNS, danh sách trường đã xác minh và các màn hình dashboard đầy đủ thuộc các phase kế tiếp. `add_15_minutes` ghi 900 giây một lần vào hồ sơ trẻ và công bố cho mọi thiết bị cùng hồ sơ; chưa cộng vào số dư bộ đếm khi quota ledger chưa có. `unlock` hủy khóa khẩn của OGK và không mở khóa Windows từ xa. API phản hồi yêu cầu của Tray ghi phản hồi thật; không tự cấp quota hoặc sửa policy từ phản hồi.
+
+## Gỡ cài đặt có xác thực
+
+Chạy từ thư mục nguồn trên VM bằng Windows PowerShell 5.1 nâng quyền. Xem kế hoạch với `-Action RemoveService`. Thêm `-Apply` khi sẵn sàng. Người quản lý nhập tài khoản, mật khẩu và TOTP hoặc mã khôi phục ngay trên máy trẻ. Sau khi server ghi audit và thu hồi, script dừng enforcement/SCM, phục hồi DNS và cấu hình DoH đã sao lưu, rồi xóa dữ liệu và bộ cài. Các phiên bản cấu hình lab dùng proxy hoặc CA thủ công phải được trả về truy cập trực tiếp và gỡ đúng CA theo thumbprint trước khi xác nhận. Installer hiện không tạo firewall rule.
+
+Nếu server không truy cập được, Administrator được phép dùng `-Action RemoveService -OfflineAdminRecovery -Apply` và nhập xác nhận tại máy. Sau khi server hoạt động trở lại, phụ huynh cần thu hồi thiết bị trong dashboard. Nếu hồ sơ đã xóa và agent chưa ACK, hãy cho agent kết nối để gửi ACK trước khi gỡ. [Các ca VM còn chờ](TASK5_VERIFICATION.md#nghiệm-thu-windows-còn-chờ)

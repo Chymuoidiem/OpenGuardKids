@@ -102,11 +102,17 @@ def summarize(revision):
             "created_at": utc_text(revision.created_at), "effective_at": utc_text(revision.effective_at)}
 
 
+def filter_audit(payload):
+    fields = ("quota", "schedule", "timezone", "warnings", "group_budgets", "application_rules",
+              "domain_rules", "safesearch", "f2", "default_unknown_domain_action", "permanent_exceptions")
+    return {field: payload[field] for field in fields if field in payload}
+
+
 def tag(revision):
     return f'"{revision.version}"'
 
 
-@router.get("/policy/{child_id}", response_model=PolicyView | PolicyEnvelope)
+@router.get("/policy/{child_id}", response_model=PolicyView | PolicyEnvelope, response_model_exclude_unset=True)
 def read_policy(child_id: UUID, request: Request, response: Response, version: int | None = Query(None, ge=1)):
     if request.headers.get("authorization"):
         if version is not None:
@@ -149,8 +155,11 @@ def replace_policy(child_id: UUID, body: PolicyDraft, request: Request, response
     with transaction(engine(request)) as db:
         actor = browser(db, request, roles={"parent"}, write=True)
         child = owned_child(db, actor, child_id)
+        draft = body.model_dump(mode="json")
+        if draft["f2"] is None:
+            del draft["f2"]
         replay = receipt(db, request, actor, f"policy/{child.id}", idempotency_key,
-                         {"if_match": if_match, "draft": body.model_dump(mode="json")})
+                         {"if_match": if_match, "draft": draft})
         if replay and replay.result_ref:
             previous_result = db.scalar(select(PolicyVersion).where(
                 PolicyVersion.child_id == child.id, PolicyVersion.id == replay.result_ref,
@@ -166,7 +175,8 @@ def replace_policy(child_id: UUID, body: PolicyDraft, request: Request, response
             raise ApiError(422, "policy_invalid", "Policy chứa quy tắc trùng hoặc giá trị không hợp lệ.") from None
         child.timezone = body.timezone
         audit(db, request, actor.user.id, "policy.updated", revision.id, child_id=child.id,
-              old=summarize(current), new=summarize(revision))
+              old=summarize(current) | {"filters": filter_audit(current.payload)},
+              new=summarize(revision) | {"filters": filter_audit(revision.payload)})
         save_receipt(db, replay, revision.id)
         response.headers["ETag"] = tag(revision)
         return summarize(revision)

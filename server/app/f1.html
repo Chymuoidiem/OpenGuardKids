@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,">
+<title>OpenGuard Kids</title>
+<style>
+:root{font:16px system-ui,sans-serif;color:#18342e;background:#f4f7f4}body{max-width:1100px;margin:auto;padding:24px}h1{font-size:28px}h2{font-size:20px;margin-top:0}section{background:white;padding:22px;border:1px solid #d9e4df;border-radius:12px;margin:18px 0}label{display:inline-flex;flex-direction:column;gap:6px;margin:6px 16px 12px 0}input,select,textarea,button{font:inherit;padding:9px;border:1px solid #9db6ac;border-radius:6px}button{background:#16634f;color:white;cursor:pointer;margin:4px}button.secondary{background:white;color:#184f40}button:disabled{opacity:.5;cursor:wait}small,.hint{color:#4b675c}#status{position:sticky;top:0;background:#e1f1e8;padding:12px;z-index:2;white-space:pre-wrap}.scroll{overflow:auto}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:9px;border-bottom:1px solid #d9e4df}.schedule{min-width:1100px}.schedule td,.schedule th{padding:3px}.schedule input{width:16px;height:22px;accent-color:#16634f;cursor:pointer}.schedule th:first-child{position:sticky;left:0;background:white;min-width:65px}.row{display:flex;flex-wrap:wrap;align-items:end;gap:8px}.task{padding:12px 0;border-top:1px solid #d9e4df}pre{white-space:pre-wrap;font:inherit}.hidden{display:none}@media(max-width:600px){body{padding:12px}section{padding:14px}label{width:100%;margin-right:0}button{min-height:44px}}
+
+nav{display:flex;gap:12px;flex-wrap:wrap;padding:10px 0}a{color:#125e49}a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #b76211;outline-offset:3px}
+.numbers,.report-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:14px}.numbers div{padding:12px;background:#eef7f1;border-radius:8px}.numbers dd{margin:4px 0 0;font-size:1.25em;font-weight:650}
+.chart{padding:0;list-style:none}.chart li{display:grid;grid-template-columns:4em minmax(45px,1fr) minmax(75px,auto);gap:8px;align-items:center;margin:8px 0}.chart meter{width:100%;height:18px}
+#childMode{font-size:1.12rem}#childMode h1{font-size:clamp(1.5rem,6vw,2.2rem)}#childMode button{min-height:44px}dialog{max-width:min(360px,85vw);border:1px solid #9db6ac;border-radius:12px;padding:24px}
+details{margin:12px 0}summary{cursor:pointer}pre,li{overflow-wrap:anywhere}#totpQr{display:block;width:min(100%,210px);height:auto}#pairCode{font-weight:650}
+</style>
+<header id="parentTitle"><p>OpenGuard Kids</p><h1>Bảng điều khiển phụ huynh</h1><p>Ngân sách dùng chung trên các thiết bị. Thời gian sử dụng đồng thời được cộng dồn.</p></header>
+<div id="status" role="status" aria-live="polite">Đăng nhập để quản lý thời gian.</div>
+<section id="loginPanel"><h2>Đăng nhập phụ huynh</h2><form id="loginForm"><label>Tài khoản<input id="login" required autocomplete="username"></label><label>Mật khẩu<input id="password" type="password" required autocomplete="current-password"></label><label>Mã TOTP (nếu bật)<input id="otp" inputmode="numeric" maxlength="6"></label><label>Mã khôi phục (thay cho TOTP)<input id="recoveryCode" autocomplete="one-time-code"></label><button>Đăng nhập</button></form></section>
+<main id="main" class="hidden">
+<nav aria-label="Đi tới chức năng"><a href="#profiles">Hồ sơ</a><a href="#devices">Thiết bị</a><a href="#reports">Báo cáo</a><a href="#controls">Thời gian và bộ lọc</a><a href="#requests">Yêu cầu</a><a href="#tasksPanel">Nhiệm vụ</a><a href="#changes">Lịch sử</a><a href="#security">Bảo mật</a><a href="#privacy">Quyền riêng tư</a><button id="logout" class="secondary">Đăng xuất</button></nav>
+<section id="profiles"><h2>Hồ sơ trẻ</h2><form id="createProfile"><label>Biệt danh<input id="newNickname" maxlength="64" required></label><button>Tạo hồ sơ</button></form></section>
+<div id="scopedPanels">
+<section><div class="row"><label>Hồ sơ<select id="child"></select></label><button id="reload" class="secondary">Tải lại dữ liệu</button><button id="startChildView" class="secondary">Mở chế độ xem của trẻ</button></div><div id="balances" class="scroll"></div><div id="reservations" class="hint"></div></section>
+<section id="devices"><h2>Thiết bị và đồng bộ</h2><div id="deviceStatus"></div>
+<form id="pairForm"><label><span><input type="checkbox" required> Tôi đồng ý ghép đôi thiết bị của trẻ và ghi nhận hoạt động theo <a href="/privacy">chính sách quyền riêng tư</a>.</span></label><button>Tạo mã ghép đôi</button></form><p id="pairCode" role="status"></p></section>
+<div id="parentReportSlot"></div>
+<section id="controls"><h2>Hạn mức và khoảng lưu bài</h2><label>Ngày thường (phút, để trống = không giới hạn)<input id="weekday" type="number" min="0" max="1440" step="0.0166666667"></label><label>Cuối tuần (phút)<input id="weekend" type="number" min="0" max="1440" step="0.0166666667"></label><label>Ân hạn<select id="grace"><option value="within_quota">60 giây cuối trong quota · mặc định</option><option value="after_quota">Thêm 60 giây sau quota</option><option value="disabled">Không có ân hạn</option></select></label><p class="hint">Cảnh báo còn 10, 5 và 1 phút. Với mặc định, quota 3 phút có hạn khóa ở giây 180. Hết lịch luôn áp dụng ngay.</p></section>
+<section><h2>Lịch tuần · mỗi ô 30 phút</h2><p class="hint">Ô chọn là được phép. Thứ Hai là hàng đầu tiên. Múi giờ: <span id="timezone"></span>.</p><div class="row"><label>Sao chép từ<select id="copyFrom"></select></label><label>Sang<select id="copyTo"></select></label><button id="copyDay" class="secondary">Sao chép ngày</button><button id="school" class="secondary">Giờ học 07:00–17:00 ngày thường</button><button id="weekendPreset" class="secondary">Cuối tuần 08:00–20:00</button><button id="clearSchedule" class="secondary">Khóa tất cả</button></div><div class="scroll"><table id="schedule" class="schedule"></table></div></section>
+<section><h2>Ngân sách nhóm ứng dụng</h2><p class="hint">Học tập không giới hạn nhóm vẫn trừ quota chung. Hết ngân sách trò chơi chỉ chặn nhóm đó.</p><label>Học tập (phút, để trống = không giới hạn)<input id="education" type="number" min="0" max="1440"></label><label>Trò chơi (phút)<input id="games" type="number" min="0" max="1440"></label><div class="row"><label>Tên ứng dụng<input id="appName" placeholder="game.exe" maxlength="64"></label><label>Nhóm<select id="appGroup"><option value="games">Trò chơi</option><option value="education">Học tập</option><option value="">Không có nhóm</option></select></label><label>Hành động<select id="appAction"><option value="allow">Cho phép</option><option value="block">Chặn</option></select></label><label>SHA-256 (tùy chọn)<input id="appHash" maxlength="64"></label><button id="addApp" class="secondary">Thêm hoặc cập nhật quy tắc</button></div><div id="apps"></div><button id="savePolicy">Lưu quota, lịch và nhóm</button></section>
+<section><h2>Bộ lọc ứng dụng và website</h2>
+<label>Ứng dụng chưa có quy tắc<select id="unknownApp"><option value="allow">Cho phép</option><option value="block">Chặn</option></select></label>
+<label>Website chưa phân loại<select id="unknownDomain"><option value="block_with_review">Chặn và cho phép gửi yêu cầu</option><option value="allow">Cho phép</option></select></label>
+<div class="row"><label><span><input type="checkbox" id="blockDoh"> Chặn điểm cuối DoH phổ biến</span></label>
+<label><span><input type="checkbox" id="safeGoogle"> Google SafeSearch</span></label>
+<label><span><input type="checkbox" id="safeBing"> Bing Strict</span></label>
+<label><span><input type="checkbox" id="safeYouTube"> YouTube Restricted</span></label></div>
+<label>Tên miền DoH bổ sung (mỗi dòng một tên miền)<textarea id="dohEndpoints"></textarea></label>
+<label>Cổng trường học đã xác minh (mỗi dòng một tên miền)<textarea id="schools"></textarea></label>
+<p class="hint">Đối chiếu tên miền cổng trường với thông báo chính thức của trường trước khi nhập. Cổng đã xác minh và tài nguyên khẩn cấp được miễn lọc.</p>
+<div class="row"><label>Tên miền<input id="domainName" placeholder="example.com" maxlength="253"></label>
+<label>Hành động<select id="domainAction"><option value="block">Chặn</option><option value="allow">Cho phép</option></select></label>
+<label>Giải thích cho trẻ<input id="domainReason" maxlength="160"></label>
+<label><span><input type="checkbox" id="domainChildren" checked> Áp dụng cả tên miền con</span></label>
+<button id="addDomain" class="secondary">Thêm hoặc cập nhật quy tắc</button></div><div id="domains"></div>
+<button id="saveFilters">Lưu bộ lọc cùng quy tắc thời gian</button></section>
+<section id="requests"><h2>Yêu cầu của con</h2><div id="childRequests"></div></section>
+<section><h2>Ngân sách offline riêng cho thiết bị</h2><p class="hint">Khoản cấp được giữ chỗ từ quota chung. Mất mạng hoặc lease hết hạn chưa đối soát không tự hoàn khoản này. Có thể chuẩn bị cho hôm nay và hai ngày tiếp theo.</p><form id="offlineForm"><label>Thiết bị<select id="device"></select></label><label>Ngày<input id="offlineDay" type="date" required></label><label>Số phút<input id="offlineMinutes" type="number" min="1" max="1440" required value="10"></label><label>Phạm vi<select id="offlineGroup"><option value="">Ứng dụng không có nhóm</option><option value="education">Học tập + quota chung</option><option value="games">Trò chơi + quota chung</option></select></label><button>Cấp ngân sách offline</button></form></section>
+<section><h2>Tạm dừng giới hạn</h2><p>Áp dụng cho tất cả thiết bị của hồ sơ trong 2 giờ; không trừ quota hay ghi hoạt động. Lệnh Khóa ngay vẫn có ưu tiên.</p><button id="pause">Tạm dừng 2 giờ</button><button id="resume" class="secondary">Hủy tạm dừng</button><p id="pauseResult"></p></section>
+<section id="tasksPanel"><h2>Nhiệm vụ và giờ thưởng</h2><form id="taskForm"><label>Tên nhiệm vụ<input id="taskTitle" maxlength="80" required></label><label>Mô tả<textarea id="taskDescription" maxlength="400"></textarea></label><label>Thưởng (phút)<input id="taskMinutes" type="number" min="1" max="1440" required value="15"></label><label>Hạn hoàn thành<input id="taskDeadline" type="datetime-local" required></label><button>Giao nhiệm vụ</button></form><p class="hint">Trẻ gửi hoàn thành qua Tray. Mỗi nhiệm vụ chỉ được thưởng một lần, vào ngày duyệt; không bỏ qua lịch hay quota trò chơi.</p><div id="tasks"></div></section>
+<section id="changes"><h2>Lịch sử thay đổi</h2><div id="auditLog"></div></section>
+</div>
+<section id="security"><h2>Bảo mật tài khoản</h2><p id="totpStatus"></p><button id="startTotp">Thiết lập TOTP</button><button id="stopTotp" hidden>Tắt TOTP</button>
+<form id="totpVerify" hidden><p>Quét mã bằng ứng dụng xác thực hoặc nhập khóa thủ công.</p><img id="totpQr" alt="Mã QR thiết lập TOTP"><p id="totpSecret"></p>
+<label>Mã xác thực<input id="verifyOtp" required inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code"></label><button>Bật xác thực hai bước</button></form>
+<div id="recoveryPanel" hidden><h3>Mã khôi phục dùng một lần</h3><p>Hãy lưu các mã này ở nơi an toàn.</p><ul id="recoveryList"></ul><button id="clearRecovery">Đã lưu mã</button></div></section>
+<section id="privacy"><h2>Quyền riêng tư</h2><p><a href="/privacy">Dữ liệu OpenGuard Kids lưu và cách xóa</a></p><button id="deleteProfile">Xóa toàn bộ dữ liệu của con tôi</button>
+<button id="refreshPrivacy" class="secondary">Kiểm tra trạng thái xóa</button><ul id="deletionJobs"></ul></section>
+</main>
+<main id="childMode" class="hidden">
+<header><h1 id="childGreeting">Chào em!</h1><button id="childRefresh" class="secondary">Cập nhật số liệu</button><button id="childLogout" class="secondary">Thoát chế độ xem</button></header><div id="childReportSlot"></div>
+<section><h2>Quy tắc dùng máy của em</h2><ul id="childRules"></ul><p>Khi máy chặn một ứng dụng hoặc trang, biểu tượng OpenGuard Kids cho em biết lý do và ai đặt quy tắc.</p></section>
+<section><h2>Gửi lời nhắn cho phụ huynh</h2><button id="moreTime">Xin thêm giờ</button>
+<form id="falseBlock"><label>Tên website<input id="reportedDomain" maxlength="253" required placeholder="example.org"></label><button>Em nghĩ trang này bị chặn nhầm</button></form><ul id="childHistory"></ul></section>
+<section><h2>Quy tắc nào đã thay đổi?</h2><div id="childAudit"></div></section>
+<section><h2>Ứng dụng ghi nhận gì về em?</h2><p>Ứng dụng đếm thời gian dùng máy, tên ứng dụng và tên website mà máy hỏi địa chỉ. Em có thể xem các số liệu ngay ở đây.</p><p>Mỗi 20 phút, hãy nhìn xa khoảng 6 mét trong 20 giây để mắt được nghỉ.</p><a href="/privacy/child">Xem cách bảo vệ thông tin của em</a></section>
+</main>
+<section id="reports" hidden><h2>Hôm nay em đã dùng gì?</h2><p id="reportZone"></p><dl id="reportNumbers" class="numbers"></dl>
+<div class="row"><label>Ngày trong tuần báo cáo<input id="week" type="date"></label><a id="downloadCsv" download>Tải báo cáo tuần CSV</a></div><p id="weekBlockCounts"></p>
+<div class="report-grid"><div><h3>Thời lượng theo ngày</h3><ul id="dailyChart" class="chart"></ul></div><div><h3>Thời lượng theo tuần</h3><ul id="weeklyChart" class="chart"></ul></div>
+<div><h3 id="appRankingTitle">Ứng dụng dùng nhiều</h3><ol id="appRanking"></ol></div><div><h3>10 tên miền theo số lượt truy vấn DNS</h3><ol id="domainRanking"></ol><p class="hint">Số lượt máy hỏi địa chỉ website.</p></div>
+<div><h3>Nhóm website hôm nay</h3><ul id="webCategories"></ul></div><div><h3>Các lần chặn gần đây hôm nay</h3><ul id="recentBlocks"></ul></div></div></section>
+<dialog id="reauthDialog"><h2>Xác thực phụ huynh</h2><form id="reauthForm">
+<label>Mật khẩu<input type="password" id="confirmPassword" required autocomplete="current-password"></label>
+<label>Mã TOTP nếu đã bật<input id="confirmOtp" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code"></label>
+<button>Xác thực</button><button id="closeReauth" type="button" class="secondary">Hủy</button></form></dialog>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), days=['Thứ Hai','Thứ Ba','Thứ Tư','Thứ Năm','Thứ Sáu','Thứ Bảy','Chủ Nhật'];
+let csrf='', policy=null, etag='', pending=new Map();
+const fields=['timezone','quota','schedule','application_rules','domain_rules','group_budgets','safesearch','warnings','default_unknown_domain_action','f2'];
+function message(text){$('status').textContent=text}
+function operation(key,body){let serialized=JSON.stringify(body), old=pending.get(key);if(!old||old.serialized!==serialized){old={serialized,id:crypto.randomUUID()};pending.set(key,old)}return old.id}
+async function api(path,method='GET',body,headers={}){const response=await fetch('/api/v1'+path,{method,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf,...headers},body:body===undefined?undefined:JSON.stringify(body)});let data=await response.json().catch(()=>null);if(!response.ok){let error=Error(data?.message_vi||'Chưa kết nối được máy chủ.');error.status=response.status;throw error;}return {data,etag:response.headers.get('ETag')}}
+async function run(action){try{await action()}catch(error){message(childScope ? "Chưa thực hiện được. Em hãy kiểm tra thông tin hoặc thử lại sau." : error instanceof TypeError ? "Chưa kết nối được máy chủ. Hãy thử lại." : error.message)}}
+const minutes=n=>n===null?'':n/60, seconds=id=>$(id).value===''?null:Math.round(Number($(id).value)*60);
+function node(tag,text){let e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e}
+function button(text,action){let b=node('button',text);b.type='button';b.className='secondary';b.onclick=()=>run(action);return b}
+async function init(selected) {
+  message('Đang tải dữ liệu…');
+  csrf=(await api('/auth/csrf')).data.csrf_token;
+  const {data:actor} = await api('/auth/me');
+  childScope = actor.child_scope_id;
+  if (!['parent','child-view'].includes(actor.role)) throw Error('Phiên hiện tại không có quyền xem hồ sơ.');
+  $('loginPanel').classList.add('hidden');
+  if (childScope) {
+    $('parentTitle').hidden = true;
+    $('childMode').classList.remove('hidden');
+    $('childReportSlot').append($('reports'));
+    $('reports').hidden = false;
+    $('downloadCsv').hidden = true;
+    await loadChild();
+    message('Dữ liệu đã cập nhật.');
+    return;
+  }
+  const children = [];
+  let cursor;
+  do {
+    const {data} = await api('/children?limit=100' + (cursor ? '&cursor=' + cursor : ''));
+    children.push(...data.items);
+    cursor = data.next_cursor;
+  } while (cursor);
+  const previous = selected || $('child').value;
+  $('child').replaceChildren(...children.map(child => {
+    const option = node('option', child.nickname);
+    option.value = child.id;
+    return option;
+  }));
+  if (children.some(child => child.id === previous)) $('child').value = previous;
+  $('main').classList.remove('hidden');
+  $('parentReportSlot').append($('reports'));
+  $('reports').hidden = false;
+  $('scopedPanels').hidden = children.length === 0;
+  $('deleteProfile').disabled = children.length === 0;
+  await Promise.all([updateTotp(), updateDeletionList()]);
+  if (children.length) await load();
+  else message('Chưa có hồ sơ. Tạo hồ sơ để ghép đôi thiết bị.');
+}
+async function load(){let id=$('child').value;message('Đang đồng bộ dữ liệu…');let p=await api('/policy/'+id);if(id!==$('child').value)return;policy=p.data.payload;etag=p.etag;$('weekday').value=minutes(policy.quota.weekday_sec);$('weekend').value=minutes(policy.quota.weekend_sec);$('grace').value=policy.warnings.grace_mode;$('timezone').textContent=policy.timezone;for(let group of ['education','games'])$(''+group).value=minutes(policy.group_budgets.find(g=>g.group_id===group)?.daily_limit_sec??null);renderSchedule();renderApps();renderFilters();await Promise.all([refresh(),refreshRequests(),loadReport(),showAudit(id,false)]);message('Đã tải quy tắc phiên bản '+policy.version+'.');}
+async function refresh(){let id=$('child').value;let [q,d,t]=await Promise.all([api('/quota/'+id),api('/devices?child_id='+id),api('/children/'+id+'/tasks')]);if(id!==$('child').value)return;let table=node('table'), head=node('tr');for(let title of ['Ngân sách','Hạn mức','Thưởng','Đã dùng','Giữ chỗ','Còn có thể cấp'])head.append(node('th',title));table.append(head);for(let [pool,row]of Object.entries(q.data.pools)){let tr=node('tr');for(let value of [({'common':'Quota chung','group:education':'Học tập','group:games':'Trò chơi'}[pool]||pool),...['base','reward','consumed','reserved','available'].map(k=>row[k]===null?'Không giới hạn':row[k]+' giây')])tr.append(node('td',value));table.append(tr)}$('balances').replaceChildren(table);$('pauseResult').textContent=q.data.pause_until?'Tạm dừng đến '+new Date(q.data.pause_until*1000).toLocaleString('vi-VN'):'Giới hạn đang áp dụng.';$('reservations').textContent=q.data.reservations.map(r=>`${r.device_id.slice(0,8)} · ${r.mode}${r.expired_unsettled?' · hết hạn, chờ đối soát':''}`).join(' | ');$('offlineDay').value=q.data.day;$('device').replaceChildren(...d.data.items.filter(x=>x.status==='active').map(x=>{let o=node('option',x.id);o.value=x.id;return o}));$('tasks').replaceChildren(...t.data.items.map(task=>{let box=node('div');box.className='task';box.append(node('strong',task.title+' · '+task.reward_sec/60+' phút · '+({open:'Chưa gửi',submitted:'Chờ duyệt',approved:'Đã thưởng',rejected:'Từ chối',expired:'Hết hạn'}[task.state])),node('p',task.description));if(task.state==='submitted')for(let approve of [true,false])box.append(button(approve?'Duyệt và thưởng':'Từ chối',async()=>{await api('/tasks/'+task.id+'/decision','POST',{approve});await refresh();message('Đã xử lý nhiệm vụ.')}));return box}));}
+function renderSchedule(){let table=$('schedule');table.replaceChildren();let header=node('tr');header.append(node('th','Ngày'));for(let s=0;s<48;s++)header.append(node('th',`${Math.floor(s/2)}:${s%2?'30':'00'}`));table.append(header);days.forEach((day,d)=>{let tr=node('tr');tr.append(node('th',day));for(let s=0;s<48;s++){let td=node('td'),input=node('input');input.type='checkbox';input.checked=policy.schedule.days[d][s];input.setAttribute('aria-label',`${day} ${Math.floor(s/2)}:${s%2?'30':'00'}`);input.onchange=()=>policy.schedule.days[d][s]=input.checked;td.append(input);tr.append(td)}table.append(tr)})}
+function renderRuleList(container, rules, describe) {
+  $(container).replaceChildren(...rules.map(rule=>{
+    const row=node('p',describe(rule)+' ');
+    row.append(button('Xóa',async()=>{rules.splice(rules.indexOf(rule),1);renderApps();renderDomains()}));
+    return row;
+  }));
+}
+const actionName=action=>action==='block'?'Chặn':'Cho phép';
+function renderApps(){renderRuleList('apps',policy.application_rules,r=>actionName(r.action)+' · '+r.name+(r.sha256?' · SHA-256 '+r.sha256:'')+(r.group_id?' · '+r.group_id:''))}
+function renderDomains(){renderRuleList('domains',policy.domain_rules,r=>actionName(r.action)+' · '+r.domain+(r.include_subdomains?' và tên miền con':'')+(r.reason?' · '+r.reason:''))}
+const providers={google:'safeGoogle',bing:'safeBing',youtube:'safeYouTube'};
+function renderFilters(){
+  const filters=policy.f2||{};
+  $('unknownApp').value=filters.default_app_action||'allow';
+  $('unknownDomain').value=policy.default_unknown_domain_action;
+  $('blockDoh').checked=filters.block_doh??true;
+  $('dohEndpoints').value=(filters.doh_endpoints||[]).join('\n');
+  $('schools').value=(filters.verified_schools||[]).join('\n');
+  for(const [provider,id] of Object.entries(providers))$(id).checked=policy.safesearch.enabled&&policy.safesearch.providers.includes(provider);
+  renderDomains();
+}
+async function refreshRequests(){
+  const childId=$('child').value;
+  const {data}=await api('/children/'+childId+'/agent-requests');
+  if(childId!==$('child').value)return;
+  if(!data.items.length){$('childRequests').replaceChildren(node('p','Chưa có yêu cầu.'));return;}
+  $('childRequests').replaceChildren(...data.items.map(request=>{
+    const row=node('div');row.className='task';
+    row.append(node('p',(request.domain?'Báo chặn nhầm · '+request.domain:'Xin thêm giờ')+' · '+requestStatus[request.status]));
+    if(request.status==='pending'){
+      const feedback=node('input');feedback.maxLength=240;feedback.setAttribute('aria-label','Phản hồi cho con');row.append(feedback);
+      for(const [title,status] of [[request.kind==='more_time'?'Đồng ý và cộng 15 phút':'Đồng ý xem lại quy tắc','approved'],['Từ chối','rejected']]){
+        row.append(button(title,async()=>{
+          if(!feedback.value.trim())throw Error('Nhập phản hồi cho con.');
+          await api('/agent/requests/'+request.id,'PATCH',{status,feedback:feedback.value.trim()});
+          await Promise.all([refreshRequests(),loadReport($('week').value)]);
+        }));
+      }
+    }else if(request.feedback)row.append(node('p',request.feedback));
+    return row;
+  }));
+}
+$('addDomain').onclick=()=>run(async()=>{
+  const domain=$('domainName').value.trim().toLowerCase().replace(/\.$/,'');
+  if(!domain.includes('.')||/[\s/:?#]/.test(domain))throw Error('Nhập tên miền của website.');
+  let rule=policy.domain_rules.find(r=>r.domain===domain);
+  if(!rule){rule={id:crypto.randomUUID(),domain,category:'uncategorized'};policy.domain_rules.push(rule)}
+  Object.assign(rule,{action:$('domainAction').value,include_subdomains:$('domainChildren').checked,reason:$('domainReason').value.trim()||null});
+  renderDomains();
+});
+for(let id of ['copyFrom','copyTo'])$(id).replaceChildren(...days.map((name,i)=>{let o=node('option',name);o.value=i;return o}));
+$('copyTo').value=1;
+$('loginForm').onsubmit=e=>{e.preventDefault();run(async()=>{csrf=(await api('/auth/csrf')).data.csrf_token;let body={login:$('login').value,password:$('password').value};if($('otp').value)body.otp=$('otp').value;else if($('recoveryCode').value)body.recovery_code=$('recoveryCode').value.trim();$('recoveryCode').value='';csrf=(await api('/auth/login','POST',body)).data.csrf_token;$('password').value='';$('otp').value='';await init()})};
+$('logout').onclick=()=>run(async()=>{await api('/auth/logout','POST');location.reload()});
+$('child').onchange=()=>{ $('pairCode').textContent=''; run(load); };$('reload').onclick=()=>run(load);
+$('copyDay').onclick=()=>{policy.schedule.days[Number($('copyTo').value)]=[...policy.schedule.days[Number($('copyFrom').value)]];renderSchedule()};
+$('school').onclick=()=>{for(let d=0;d<5;d++)policy.schedule.days[d]=Array.from({length:48},(_,s)=>s>=14&&s<34);renderSchedule()};
+$('weekendPreset').onclick=()=>{for(let d=5;d<7;d++)policy.schedule.days[d]=Array.from({length:48},(_,s)=>s>=16&&s<40);renderSchedule()};
+$('clearSchedule').onclick=()=>{policy.schedule.days=Array.from({length:7},()=>Array(48).fill(false));renderSchedule()};
+$('addApp').onclick=()=>run(async()=>{let name=$('appName').value.trim().toLowerCase(),sha=$('appHash').value.trim().toLowerCase();if(!/^[^\\/:*?"<>|]+\.exe$/.test(name)||sha&&!/^[a-f0-9]{64}$/.test(sha))throw Error('Kiểm tra tên .exe và SHA-256.');let rule=policy.application_rules.find(r=>sha?r.sha256===sha:!r.sha256&&r.name===name);if(!rule){rule={id:crypto.randomUUID(),name,action:'allow',sha256:null};policy.application_rules.push(rule)}rule.name=name;rule.action=$('appAction').value;rule.group_id=$('appGroup').value||null;rule.sha256=sha||null;renderApps()});
+$('savePolicy').onclick=()=>run(async()=>{let draft=Object.fromEntries(fields.map(k=>[k,structuredClone(policy[k])]));const lines=id=>$(id).value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);draft.f2={default_app_action:$('unknownApp').value,block_doh:$('blockDoh').checked,doh_endpoints:lines('dohEndpoints'),verified_schools:lines('schools')};draft.default_unknown_domain_action=$('unknownDomain').value;draft.safesearch.providers=Object.keys(providers).filter(key=>$(providers[key]).checked);draft.safesearch.enabled=draft.safesearch.providers.length>0;draft.quota={weekday_sec:seconds('weekday'),weekend_sec:seconds('weekend')};draft.warnings={thresholds_sec:[600,300,60],grace_mode:$('grace').value,grace_duration_sec:$('grace').value==='disabled'?0:60};for(let key of ['education','games']){let row=draft.group_budgets.find(g=>g.group_id===key);if(row)row.daily_limit_sec=seconds(key);else draft.group_budgets.push({group_id:key,daily_limit_sec:seconds(key)})}for(let type of ['application_rules','domain_rules'])for(let r of draft[type])delete r.actor;await api('/policy/'+$('child').value,'PUT',draft,{'If-Match':etag,'Idempotency-Key':operation('policy',{etag,draft})});pending.delete('policy');await load();message('Đã lưu. Thiết bị sẽ nhận quy tắc mới qua kênh điều khiển.');});
+$('saveFilters').onclick=$('savePolicy').onclick;
+$('offlineForm').onsubmit=e=>{e.preventDefault();run(async()=>{let body={device_id:$('device').value,day:$('offlineDay').value,group_id:$('offlineGroup').value||null,requested_sec:seconds('offlineMinutes')};body.operation_id=operation('offline',body);let result=(await api('/quota/offline-grants','POST',body)).data;pending.delete('offline');await refresh();message('Đã giữ chỗ '+result.payload.seconds+' giây cho thiết bị.');})};
+$('pause').onclick=()=>run(async()=>{let body={operation_id:operation('pause/'+$('child').value,{})};let result=(await api('/children/'+$('child').value+'/pause','POST',body)).data;$('pauseResult').textContent='Tạm dừng đến '+new Date(result.ends_at*1000).toLocaleString('vi-VN');pending.delete('pause/'+$('child').value);message('Đã gửi tạm dừng 2 giờ.');});
+$('resume').onclick=()=>run(async()=>{await api('/children/'+$('child').value+'/pause','DELETE');pending.delete('pause/'+$('child').value);$('pauseResult').textContent='Đã hủy tạm dừng.';message('Giới hạn được áp dụng lại khi thiết bị nhận cập nhật.');});
+$('taskForm').onsubmit=e=>{e.preventDefault();run(async()=>{let body={title:$('taskTitle').value,description:$('taskDescription').value,reward_sec:seconds('taskMinutes'),deadline:Math.floor(new Date($('taskDeadline').value).getTime()/1000)};body.operation_id=operation('task',body);await api('/children/'+$('child').value+'/tasks','POST',body);pending.delete('task');$('taskForm').reset();await refresh();message('Đã giao nhiệm vụ.');})};
+</script>
+<script src="/dashboard.js"></script>
+<script>
+run(async()=>{
+  try{await init()}
+  catch(error){
+    if(error.status===401)message('Đăng nhập để quản lý thời gian.');
+    else throw error;
+  }
+});
+</script></html>

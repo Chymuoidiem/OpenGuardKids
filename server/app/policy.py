@@ -60,7 +60,10 @@ def verify_envelope(envelope, key, *, device_id, child_id, credential_epoch, key
         if not hmac.compare_digest(mac, signature(key, unsigned)):
             return False
         validated = PolicyEnvelope.model_validate(envelope)
-        if validated.model_dump(mode="json") != envelope:
+        normalized = validated.model_dump(mode="json")
+        if "f2" not in payload:
+            normalized["payload"].pop("f2")
+        if normalized != envelope:
             return False
         return trusted_now is None or validated.payload.effective_at <= utc_text(trusted_now)
     except (ValueError, TypeError, RecursionError):
@@ -92,6 +95,8 @@ def default_draft(child):
 
 def build_payload(draft, child_id, policy_id, version, now, actor, previous=None):
     payload = draft.model_dump(mode="json")
+    if payload["f2"] is None:
+        del payload["f2"]
     for field, keys in (
         ("application_rules", ("id",)),
         ("domain_rules", ("id", "domain")),

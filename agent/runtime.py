@@ -1,0 +1,892 @@
+"""Agent control loop; Windows adapters only supply presence and session events."""
+from collections import deque
+from datetime import datetime
+from queue import Empty, Full, Queue
+import hashlib
+import logging
+import secrets
+from threading import Event, Lock, Thread
+import time
+from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
+
+from pydantic import ValidationError
+from websockets.exceptions import WebSocketException
+
+from server.app.policy import policy_digest, verify_envelope
+from server.app.schemas import DeviceTokens, EnrollmentResult, PolicyKey
+
+from .filter_policy import Decision, decide_app, event_domain
+from .notices import LOCK_NOTICE, UNLOCK_NOTICE
+from .protocol import ChildRequestCreate, Control, EventReceipt, RequestHistory, Transparency
+from .transport import HTTPError
+
+LOG = logging.getLogger("ogk.agent")
+HEARTBEAT_SECONDS = 60
+POLL_SECONDS = 2
+FRESH_SECONDS = 259200
+TRAY_LEASE_SECONDS = 3
+WORK_ERRORS = (OSError, ValueError, KeyError, TypeError, WebSocketException)
+
+
+class TrayBridge:
+    """IPC boundary. Only the selected, authenticated process can call this adapter."""
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.guard = Lock()
+        self.last_pulse = None
+        self.session = None
+        self.locked = False
+        self.transitions = deque(maxlen=32)
+        self.view = {}
+        self.jobs = Queue(8)
+        self.results = {}
+        self.action = None
+        self.quota_action = None
+        self.activity = None
+        self.block_notice = None
+
+    def attach(self, session):
+        with self.guard:
+            self.session, self.last_pulse, self.locked = session, None, False
+            self.action = None
+            self.quota_action = self.activity = None
+            self.block_notice = None
+            self.transitions.clear()
+            self.results.clear()
+            while not self.jobs.empty():
+                try:
+                    self.jobs.get_nowait()
+                except Empty:
+                    break
+
+    def forget_child(self):
+        with self.guard:
+            self.view = {}
+            self.action = self.quota_action = self.block_notice = None
+            self.activity = None
+            self.results.clear()
+            self.transitions.clear()
+            while not self.jobs.empty():
+                self.jobs.get_nowait()
+
+    def receive(self, session, body):
+        with self.guard:
+            if session != self.session:
+                return {"error": "Phiên người dùng đã thay đổi."}
+            if body["op"] == "pulse":
+                if not self._present():
+                    self.action = None
+                self.last_pulse = self.clock()
+                self.activity = body.get("activity")
+                return {**self.view, "action": self.action or self.quota_action, "results": list(self.results.values()),
+                        "block": self.block_notice}
+            if not self._present():
+                return {"error": "Hãy mở lại ứng dụng trong khay hệ thống."}
+            job_id = body["id"]
+            if job_id not in self.results or self.results[job_id].get("retryable"):
+                try:
+                    self.jobs.put_nowait((session, body))
+                except Full:
+                    return {"error": "Ứng dụng đang bận. Em hãy thử lại."}
+                self._record(job_id, "Đang gửi yêu cầu…")
+            return {"queued": job_id}
+
+    def _present(self):
+        return self.last_pulse is not None and self.clock() - self.last_pulse < TRAY_LEASE_SECONDS
+
+    def presence(self):
+        with self.guard:
+            return self._present(), self.locked, self.session
+
+    def session_change(self, session, locked):
+        with self.guard:
+            if session == self.session:
+                self.locked = locked
+                self.transitions.append((session, locked))
+
+    def changes(self):
+        with self.guard:
+            changes = list(self.transitions)
+            self.transitions.clear()
+            return changes
+
+    def publish(self, view):
+        with self.guard:
+            self.view = view
+
+    def set_action(self, action):
+        with self.guard:
+            self.action = action
+
+    def set_quota_action(self, action):
+        with self.guard:
+            self.quota_action = action
+
+    def notify_block(self, session, notice):
+        with self.guard:
+            if session == self.session and self._present():
+                self.block_notice = notice
+
+    def activity_sample(self):
+        with self.guard:
+            return dict(self.activity) if self._present() and self.activity else None
+
+    def _record(self, job_id, message, retryable=False):
+        self.results[job_id] = {"id": job_id, "message": message, "retryable": retryable}
+        if len(self.results) > 24:
+            self.results.pop(next(iter(self.results)))
+
+    def result(self, session, job_id, message, retryable=False):
+        with self.guard:
+            if session == self.session:
+                self._record(job_id, message, retryable)
+
+
+class Agent:
+    def __init__(self, store, transport, bridge, stop, *, clock=time.monotonic, activity=None, sid=None):
+        self.store, self.transport, self.bridge, self.stop, self.clock = store, transport, bridge, stop, clock
+        self.state = self.store.read()
+        self.boot = str(uuid4())
+        self.sequence = 0
+        self.anchor = None
+        self.server_floor = 0
+        self.access_deadline = 0
+        self.policy = None
+        self.notice = ""
+        self.snapshot = None
+        self.history = None
+        self.last_credit = None
+        self.lock_attempt = None
+        self.changed = Event()
+        self.ws_ready = Event()
+        self.ws_guard = Lock()
+        self.ws_identity = None
+        from .quota import Counter
+        self.counter = Counter(store)
+        self.activity_adapter, self.sid = activity, sid
+        self.quota_view = {}
+        self.quota_notice = ""
+        self.quota_notice_id = None
+        self.quota_lock_sent = False
+        self.tasks = []
+        self.domain_filter = None
+        self.website_balances = None
+        self.block_guard = Lock()
+        self.recent_blocks = {}
+        self.offline_since = None
+
+    @property
+    def credentials(self):
+        return self.state.get("credentials")
+
+    def now(self):
+        if self.anchor is not None:
+            timestamp, started = self.anchor
+            delta = self.clock() - started
+            if 0 <= delta < FRESH_SECONDS:
+                return max(self.server_floor, int(timestamp + delta))
+        return None
+
+    def _save(self, **updates):
+        value = {**self.state, **updates}
+        self.store.write(value)
+        self.state = value
+
+    def _set_identity(self):
+        with self.ws_guard:
+            cred = self.credentials
+            self.ws_identity = (cred["device_id"], cred["access_token"]) if cred else None
+
+    def enroll(self, code):
+        if self.credentials:
+            return "Máy đã được ghép đôi."
+        if self.state.get("deletion"):
+            return "Máy đang xác nhận việc xóa dữ liệu. Hãy thử lại sau."
+        proof = bytes.fromhex(self.state["proof"]) if "proof" in self.state else secrets.token_bytes(32)
+        self._save(proof=proof.hex())
+        result = EnrollmentResult.model_validate(self.transport.http(
+            "POST", "/enroll/complete", body={"code": code, "device_proof": proof.hex(),
+                                             "installation_id_hash": hashlib.sha256(proof).hexdigest()}))
+        data = result.model_dump(mode="json")
+        key = data.pop("policy_key")
+        self._save(credentials=data, active_key=key["key_id"], keys={key["key_id"]: key["key"]})
+        self.access_deadline = self.clock() + 840
+        self._set_identity()
+        self.changed.set()
+        self.notice = "Máy đã ghép đôi. Đang tải quy tắc của em."
+        return self.notice
+
+    def _revoke_local(self, pending=None):
+        with self.counter.guard, self.block_guard:
+            self.state = pending or {}
+            self.policy = None
+            self.counter.ready = False
+            self.counter.data = {"leases": {}, "warnings": [], "eye_seconds": 0, "alerts": [],
+                                 "closed": {}, "warning_outbox": [], "daily_consumed": {}}
+            self.counter.segment = None
+            self.counter.credit = 0
+            self.store.clear(pending)
+        self.recent_blocks.clear()
+        self.website_balances = None
+        self.quota_view = {}
+        self.quota_notice = ""
+        self.tasks = []
+        self.anchor = self.policy = self.snapshot = self.history = self.lock_attempt = None
+        self.server_floor = 0
+        self.access_deadline = 0
+        self.last_credit = None
+        self.bridge.forget_child()
+        self._set_identity()
+        self.notice = "Quyền kết nối đã hết hoặc đã bị thu hồi. Hãy nhờ phụ huynh ghép đôi lại."
+
+    def _deletion_control(self):
+        pending = self.state.get("deletion")
+        if pending is None:
+            proof = self.state.get("proof") or self.state.get("retired_proof")
+            if not proof:
+                return False
+            try:
+                instruction = self.transport.http("POST", "/device-control/check", body={"proof": proof})
+            except HTTPError as exc:
+                if exc.status == 404:
+                    return False
+                raise
+            pending = {"proof": proof, "job_id": str(UUID(instruction["job_id"]))}
+            self._revoke_local({"deletion": pending})
+        self.transport.http("POST", "/device-control/deletion-ack", body=pending)
+        self.store.clear()
+        self.state = {}
+        self.notice = "Dữ liệu trên máy đã được xóa. Hãy nhờ phụ huynh ghép đôi lại nếu cần."
+        return True
+
+    def _refresh(self):
+        try:
+            pair = DeviceTokens.model_validate(self.transport.http(
+                "POST", "/auth/device/refresh", body={"refresh_token": self.credentials["refresh_token"]}))
+        except HTTPError as exc:
+            if exc.status == 401 and not self._deletion_control():
+                proof = self.state.get("proof")
+                self._revoke_local({"retired_proof": proof} if proof else None)
+            raise
+        if str(pair.device_id) != self.credentials["device_id"]:
+            raise ValueError("Refresh scope mismatch")
+        self._save(credentials={**self.credentials, **pair.model_dump(mode="json")})
+        self.access_deadline = self.clock() + 840
+        self._set_identity()
+
+    def _api(self, method, path, body=None):
+        if self.clock() >= self.access_deadline:
+            self._refresh()
+        try:
+            return self.transport.http(method, path, body=body, token=self.credentials["access_token"])
+        except HTTPError as exc:
+            if exc.status != 401:
+                raise
+        self._refresh()
+        return self.transport.http(method, path, body=body, token=self.credentials["access_token"])
+
+    def _binding(self, key_id):
+        return {name: self.credentials[name] for name in ("device_id", "child_id", "credential_epoch")} | {
+            "key_id": key_id, "trusted_now": self.now()}
+
+    def verify(self, envelope, *, network=False):
+        import base64
+
+        if not isinstance(envelope, dict):
+            raise ValueError("Invalid policy envelope")
+        key_id = envelope.get("key_id")
+        accepted_keys = {self.state.get("active_key"), self.state.get("pending_key")}
+        if not network and (self.now() or 0) < self.state.get("retire_at", 0):
+            accepted_keys.add(self.state.get("retiring_key"))
+        encoded = self.state["keys"].get(key_id) if key_id in accepted_keys else None
+        if not encoded or not verify_envelope(
+                envelope, base64.urlsafe_b64decode(encoded + "="), **self._binding(key_id),
+                previous_version=self.state.get("highest_version", 0),
+                previous_digest=self.state.get("highest_digest")):
+            raise ValueError("Policy signature, binding, or revision rejected")
+        return envelope["payload"]
+
+    def fetch_policy(self):
+        path = "/policy/" + self.credentials["child_id"]
+        env = self._api("GET", path)
+        payload = self.verify(env, network=True)
+        version, digest = payload["version"], policy_digest(payload)
+        self._save(envelope=env, highest_version=version, highest_digest=digest, policy_ack_pending=True)
+        self.policy = payload
+
+    def _ack_policy(self):
+        if self.policy and self.state.get("policy_ack_pending") and self.bridge.presence()[0]:
+            self._api("POST", "/policy/" + self.credentials["child_id"] + "/ack",
+                      {"version": self.policy["version"], "digest": self.state["highest_digest"], "result": "applied"})
+            self._save(policy_ack_pending=False)
+
+    def rotate_policy_key(self):
+        stamp = self.now()
+        if stamp is None:
+            return
+        retiring = self.state.get("retiring_key")
+        if retiring and stamp >= self.state["retire_at"]:
+            self._save(keys={k: v for k, v in self.state["keys"].items() if k != retiring}, retiring_key=None)
+        pending = self.state.get("pending_key")
+        if not pending and not self.state.get("rotation_due"):
+            self._save(rotation_due=stamp + 30 * 86400)
+        elif pending or stamp >= self.state["rotation_due"]:
+            base = "/devices/" + self.credentials["device_id"] + "/policy-key/"
+            if not pending:
+                key = PolicyKey.model_validate(self._api("POST", base + "prepare"))
+                pending = str(key.key_id)
+                self._save(pending_key=pending, keys={**self.state["keys"], pending: key.key},
+                           rotation_started_at=stamp)
+            self._api("POST", base + pending + "/activate")
+            self._save(active_key=pending, pending_key=None, retiring_key=self.state["active_key"],
+                       retire_at=self.state["rotation_started_at"] + FRESH_SECONDS,
+                       rotation_due=stamp + 30 * 86400)
+            self.fetch_policy()
+
+    def publish(self):
+        present, locked, _ = self.bridge.presence()
+        stamp = self.now()
+        fresh = stamp is not None
+        agent_state = ("waiting_tray" if not present else "fail_open" if not fresh else
+                       "waiting_policy" if not self.policy else "locked" if locked else "active")
+        policy = self.policy if fresh and present else None
+        self.bridge.publish({
+            "enrolled": bool(self.credentials), "state": agent_state, "notice": self.quota_notice or self.notice,
+            "notice_id": self.quota_notice_id if self.quota_notice else None,
+            "version": policy["version"] if policy else 0,
+            "quota": [policy["quota"]["weekday_sec"], policy["quota"]["weekend_sec"]] if policy else [None, None],
+            "exceptions": policy["permanent_exceptions"] if policy else [],
+            "transparency": self.snapshot, "history": self.history,
+            "f1": self.quota_view, "tasks": self.tasks, "server_offline": self.offline_since is not None,
+            "emergency_lock": self.state.get("active_lock") is not None and fresh,
+            "override_until": self.state.get("override_until") if fresh and
+                              (self.state.get("override_until") or 0) > stamp else None,
+        })
+        return agent_state
+
+    def _controls(self, *, heartbeat):
+        if heartbeat and self._deletion_control():
+            return
+        nonce = secrets.token_hex(16)
+        credentials = self.credentials
+        data = {"device_id": credentials["device_id"], "nonce": nonce}
+        if heartbeat:
+            self.sequence += 1
+            data.update(boot_id=self.boot, sequence=self.sequence, policy_version=self.state.get("highest_version", 0),
+                        agent_state=self.publish(), tray_present=self.bridge.presence()[0],
+                        queued_events=self.store.count())
+        started = self.clock()
+        response = Control.model_validate(self._api("POST", "/heartbeat" if heartbeat else "/agent/control", data))
+        if (response.nonce != nonce or str(response.device_id) != credentials["device_id"]
+                or response.credential_epoch != credentials["credential_epoch"] or self.clock() - started > 12):
+            raise ValueError("Stale or mismatched control response")
+        if self.now() is not None and response.server_time + 5 < self.now():
+            self.anchor = None
+            self.server_floor = 0
+            self.bridge.set_action(None)
+            raise ValueError("Server time moved backwards")
+        if heartbeat:
+            self.anchor = response.server_time, started
+        # A newer control response can establish that a revision is already effective.
+        # It does not move the monotonic heartbeat deadline.
+        self.server_floor = max(self.server_floor, response.server_time)
+        self.offline_since = None
+        if response.pause_until != self.state.get("pause_until", 0):
+            self._save(pause_until=response.pause_until)
+        if self.last_credit is not None and response.bonus_seconds_today > self.last_credit:
+            self.notice = "Phụ huynh đã cộng thêm thời gian cho hồ sơ của em."
+        self.last_credit = response.bonus_seconds_today
+        for command in response.commands:
+            if (str(command.device_id) != credentials["device_id"] or str(command.child_id) != credentials["child_id"]
+                    or command.status != "delivered" or command.created_at > response.server_time
+                    or command.expires_at <= response.server_time):
+                continue
+            self._command(command)
+        if self.bridge.presence()[0] and self.now() is not None:
+            if self.policy is None and "envelope" in self.state:
+                try:
+                    self.policy = self.verify(self.state["envelope"])
+                except ValueError:
+                    pass
+            if (self.policy is None or response.latest_version > self.policy["version"]
+                    or self.state["envelope"]["key_id"] != self.state.get("active_key")):
+                self.fetch_policy()
+            self._tick_lock()
+            self._ack_policy()
+
+    def _command(self, command):
+        command_id = str(command.id)
+        if command_id in self.state.get("results", {}):
+            return
+        if command.kind == "add_15_minutes":
+            self._record_command(command_id, "applied")
+        elif command.kind == "unlock":
+            self.lock_attempt = None
+            self.bridge.set_action(None)
+            self._record_command(command_id, "applied", active_lock=None,
+                                 override_until=(self.now() or command.created_at) + 900)
+            self.notice = UNLOCK_NOTICE
+        elif command.kind == "lock_now":
+            active = self.state.get("active_lock")
+            if active is None or active["id"] != command_id:
+                self.lock_attempt = None
+                self.bridge.set_action(None)
+                self._save(active_lock={"id": command_id, "expires_at": command.expires_at}, override_until=None)
+                self.notice = LOCK_NOTICE
+
+    def _record_command(self, command_id, result, **updates):
+        results = self.state.get("results", {})
+        self._save(results={**dict(list(results.items())[-255:]),
+                            command_id: {"result": result, "acked": False}}, **updates)
+
+    def _lock_confirmed(self, command_id):
+        if command_id not in self.state.get("results", {}):
+            self._record_command(command_id, "applied")
+            if self.policy and self.bridge.presence()[0] and self.now() is not None:
+                added = self.store.add_event({
+                    "ts": self.now(), "device_id": self.credentials["device_id"],
+                    "child_id": self.credentials["child_id"], "policy_id": self.policy["policy_id"],
+                    "type": "locked", "subject": "parent_command", "duration_sec": 0,
+                })
+                if not added:
+                    self.notice = "Hàng đợi đã đầy. Ứng dụng tạm dừng khóa cho đến khi đồng bộ."
+                    self._save(active_lock=None)
+                    LOG.warning("Local event queue reached its capacity.")
+
+    def _tick_lock(self):
+        present, locked, session = self.bridge.presence()
+        stamp = self.now()
+        active = self.state.get("active_lock")
+        transitions = self.bridge.changes()
+        if active is None or stamp is None or not present or self.policy is None or stamp >= active["expires_at"]:
+            self.lock_attempt = None
+            self.bridge.set_action(None)
+            if active and stamp is not None and stamp >= active["expires_at"]:
+                self._save(active_lock=None)
+                self.notice = "Lệnh Khóa ngay đã hết hạn."
+            return
+        if self.lock_attempt:
+            attempt_session, deadline = self.lock_attempt
+            if (attempt_session == session and locked
+                    and any(change_session == session and change_locked for change_session, change_locked in transitions)):
+                self._lock_confirmed(active["id"])
+                self.lock_attempt = None
+                self.bridge.set_action(None)
+                return
+            if self.clock() < deadline and session == attempt_session:
+                return
+            self.lock_attempt = None
+            self.bridge.set_action(None)
+            if active["id"] in self.state.get("results", {}):
+                self._save(active_lock=None)
+            else:
+                self._record_command(active["id"], "failed", active_lock=None)
+            self.notice = "Windows chưa xác nhận khóa phiên. Em có thể tiếp tục dùng máy."
+            return
+        if locked:
+            self._lock_confirmed(active["id"])
+            return
+        self.lock_attempt = (session, self.clock() + 4)
+        self.bridge.set_action({"type": "lock", "id": str(uuid4()), "notice": LOCK_NOTICE,
+                                "deadline": time.monotonic() + 3})
+
+    def _send_pending(self):
+        for command_id, info in list(self.state.get("results", {}).items()):
+            if not info["acked"]:
+                self._api("POST", "/commands/" + command_id + "/ack", {"result": info["result"]})
+                self._save(results={**self.state["results"], command_id: {**info, "acked": True}})
+        stamp = self.now()
+        if stamp is not None and self.credentials:
+            batch = self.store.batch(stamp)
+            if batch:
+                receipt = EventReceipt.model_validate(self._api("POST", "/events/batch", batch))
+                if str(receipt.batch_id) == batch["batch_id"] and receipt.accepted == len(batch["events"]):
+                    self.store.ack(batch["batch_id"])
+
+    def refresh_view(self):
+        base = "/children/" + self.credentials["child_id"]
+        fresh = Transparency.model_validate(self._api("GET", base + "/transparency")).model_dump(mode="json")
+        self.snapshot = fresh
+        history = RequestHistory.model_validate(
+            self._api("GET", base + "/agent-requests")).model_dump(mode="json")["items"]
+        if self.history:
+            pending = {row["id"] for row in self.history if row["status"] == "pending"}
+            if any(row["id"] in pending and row["status"] != "pending" for row in history):
+                self.notice = "Em có câu trả lời mới từ phụ huynh."
+        self.history = history
+        if self.domain_filter and self.policy:
+            active = self.policy
+            balances = self._api("GET", "/quota/" + self.credentials["child_id"])
+            self.website_balances = (active["policy_id"], self.clock(), balances)
+        self.tasks = self._api("GET", base + "/tasks")["items"]
+
+    def process_job(self):
+        try:
+            session, body = self.bridge.jobs.get_nowait()
+        except Empty:
+            return False
+        present, _, current_session = self.bridge.presence()
+        if not present or current_session != session:
+            return False
+        job_id = body["id"]
+        retryable = False
+        try:
+            if body["op"] == "enroll":
+                message = self.enroll(body["code"])
+            elif not self.credentials:
+                message = "Hãy nhờ phụ huynh ghép đôi máy trước."
+                retryable = True
+            elif body["op"] == "refresh_view":
+                self.refresh_view()
+                message = "Đã tải dữ liệu mới nhất."
+            elif body["op"] == "task_submit":
+                self._api("POST", "/tasks/" + body["task_id"] + "/submit")
+                message = "Đã gửi nhiệm vụ để phụ huynh duyệt."
+            else:
+                draft = ChildRequestCreate(operation_id=UUID(job_id), kind=body["kind"], domain=body.get("domain"))
+                self._api("POST", "/agent/requests", draft.model_dump(mode="json"))
+                message = "Đã gửi. Em có thể xem yêu cầu và câu trả lời trong khay hệ thống."
+        except (HTTPError, ValidationError) as exc:
+            retryable = True
+            message = ("Hãy kiểm tra lại mã hoặc tên miền và thử lại."
+                       if not isinstance(exc, HTTPError) or exc.status in (400, 422)
+                       else "Chưa gửi được. Em có thể thử lại.")
+        except WORK_ERRORS:
+            retryable = True
+            message = "Chưa kết nối được máy chủ an toàn. Em có thể thử lại."
+        self.bridge.result(session, job_id, message, retryable)
+        return body["op"] == "enroll" and bool(self.credentials)
+
+    def socket_loop(self):
+        delay = 1
+        while not self.stop.is_set():
+            with self.ws_guard:
+                identity = self.ws_identity
+            if identity is None:
+                self.stop.wait(0.25)
+                continue
+            try:
+                with self.transport.socket(*identity) as ws:
+                    delay = 1
+                    self.ws_ready.set()
+                    self.changed.set()
+                    while not self.stop.is_set():
+                        with self.ws_guard:
+                            if identity != self.ws_identity:
+                                break
+                        try:
+                            message = ws.recv(timeout=0.5)
+                        except TimeoutError:
+                            continue
+                        if isinstance(message, str) and "control_changed" in message:
+                            self.changed.set()
+            except WORK_ERRORS:
+                self.stop.wait(delay)
+                delay = min(20, delay * 2)
+            finally:
+                self.ws_ready.clear()
+                self.changed.set()
+
+    def filter_context(self):
+        present, locked, session = self.bridge.presence()
+        stamp, policy, credentials = self.now(), self.policy, self.credentials
+        if (self.stop.is_set() or not present or locked or stamp is None or not policy or not credentials
+                or stamp < self.state.get("pause_until", 0)):
+            return None
+        return stamp, policy, credentials, session
+
+    def domain_decision(self, domain):
+        context = self.filter_context()
+        if context and self.domain_filter:
+            stamp, policy, _, _ = context
+            return self.domain_filter.decide(policy, domain, stamp,
+                                             lambda group: self.website_budget(stamp, policy, group))
+
+    def website_budget(self, stamp, policy, group):
+        if self.counter.website_budget(stamp, policy, group):
+            return True
+        cached = self.website_balances
+        if not cached or not self.ws_ready.is_set() or cached[0] != policy["policy_id"] or self.clock() - cached[1] >= 25:
+            return False
+        data = cached[2]
+        if datetime.fromtimestamp(stamp, ZoneInfo(policy["timezone"])).date().isoformat() != data["day"]:
+            return False
+        pools = data["pools"]
+        amounts = [pools["common"]["available"]]
+        if group and "group:" + group in pools:
+            amounts.append(pools["group:" + group]["available"])
+        return all(amount is None or amount > 0 for amount in amounts)
+
+    def domain_queried(self, domain):
+        context = self.filter_context()
+        subject = event_domain(domain)
+        if not context or not subject or not self.domain_filter or domain == self.domain_filter.service_domain:
+            return
+        stamp, policy, credentials, _ = context
+        try:
+            with self.block_guard:
+                if self.credentials is credentials and self.filter_context():
+                    if not self.store.add_event({"ts": stamp, "device_id": credentials["device_id"],
+                            "child_id": credentials["child_id"], "type": "domain_query",
+                            "subject": subject, "duration_sec": 0, "policy_id": policy["policy_id"]}):
+                        self.notice = "Hàng đợi đã đầy. Một số truy vấn chưa thể ghi nhận."
+        except (OSError, ValueError):
+            LOG.warning("DNS query event could not be queued")
+
+    def domain_blocked(self, domain, decision):
+        context = self.filter_context()
+        subject = event_domain(domain)
+        if context and subject:
+            self.record_block(context, "blocked_domain", subject, decision)
+
+    def record_block(self, context, kind, subject, decision):
+        stamp, policy, credentials, session = context
+        active = self.filter_context()
+        if not active or active[1:] != context[1:]:
+            return
+        with self.block_guard:
+            if self.credentials is not credentials:
+                return
+            key = (policy["policy_id"], session, kind, subject, decision.rule)
+            if stamp - self.recent_blocks.get(key, -30) < 10:
+                return
+            self.recent_blocks[key] = stamp
+            if len(self.recent_blocks) > 256:
+                self.recent_blocks.pop(next(iter(self.recent_blocks)))
+            self.bridge.notify_block(session, {
+                "id": str(uuid4()), "subject": subject, "reason": decision.reason,
+                "rule": decision.rule, "actor": decision.actor,
+                "kind": "domain" if kind == "blocked_domain" else "application",
+                "version": policy["version"],
+            })
+            try:
+                if not self.store.add_event({"ts": stamp, "device_id": credentials["device_id"],
+                        "child_id": credentials["child_id"], "type": kind,
+                        "subject": subject, "duration_sec": 0, "policy_id": policy["policy_id"]}):
+                    LOG.warning("F2 activity queue is full")
+            except (OSError, ValueError):
+                LOG.warning("F2 block event could not be queued")
+
+    def enforce_application(self, sample, context):
+        _, policy, _, session = context
+        name = sample["app"]
+        if not name.endswith(".exe") or len(name) > 124 or sample.get("sid") != self.sid:
+            return False
+        decision = decide_app(policy, name, sample.get("sha256"))
+        if (sample.get("hash_state") != "ready" and not sample.get("sha256")
+                and any(rule.get("sha256") for rule in policy["application_rules"])):
+            # A name/default block must not override a possible hash allow.
+            return False
+        active = self.filter_context()
+        if (decision.action == "block" and active and active[1:] == context[1:]
+                and self.activity_adapter.block_group(sample, session)):
+            self.record_block(context, "blocked_app", name, decision)
+            return True
+        return False
+
+    def quota_loop(self):
+        """Deadline enforcement never waits on a blocked HTTPS request."""
+        scan_due = 0
+        scan = None
+        scan_session = None
+        while not self.stop.is_set():
+            tick_started = time.monotonic()
+            next_check = 0.1
+            try:
+                present, locked, session = self.bridge.presence()
+                value = self.bridge.activity_sample()
+                stamp = self.now()
+                credentials = self.credentials
+                if credentials is None:
+                    self.stop.wait(0.1)
+                    continue
+                paused = stamp is not None and stamp < max(self.state.get("pause_until", 0), self.state.get("override_until") or 0)
+                sample = (self.activity_adapter.sample(value, session, self.sid)
+                          if present and self.activity_adapter and stamp is not None and self.policy and not paused and not locked else None)
+                f2 = self.filter_context()
+                if f2 and self.activity_adapter and self.sid and f2[3] == session:
+                    if sample and self.enforce_application(sample, f2):
+                        sample = None
+                    if scan_session != session:
+                        scan = None
+                        scan_due = 0
+                        scan_session = session
+                    if hasattr(self.activity_adapter, "candidates") and tick_started >= scan_due:
+                        if scan is None:
+                            scan = iter(self.activity_adapter.candidates(session, self.sid))
+                        for _ in range(8):
+                            candidate = next(scan, None)
+                            if candidate is None:
+                                scan = None
+                                scan_due = tick_started + 1
+                                break
+                            if sample is None or candidate["pid"] != sample["pid"]:
+                                if not self.filter_context():
+                                    break
+                                self.enforce_application(candidate, f2)
+                else:
+                    scan = None
+                active_lock = self.state.get("active_lock")
+                with self.counter.guard:
+                    if self.credentials is not credentials:
+                        continue
+                    result = self.counter.step(mono=time.monotonic(), stamp=stamp, policy=self.policy,
+                        credentials=credentials, sample=sample, locked=locked,
+                        pause_until=self.state.get("pause_until", 0), override_until=self.state.get("override_until") or 0,
+                        wall=time.time())
+                next_check = result.get("next_check", 0.1)
+                if result["time_uncertain"] and self.counter.data["alerts"] and self.counter.data["alerts"][-1]["code"] == "elapsed_gap":
+                    self.anchor = None
+                    self.changed.set()
+                self.quota_view = {**result, "pause_until": self.state.get("pause_until", 0),
+                                   "offline": not self.ws_ready.is_set()}
+                for kind, amount in result["notices"]:
+                    self.quota_notice_id = str(uuid4())
+                    if kind == "eye":
+                        self.quota_notice = "Em hãy nhìn một vật ở xa khoảng 6 mét trong 20 giây nhé!"
+                    elif not self.ws_ready.is_set():
+                        with self.counter.guard:
+                            for pending in self.counter.data["warning_outbox"]:
+                                if pending["threshold"] == amount and not pending["delivered"]:
+                                    pending["delivered"] = True
+                            self.counter.save()
+                        self.quota_notice = f"Còn {amount // 60} phút. Em hãy lưu bài trước khi hết giờ."
+                if locked and self.quota_lock_sent and stamp is not None and self.policy:
+                    self.counter.event(self.policy, stamp, "locked")
+                    self.quota_lock_sent = False
+                reason = result["reason"]
+                if reason == "group" and sample:
+                    exceptions = {r["subject"] for r in self.policy.get("permanent_exceptions", []) if r["kind"] == "application"}
+                    if sample["app"] not in exceptions and self.activity_adapter.block_group(sample, session):
+                        if f2:
+                            self.record_block(f2, "blocked_app", sample["app"],
+                                              Decision("block", "Nhóm ứng dụng đã hết giờ.",
+                                                       "Ngân sách nhóm", "Phụ huynh"))
+                        else:
+                            self.counter.event(self.policy, stamp, "blocked_app", sample["app"])
+                    self.quota_notice = "Nhóm ứng dụng này đã hết giờ. Em vẫn có thể dùng ứng dụng học tập."
+                    self.bridge.set_quota_action(None)
+                elif reason and stamp is not None and present and not active_lock:
+                    message = ("Đã hết khung giờ được phép sử dụng." if reason == "schedule" else
+                               "Đã hết ngân sách trên máy này. Em hãy lưu bài và kết nối để cập nhật thời gian.")
+                    self.quota_notice = message
+                    if locked:
+                        if self.quota_lock_sent:
+                            self.counter.event(self.policy, stamp, "locked")
+                            self.quota_lock_sent = False
+                        self.bridge.set_quota_action(None)
+                    else:
+                        action = self.bridge.quota_action
+                        if action is None or action["deadline"] <= time.monotonic():
+                            self.bridge.set_quota_action({"type": "lock", "id": str(uuid4()), "notice": message,
+                                "deadline": time.monotonic()+2, "immediate": True})
+                            self.quota_lock_sent = True
+                else:
+                    self.bridge.set_quota_action(None)
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                self.counter.ready = False
+                self.bridge.set_quota_action(None)
+                self.quota_notice = "Ứng dụng tạm dừng kiểm soát vì chưa xác minh được bộ đếm."
+                LOG.exception("F1 counter safely stopped")
+            self.stop.wait(max(0.001, next_check - (time.monotonic()-tick_started)))
+
+    def sync_quota(self):
+        if self.now() is None or self.policy is None:
+            return
+        self.counter.reconcile(self._api, self.credentials, self.state["keys"], self.now(), self.policy)
+        self.counter.renew(self._api, self.credentials, self.state["keys"], self.now(), self.policy)
+        with self.counter.guard:
+            alerts = [dict(row) for row in self.counter.data["alerts"] if not row.get("synced")]
+            warnings = [dict(row) for row in self.counter.data["warning_outbox"] if not row["synced"]]
+        for row in alerts:
+            self._api("POST", "/agent/security", {k: row[k] for k in ("operation_id", "ts", "code")})
+            with self.counter.guard:
+                for stored in self.counter.data["alerts"]:
+                    if stored["operation_id"] == row["operation_id"]:
+                        stored["synced"] = True
+                self.counter.save()
+        for row in warnings:
+            try:
+                response = self._api("POST", "/quota/warnings/claim", {k: row[k] for k in ("day", "version", "threshold")})
+            except HTTPError as exc:
+                if exc.status != 409:
+                    raise
+                response = {"claimed": False}
+            with self.counter.guard:
+                stored = next(w for w in self.counter.data["warning_outbox"] if w["key"] == row["key"])
+                deliver = response["claimed"] and not stored["delivered"]
+                stored["synced"] = stored["delivered"] = True
+                self.counter.save()
+            if deliver:
+                self.quota_notice_id = str(uuid4())
+                self.quota_notice = f"Còn {row['threshold']//60} phút. Em hãy lưu bài trước khi hết giờ."
+
+    def run(self):
+        self._set_identity()
+        socket_worker = Thread(target=self.socket_loop, name="ogk-wss", daemon=True)
+        socket_worker.start()
+        counter_worker = Thread(target=self.quota_loop, name="ogk-counter", daemon=True)
+        counter_worker.start()
+        heartbeat_due = poll_due = flush_due = view_due = 0
+        errors = 0
+        retry_due = prune_due = deletion_due = 0
+        try:
+            while not self.stop.is_set():
+                current = self.clock()
+                self._tick_lock()
+                self.publish()
+                if current >= prune_due:
+                    try:
+                        self.store.prune(self.now() or max(self.server_floor, int(time.time())))
+                    except OSError:
+                        LOG.warning("Local activity retention could not run")
+                    prune_due = current + 900
+                if (current >= deletion_due and not self.credentials
+                        and (self.state.get("deletion") or self.state.get("retired_proof"))):
+                    try:
+                        self._deletion_control()
+                        deletion_due = current + 60
+                    except WORK_ERRORS:
+                        deletion_due = current + 5
+                if current >= retry_due and self.process_job():
+                    heartbeat_due = poll_due = view_due = 0
+                    retry_due = 0
+                if not self.credentials or current < retry_due:
+                    self.stop.wait(0.1)
+                    continue
+                try:
+                    if current >= heartbeat_due:
+                        self._controls(heartbeat=True)
+                        heartbeat_due = current + HEARTBEAT_SECONDS
+                        poll_due = current + (25 if self.ws_ready.is_set() else POLL_SECONDS)
+                    elif current >= poll_due or self.changed.is_set():
+                        self.changed.clear()
+                        self._controls(heartbeat=False)
+                        poll_due = current + (25 if self.ws_ready.is_set() else POLL_SECONDS)
+                    elif self.bridge.presence()[0] and current >= view_due:
+                        self.refresh_view()
+                        view_due = current + 20
+                    if not self.credentials:
+                        continue
+                    needs_ack = any(not item["acked"] for item in self.state.get("results", {}).values())
+                    if needs_ack or current >= flush_due:
+                        self._send_pending()
+                        self.rotate_policy_key()
+                        flush_due = current + 2
+                        if self.credentials:
+                            self.sync_quota()
+                    errors = 0
+                except WORK_ERRORS as exc:
+                    errors += 1
+                    if self.offline_since is None:
+                        self.offline_since = self.clock()
+                    retry_due = self.clock() + min(20, 2 ** min(errors - 1, 5))
+                    if errors == 1:
+                        LOG.info("Backend operation unavailable: %s", type(exc).__name__)
+                self.stop.wait(0.1)
+        finally:
+            self.bridge.set_action(None)
+            self.bridge.set_quota_action(None)
+            counter_worker.join(timeout=3)
+            socket_worker.join(timeout=6)

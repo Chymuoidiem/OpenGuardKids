@@ -4,6 +4,8 @@ import os
 
 from fastapi import APIRouter, Request, Response
 import pyotp
+import qrcode
+from qrcode.image.svg import SvgPathFillImage
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
@@ -42,6 +44,31 @@ def create_parent(db, login, password_hash, display_name, timestamp):
 def totp_key(request, record):
     return decrypt(settings(request).master_key, f"totp/{record.user_id}/secret",
                    record.encrypted_secret).decode("ascii")
+
+
+def provisioning_uri(user, secret):
+    return pyotp.TOTP(secret).provisioning_uri(name=user.login_normalized, issuer_name="OpenGuard Kids")
+
+
+@router.get("/totp/status")
+def totp_status(request: Request):
+    with Session(engine(request)) as db:
+        actor = browser(db, request, roles={"parent"})
+        record = db.get(Totp, actor.user.id)
+        return {"enabled": bool(record and record.enabled)}
+
+
+@router.get("/totp/qr")
+def totp_qr(request: Request):
+    with Session(engine(request)) as db:
+        actor = browser(db, request, roles={"parent"})
+        record = db.get(Totp, actor.user.id)
+        if not record or record.enabled or record.pending_until <= now(request):
+            raise unauthorized()
+        qr = qrcode.make(provisioning_uri(actor.user, totp_key(request, record)),
+                         image_factory=SvgPathFillImage)
+        return Response(qr.to_string(), media_type="image/svg+xml",
+                        headers={"Content-Security-Policy": "default-src 'none'; sandbox"})
 
 
 def accept_otp(request, record, candidate, timestamp):
@@ -116,11 +143,16 @@ def register(body: Register, request: Request):
 
 @router.post("/login", response_model=SessionView)
 def login(body: Login, request: Request, response: Response):
+    return verify_login(body, request, response)
+
+
+def verify_login(body, request, response=None, *, uninstall_proof=None):
     rate(request, "login-ip", peer(request), 10, 60)
     normalized = body.login.lower()
     with Session(engine(request)) as db:
-        actor = browser(db, request, required=False)
-        require_csrf(request, actor.session if actor else None)
+        actor = browser(db, request, required=False) if uninstall_proof is None else None
+        if uninstall_proof is None:
+            require_csrf(request, actor.session if actor else None)
         snapshot = find_user(db, normalized)
         password_hash = snapshot.password_hash if snapshot else request.app.state.dummy_password_hash
         known_user = snapshot.id if snapshot else None
@@ -129,8 +161,9 @@ def login(body: Login, request: Request, response: Response):
     timestamp = now(request)
     result = None
     with transaction(engine(request)) as db:
-        actor = browser(db, request, required=False)
-        require_csrf(request, actor.session if actor else None)
+        actor = browser(db, request, required=False) if uninstall_proof is None else None
+        if uninstall_proof is None:
+            require_csrf(request, actor.session if actor else None)
         user = find_user(db, normalized)
         if user and user.id == known_user and user.password_hash == password_hash and (
             user.locked_until is None or user.locked_until <= timestamp
@@ -140,10 +173,15 @@ def login(body: Login, request: Request, response: Response):
                 user.locked_until = None
             if valid_password and accept_second_factor(db, request, user, body, timestamp):
                 user.failed_count = 0
-                if actor:
-                    actor.session.revoked_at = timestamp
-                audit(db, request, user.id, "auth.login", user.id)
-                result = mint_session(db, response, user, timestamp)
+                if uninstall_proof is not None:
+                    from .devices import authorize_local_removal
+
+                    result = authorize_local_removal(db, request, user, uninstall_proof, timestamp)
+                else:
+                    if actor:
+                        actor.session.revoked_at = timestamp
+                    audit(db, request, user.id, "auth.login", user.id)
+                    result = mint_session(db, response, user, timestamp)
             else:
                 user.failed_count += 1
                 if user.failed_count == 5:
@@ -177,6 +215,7 @@ def reauthenticate(body: Reauthenticate, request: Request):
     with Session(engine(request)) as db:
         actor = browser(db, request, roles={"parent"}, write=True)
         user_id, password_hash = actor.user.id, actor.user.password_hash
+    rate(request, "reauth-ip", peer(request), 15, 900)
     rate(request, "reauth", user_id, 5, 900)
     valid_password = password_ok(password_hash, body.password)
     with transaction(engine(request)) as db:
@@ -209,9 +248,7 @@ def totp_setup(body: Capability, request: Request):
                                           secret.encode("ascii"))
         record.pending_until = timestamp + 300
         record.last_step = None
-        return {"secret": secret, "otpauth_uri": pyotp.TOTP(secret).provisioning_uri(
-            name=actor.user.login_normalized, issuer_name="OpenGuard Kids",
-        )}
+        return {"secret": secret, "otpauth_uri": provisioning_uri(actor.user, secret)}
 
 
 @router.post("/totp/verify")
@@ -219,6 +256,7 @@ def totp_verify(body: VerifyTotp, request: Request):
     with Session(engine(request)) as db:
         actor = browser(db, request, roles={"parent"}, write=True)
         user_id = actor.user.id
+    rate(request, "totp-verify-ip", peer(request), 15, 300)
     rate(request, "totp-verify", user_id, 5, 300)
     with transaction(engine(request)) as db:
         actor = browser(db, request, roles={"parent"}, write=True)

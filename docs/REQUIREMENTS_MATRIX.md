@@ -10,7 +10,7 @@ Ngày lập: 2026-11-12. Phạm vi gồm toàn bộ DOCX gốc, các bổ sung M
 - TnRm = bảng thứ n, hàng m (tính header); Pn = đoạn cấp body thứ n trong OOXML. Định vị không dựa trên số trang cached trong footer.
 - **B** = BẮT BUỘC; **N** = NÊN CÓ; **T** = CÓ THÌ TỐT; **C** = CẤM. Bổ sung bắt buộc theo M/A được ghi rõ nguồn, không gán nhầm là yêu cầu nguyên văn DOCX.
 - Module: **S** server; **Agt** agent; **UI** dashboard/tray; **Ops** setup/cleanup; **QA** tests/evidence/docs. Phase P00–P14 ở [kế hoạch](IMPLEMENTATION_PLAN.md). Test `V-<ID>` là định danh kiểm chứng dự kiến, chưa phải test đã chạy.
-- Trạng thái nghiệm thu chức năng của **mọi hàng dưới đây là NOT TESTED**. Ba sản phẩm học thuật FNL01–03 được **hoãn ngoài đợt phát triển**; không phải NOT APPLICABLE. Cấm được kiểm tra như yêu cầu phủ định, không phải chức năng sẽ xây.
+- Các hàng dưới đây giữ acceptance dự kiến của kế hoạch gốc; kết quả tự động/backend/P07/F1 cập nhật ở các bảng bằng chứng cuối file. F1: **F1 IMPLEMENTATION COMPLETE – WINDOWS E2E PENDING**, 30/30 test F1 và 56/56 toàn repository (0 fail/skip); các V-ID Windows chưa chạy vẫn **NOT TESTED**. Ba sản phẩm học thuật FNL01–03 được **hoãn ngoài đợt phát triển**; không phải NOT APPLICABLE. Cấm được kiểm tra như yêu cầu phủ định, không phải chức năng sẽ xây.
 
 ## Bối cảnh và kiến trúc gốc
 
@@ -202,4 +202,71 @@ Các đoạn ngoài bảng LO1–6, danh mục cấm, sơ đồ kiến trúc, v�
 | NET01, F401, F505 | [Policy và thiết bị](../tests/test_policy_device_integration.py) | Một code chỉ một người thắng, timeout/attempt, nhiều thiết bị, ownership, refresh rotation/replay/revoke |
 | F403, F404 | [Policy và thiết bị](../tests/test_policy_device_integration.py), [Foundation](../tests/test_foundation.py) | Revision/ETag, outbox và audit, canonical JSON/MAC, rollback/sai thiết bị, key rotation, ẩn IP child-view. SLA và agent cache thuộc các phase sau |
 | F501–F503, F507 | [Auth](../tests/test_auth_integration.py), [Policy và thiết bị](../tests/test_policy_device_integration.py) | Argon2id/lockout/IP rate, CSRF/rotation/expiry, TOTP/recovery, roles và truy vấn cách ly. QR UI và SID/tray chưa nghiệm thu |
-| F504, F506 | [TLS loopback](../tests/test_tls_integration.py), [Foundation](../tests/test_foundation.py), [Policy và thiết bị](../tests/test_policy_device_integration.py) | CA/hostname, AES-GCM/AAD và hash credential. Pinning và DPAPI cần agent Windows |
+| F504, F506 | [TLS loopback](../tests/test_tls_integration.py), [Foundation](../tests/test_foundation.py), [Policy và thiết bị](../tests/test_policy_device_integration.py) | CA/hostname, AES-GCM/AAD và hash credential. Pinning và DPAPI tiếp tục được kiểm thử ở mục P07 bên dưới |
+
+## Bằng chứng bổ sung Windows Agent
+
+| Mục | Bằng chứng tự động | Còn cần kiểm chứng |
+|---|---|---|
+| ARC01–02, F508/F510/F511, NT01 | [IPC Win32](../tests/test_named_pipe_windows.py), [Agent](../tests/test_windows_agent.py): challenge hết hiệu lực, lease Tray và từ chối IPC ngoài allowlist | V-AG01, V-AG03–04, V-AG07: ACL/SID/SCM, icon thật, mất Tray, chuyển user và khóa desktop |
+| ARC05, NET01–05, F402–403, F504/F506 | [Agent](../tests/test_windows_agent.py): DPAPI user, pairing HTTPS, hostname/CA/SPKI/WSS scope, policy MAC/rollback/rotation, heartbeat sequence, event queue idempotency và command ACK | V-AG03/V-AG05–06: nhịp/SLA thực, pin rotation trong VM, boot/sleep; counter/lease/escrow ở P03/P08 |
+| NT02–06, F407 | [Agent](../tests/test_windows_agent.py): event đóng bảy trường, từ chối URL, request/feedback cùng scope, nguồn report chung và gỡ khóa OGK không đổi trạng thái Windows trong adapter | V-AG02–03: UI/khóa thật; report đầy đủ, điều kiện cấp quota, chặn app/DNS và miễn chặn ở các phase tương ứng |
+
+
+## Bằng chứng F1 ngày 2026-11-13
+
+Mã ở Bright; [test F1](../tests/test_f1.py), [giao thức và runbook VM](F1_TIME_QUOTA.md), [kết quả cuối](PROGRESS.md). Không dùng bảng này để coi Windows E2E là PASS. [JUnit cuối](evidence/all-bright-final.xml), [phép đo dispatch QPC](evidence/f1-realtime-180-v2.json) (không gọi khóa Windows).
+
+| Yêu cầu | Implementation và bằng chứng tự động | Nghiệm thu Windows còn lại |
+|---|---|---|
+| F101/F104 | Quota weekday/weekend, null/0, within/after/disabled grace; test deadline 180s, 1200s và cảnh báo 600/300/60; cảnh báo online có hiệu chỉnh unreported usage | Dispatch đến WTS locked 180s trên SCM/Tray thật |
+| F102/F110 | Policy và UI 336 checkbox, copy/preset; test mọi slot, schedule thắng grace/pause hết hạn; API ETag và SQLite thật | SLA ngoài lịch đến locked ≤5s |
+| F103 | Counter monotonic/awake clock, idle300, lock/pause, fractional foreground; 14.401 điểm cho 14.400 khoảng của giờ giả lập | Đo độc lập một giờ Windows thực, sleep/hibernate/resume và lock/unlock thật |
+| F105/F109 | Trusted day Asia/Ho_Chi_Minh, split midnight, không dùng RTC tạo quota, audit lệch120s; reboot mất anchor không mint grant | Rollback RTC/reboot VM và boundary nửa đêm với session thật |
+| F106 | Lease common+group atomic, debit/cumulative riêng; test fractional switching; runtime hết nhóm chỉ gọi adapter nhóm, không gửi desktop lock | Dừng app lab thực, PID recycle/safety exemptions và học tập tiếp tục trên VM |
+| F107 | Task create/submit/approve; AES-GCM description; approval concurrent/replay một reward; API ownership; UI thật | Flow Tray trong Standard User, thông báo sau approve |
+| F108 | Hai connections cạnh tranh, retry, receipt conflict/order, lost response/ACK, crash/reboot, hai ví offline; không timeout refund, không tăng tiền theo máy | Hai VM online/offline/crash Service và đối soát sau khôi phục |
+| F406 | Pause 7200 thuộc hồ sơ, hủy, trusted expiry, không trừ/ghi app; control phân phối mọi máy | SCM lock_now/pause cạnh tranh, tự hết hạn thực |
+| Nhắc mắt 20-20-20 | Mỗi 1200s active, checkpoint và notification ID riêng; tests idle/locked/sleep không cộng; không phát desktop lock | Hiển thị nhiều chu kỳ trong Tray thật |
+| Freshness 72h, NT1–NT6 liên quan F1 | Đúng 259200s fail-open, time-uncertain reboot, không truy thu; UI/tray và event bảy trường; audit riêng | DPAPI LocalSystem/ACL và mất Tray/shell trên VM; retention/deletion toàn hệ thống thuộc P12 |
+
+Bảng phân loại riêng đầy đủ 16 hạng mục (triển khai / unit-integration / Windows thật / còn thiếu) và checklist SCM/Tray/idle/sleep/ngoại lệ an toàn: [F1_TIME_QUOTA](F1_TIME_QUOTA.md#chốt-từng-hạng-mục-f1). Windows E2E chưa thực hiện trong lượt chốt này.
+
+## Mốc chuẩn bị VM F1 (2026-11-13)
+
+W-F1-01 đến W-F1-07 **BLOCKED** tại mốc này vì chưa có guest Windows hoàn tất cài đặt. Hai VM đã có snapshot đĩa trống. Regression **56 PASS / 0 FAIL / 0 SKIPPED** thuộc kiểm thử tự động. Dispatch 180 giây, WTS lock, độ chính xác một giờ và các phép đo VM còn **NOT TESTED**. [Bằng chứng](evidence/f1-vm-preflight.json), [checklist](F1_TIME_QUOTA.md#checklist-nghiệm-thu-vm-còn-lại).
+
+Mốc khôi phục 21:07 UTC+7: W-F1-01 đến W-F1-07 vẫn **BLOCKED** vì cài guest chưa hoàn tất. A đang cài thủ công trên đĩa mới, B giữ nguyên ở 23%. Không có dữ liệu WTS lock hoặc độ chính xác một giờ. [Trạng thái và bằng chứng](evidence/f1-vm-recovery.json).
+
+
+## Bằng chứng F2
+
+[Hướng dẫn và checklist VM](F2_FILTERING.md) · [JUnit regression](evidence/f2-regression-final.xml) · [Kết quả từng domain](evidence/f2-domain-results.csv).
+
+| Yêu cầu | Bằng chứng tự động hoặc kiểm tra mã | Nghiệm thu Windows |
+|---|---|---|
+| F201, F210 | Hash đổi tên tệp giả, invalidation khi thay tệp, lỗi đọc, precedence, safety và dispatch adapter | **BLOCKED** · Notepad thật, SID/PID và bảo vệ process Windows |
+| F202 | Block event và IPC view chỉ mang dữ liệu tối thiểu, có lý do/quy tắc/người đặt. Kết thúc chỉ dùng handle đã kiểm tra | **BLOCKED** · SCM và cửa sổ Tray thật |
+| F203 | UDP/TCP loopback với DNS upstream mô phỏng, hậu tố, TTL, TCP fallback, timeout/FORMERR | **BLOCKED** · cổng 53 và resolver hệ thống của guest |
+| F204, DATA01 | 50/50 chính, 0/20 dương tính giả giáo dục, 10/10 bổ sung. 37/37 allow và 13/13 block trong bộ chính | **BLOCKED** · kiểm tra thao tác từ browser trong guest |
+| F205, NT06 | 226 mục, đủ sáu nhóm, nguồn và trạng thái, cổng trường khai báo và tài nguyên khẩn cấp ưu tiên | **BLOCKED** · tải tài nguyên và luồng khai báo từ browser |
+| F206 | CNAME/A/AAAA của Google/Bing/YouTube và ca cache qua loopback | **BLOCKED** · nslookup, cache hệ điều hành và giao diện trình duyệt |
+| F207 | DoH list, endpoint bổ sung, canary NXDOMAIN. PowerShell script qua parser | **BLOCKED** · Chrome/Edge Secure DNS thực tế |
+| F208, F211 | Script Administrator sao lưu, cấu hình NIC, phục hồi khi gỡ; agent chuyển tiếp khi fail-open/pause | **BLOCKED** · 8.8.8.8 từ Standard User, IPv4/IPv6, SCM recovery và rollback |
+| F209 | CONNECT, origin TLS thật, allow/block, CA sai, SNI ngoài phạm vi, proxy ngừng và dữ liệu request | **BLOCKED** · origin của nhóm, profile lab và thao tác cài/gỡ CA |
+| NT03, NT04, F404 | Ký/kiểm policy, event F3 bảy trường, child request/feedback qua bảng nghiệp vụ hiện có | **BLOCKED** · vòng đời policy→Tray→request trên guest |
+
+## Task 5 — F3, F4 và F5
+
+| Yêu cầu | Kết quả trong môi trường hiện tại | Nghiệm thu còn chờ |
+|---|---|---|
+| F301–F303, F306 | Schema bảy trường/chín loại, domain PSL, dedup theo batch, báo cáo từ ledger và cùng dữ liệu qua API/CSV/child-view. Dashboard Chrome 390 px gọi SQLite thật | Tray thực trên guest W-T5-06 |
+| F304–F305 | Retention định kỳ, xóa hồ sơ và tombstone, cache agent xóa trước ACK, tái kết nối thử bằng API và DPAPI. [Quyền riêng tư](PRIVACY.md), [bản dành cho trẻ](PRIVACY_CHILD.md) | W-T5-04 và diễn tập backup/restore |
+| F307, F406 | Giữ cơ chế nghỉ mắt và pause 2 giờ của F1. Báo cáo hiển thị giờ thưởng và trạng thái pause | W-T5-06 |
+| F401, F403–F404, F407 | Dùng ghép đôi, scope, HMAC và WSS hiện có. Có bảng trạng thái thiết bị, yêu cầu child-view, phản hồi và ACK lệnh cộng giờ | SLA và WTS ở W-T5-02/03 |
+| F405, F505 | Gỡ có xác thực parent tại máy, audit, thu hồi token, dừng SCM, phục hồi DNS đã quản lý và xóa dữ liệu. Proxy/CA cấu hình thủ công của lab cần người vận hành hoàn nguyên trước khi xác nhận gỡ | W-T5-05 |
+| F501–F507 | Auth, CSRF, session, OTP/recovery, QR nội bộ, token scope, pinning, AES-GCM và phân quyền đã qua API/loopback | Xoay CA/pin trên guest |
+| F508, F510–F511 | Duy trì Service LocalSystem, Tray Standard User, ACL, DPAPI và IPC kiểm SID/session/PID | W-T5-01/06 |
+| F509 | [Mô hình STRIDE và checklist ASVS](THREATMODEL.md) | Các bài VM và backup ghi riêng trong tài liệu |
+
+Bài kiểm thử mới nằm trong [test_task5.py](../tests/test_task5.py). Xem phương pháp tổng hợp và phạm vi Windows tại [kiểm chứng Task 5](TASK5_VERIFICATION.md).

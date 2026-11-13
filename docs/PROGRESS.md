@@ -1,5 +1,102 @@
 # Tiến độ OpenGuard Kids
 
+## Task 5 — F3, F4 và F5 (2026-11-13)
+
+Đã tích hợp vào Bright từ bản chụp giữ nguyên thay đổi chưa commit. Mã, script và test đã đối chiếu SHA-256 với bản chạy regression. Giữ nguyên DOCX gốc và bằng chứng Task 1–4.
+
+- **F3.** Báo cáo ngày/tuần và CSV BOM UTF-8 từ cùng nguồn ledger F1, cộng dồn thời gian hai máy, đối chiếu duration app theo grant đã chốt, đếm DNS và lượt chặn riêng. Dashboard và màn hình trẻ dùng API thật. Event vẫn đúng bảy trường/chín loại. Agent phát thêm DNS query ở đường xử lý DNS hiện có, chỉ lưu tên miền theo PSL. Retention định kỳ trên server/local. Xóa toàn bộ hồ sơ yêu cầu xác thực lại, có tombstone và theo dõi ACK từng máy. [Phương pháp báo cáo](TASK5_VERIFICATION.md)
+- **F4.** Dùng ghép đôi, policy HMAC, heartbeat/WSS và pause 2 giờ hiện có. Dashboard có trạng thái thiết bị, phiên bản và lệnh khẩn. Cộng giờ ghi entitlement một lần, trạng thái applied chờ ACK. Child-view gửi yêu cầu và xem phản hồi. Audit lưu giá trị cũ/mới và mã hóa IP. Gỡ có xác thực parent, thu hồi, audit, dừng SCM và phục hồi DNS/DoH được quản lý. Proxy/CA cấu hình thủ công trong lab cần hoàn nguyên thủ công trước khi xác nhận. Installer hiện không tạo firewall rule.
+- **F5.** Giữ cơ chế Argon2id, session, CSRF, TLS/SPKI, AES-GCM, DPAPI và phân quyền của backend. Bổ sung QR TOTP sinh nội bộ, luồng UI và rate limit IP cho xác thực lại/OTP setup. [Quyền riêng tư](PRIVACY.md) · [Bản dành cho trẻ](PRIVACY_CHILD.md) · [STRIDE và ASVS](THREATMODEL.md)
+
+**Regression cuối 142 PASS / 0 FAIL / 0 ERROR / 0 SKIPPED**, 248,65 giây, gồm 6 bài Task 5. DNS chính **50/50**, bổ sung **10/10**. Một lần trước đó timeout bắt tay WSS trong lúc chạy Chrome song song. Ca riêng và hai lần regression sau đều đạt. Migration `0004` qua upgrade/check/downgrade/upgrade/check trên SQLite sạch. Đã kiểm tra JavaScript/PowerShell, dependency lock và `git diff --check`. [JUnit](evidence/task5-regression.xml)
+
+Chrome với API và SQLite thật xác minh đăng nhập, tạo hồ sơ, CSV, mã ghép đôi, QR TOTP, child-view gửi yêu cầu, phụ huynh duyệt và cộng 900 giây, xóa có xác thực lại và hiển thị một thiết bị offline đang chờ. Parent/child đều vừa chiều rộng 390 px. Chrome dùng cầu nối HTTP chỉ trên localhost cho CA tạm. Kết nối từ cầu nối đến backend xác minh CA/hostname. HTTPS/WSS và pinning của agent được kiểm thử riêng trong pytest.
+
+**Windows E2E BLOCKED.** W-T5-01…06 và các ca F1/F2 trước đây vẫn chờ hai VM. Chưa có phép đo thực dashboard → agent cho policy ≤60 giây/lệnh <5 giây, WTS, ACL/LocalSystem, gỡ và hoàn nguyên mạng trong guest, hoặc xóa hai VM. Backup/restore theo runbook quyền riêng tư chưa diễn tập. Mã và regression sẵn sàng cho bước tiếp theo khi được yêu cầu. [Ma trận yêu cầu](REQUIREMENTS_MATRIX.md) · [Danh sách bài Windows](TASK5_VERIFICATION.md#nghiệm-thu-windows-còn-chờ)
+
+## F2 IMPLEMENTATION COMPLETE – WINDOWS E2E BLOCKED (2026-11-13)
+
+Đã tích hợp lọc ứng dụng theo SHA-256 hoặc basename, phân nhóm học tập/trò chơi, giới hạn theo SID và phiên console, kiểm tra tiến trình quan trọng, thông báo Tray và event F3. DNS UDP/TCP có chuẩn hóa theo nhãn, cache/TTL, timeout, phân loại sáu nhóm và ngoại lệ ưu tiên cho trường học và dịch vụ khẩn cấp. DNS SafeSearch hỗ trợ Google, Bing, YouTube theo hostname đã cấu hình. DoH có endpoint list, canary và cấu hình Chrome/Edge. Script lab quản lý DNS adapter và phục hồi khi gỡ. Proxy HTTPS lab kiểm thử CONNECT và lọc /allowed, /blocked trên một origin được chỉ định.
+
+Dashboard cập nhật bằng cùng policy API, ETag, MAC, heartbeat, audit và cache hiện có. Yêu cầu báo chặn nhầm và phản hồi dùng bảng nghiệp vụ riêng. F1 tiếp tục cấp và đối soát quota qua ledger cũ. Quyết định DNS theo lịch/số dư tại thời điểm truy vấn; cache trình duyệt và kết nối đang mở có thể tiếp tục.
+
+Regression toàn kho trên snapshot Bright dùng để phát triển và kiểm tra **136 PASS / 0 FAIL / 0 ERROR / 0 SKIPPED**, 349,57 giây, gồm 80 F2, 30 F1 và 26 test còn lại. Các file F2 được đối chiếu SHA-256 sau khi chép vào Bright. [JUnit](evidence/f2-regression-final.xml)
+
+Bộ 50 chính đạt **50/50**, gồm 37/37 ca cho phép và 13/13 ca chặn. Dương tính giả giáo dục **0/20**. Bộ bổ sung đạt **10/10**, gồm năm DoH và năm domain mô phỏng. Các ca thực sự gửi DNS qua loopback đến resolver thử nghiệm, với danh mục 226 mục được lưu riêng. [Kết quả từng ca](evidence/f2-domain-results.csv) · [Danh mục](../agent/domain_catalog.csv)
+
+Đã kiểm tra khóa dependency, tương thích package, cú pháp JavaScript/PowerShell và git diff. Windows E2E **BLOCKED** vì chưa có guest ổn định. Notepad thật đổi tên, SCM/Tray, SafeSearch/Secure DNS trong browser, 8.8.8.8 từ Standard User, rollback DNS và cấu hình HTTPS/CA trên guest đều chờ nghiệm thu. [Hướng dẫn và checklist Windows](F2_FILTERING.md)
+
+## F1 IMPLEMENTATION COMPLETE – WINDOWS E2E PENDING (2026-11-13)
+
+Đã tiếp tục và hoàn thiện F1 trong repository `E:/2026-2027/Học kỳ 1/Computer Network/project/OpenGuardKids/Bright`, giữ nguyên tiến độ chưa commit trước gián đoạn. Đã kiểm tra Git status/diff và đối chiếu bản làm việc `ogk-f1`; không reset/clean, không triển khai F2/DNS/Application Blocking tổng quát, không tạo Word/PDF. Các mốc P07/backend/P00 bên dưới là lịch sử, không phải trạng thái hiện tại của F1.
+
+Đã đối chiếu AGENTS.md, MASTER_PROMPT phần VI và các phần quota/offline/freshness/minh bạch liên quan, IMPLEMENTATION_PLAN và DOCX gốc `docs/requirements/DoAn_UD_QL_SD_PC_TreEm.docx`. SHA-256 DOCX giữ nguyên `b7d073673f54b919cf131bbd45fa58a3e65e54edca1a93e2fa7d3d0d6cd7f1ae`. Không bỏ yêu cầu BẮT BUỘC/NÊN CÓ/CÓ THÌ TỐT của F1.
+
+### Phần đã tích hợp
+
+- Quota weekday/weekend và lịch 7×48, copy/preset, grace within/after/disabled, cảnh báo 600/300/60 giây, hard deadline mặc định 180 giây. Counter tách khỏi network, idle vượt 300 giây không tính, loại thời gian sleep/lock/pause, nhắc mắt sau mỗi 1200 giây active.
+- Ledger theo **child/day/pool**, nhiều thiết bị dùng chung tiền; BEGIN IMMEDIATE, escrow nhiều pool nguyên tử, grant ký ràng buộc thiết bị, cumulative receipt và seal bền. Offline budget riêng từng thiết bị vẫn trừ số dư chung; không refund do timeout, không cấp thêm khi reboot/offline. Đối soát mất response/ACK, retry và receipt trùng không double spend.
+- Ngày theo trusted time + Asia/Ho_Chi_Minh; chia phiên qua nửa đêm, chống RTC tăng quota; freshness 72h fail-open, reboot mất anchor thì chờ xác thực mới. Quota nhóm hết chỉ đi adapter nhóm, không phát khóa Windows khi common còn.
+- Task create→submit→approve/reject, reward chỉ một lần vào ngày duyệt; giữ add15 P07. Parent pause 7200 giây toàn hồ sơ, hủy và tự hết hạn. UI `/f1`, Tray và API/database dùng dữ liệu thật.
+- Giữ NT1–NT6 và event bảy trường: không ghi phím, nội dung tài liệu, title cửa sổ, URL đầy đủ, màn hình hay dữ liệu cấm. Không cài Service hoặc thay cấu hình hệ thống thật trong lượt này.
+
+### Lỗi tìm thấy và đã sửa khi xác minh lại
+
+PyHANDLE cần đóng qua managed_handle; precise awake clock phải nạp API-set thay vì giả định export Kernel32; cảnh báo cần trừ usage chưa báo giữa các lease; common/group cần credit phần giây riêng; scheduler tail ở biên quantum không được bỏ mỗi giây; eye notice cần ID mới mỗi chu kỳ; task Tray cần key riêng theo task và cập nhật danh sách. Adapter/runtime group-only có test chống khóa nhầm desktop. Migration 0003 đóng băng schema và được kiểm tra với metadata hiện tại.
+
+### Kết quả cuối trên mã Bright
+
+**56 PASS / 0 FAIL / 0 ERROR / 0 SKIPPED**, 337,70 giây; gồm **30 test F1 + 26 test hiện có**. JUnit của lần chạy cuối: [all-bright-final.xml](evidence/all-bright-final.xml); [tóm tắt máy đọc được](evidence/f1-test-summary.json). Không cộng các lần chạy lại vào tổng 56. Đã xác minh lại JUnit còn nguyên và 20 file F1 khớp Bright sau yêu cầu tiếp tục; không sửa code sau lần chạy này, nên giữ kết quả hợp lệ, không lặp lại bài một giờ giả lập hoặc probe180s. [SHA-256 mã/test/dependency](evidence/f1-source-sha256.json) ghi trạng thái bàn giao.
+
+Lệnh: `python -B -m pytest -q -p no:cacheprovider -o faulthandler_timeout=300 --durations=6 --junitxml=<output>/all-bright-final.xml`, chạy trực tiếp tại Bright bằng môi trường `.venv` đã khóa dependency. Trước đó chạy riêng toàn F1 29/29 sau sửa Win32, rồi 9/9 bài chịu ảnh hưởng bởi bản sửa jitter; lần toàn repository cuối bao gồm cả test jitter mới, tổng F1 30/30.
+
+Kiểm tra cuối bổ sung: `uv lock --check --offline` đạt (42 packages resolved), `uv pip check` đạt (40 packages tương thích), 12 module server/F1/Service/Tray import thành công; không khởi động Service. `git diff --check` đạt.
+
+Migration riêng: **1 PASS**, 0,43 giây, trên database mới; upgrade head, alembic check, WAL/FK/schema event, downgrade base, upgrade head, check lại. Bài này cũng nằm trong tổng 56. [JUnit migration](evidence/migration-bright-final.xml).
+
+Coverage thực tế: transaction với independent SQLite connections, concurrency/double spending, nhiều pool, reward approval concurrent, idempotency/conflicting retry, mất response/ACK, crash/reboot ví, hai ví offline, reconnect, midnight/weekday/weekend, rollback clock, 72h freshness, grace/10–5–1, idle/lock/sleep, group-only dispatch, network bị treo không chặn counter, HTTPS agent↔server thật. Những ca crash/reboot/sleep/72h/RTC này dùng harness/fake clock, **không phải reboot/sleep/đổi RTC Windows thật**.
+
+### Đo thời gian và kiểm tra Windows đã chạy
+
+- Windows 11 build 26300 / Python 3.14.3: DPAPI current-user, named pipe Win32; đọc SID/session/executable của **chính tiến trình test**, GetTickCount64 và QueryUnbiasedInterruptTimePrecise thật; TLS/WSS pinning, transport, migration SQLite thật.
+- Phép đo QPC 180 giây với activity giả, counter thread/DPAPI/SQLite/pinned HTTPS thật: lần trước sửa dispatch **181,719496s**, warning **121,217625s** ([dữ liệu trước sửa](evidence/f1-realtime-180.json)); sau sửa dispatch **180,020375s**, warning **120,037149s**, C=180/R=0/A=0 ([dữ liệu sau sửa](evidence/f1-realtime-180-v2.json)). **Không gọi LockWorkStation**, không chứng minh thời điểm WTS locked hoặc SLA khóa Windows. Script tái lập: [measure_f1_counter.py](../scripts/measure_f1_counter.py), chỉ loopback lab có grant mới; giữ ví để đối soát kể cả khi probe lỗi.
+- Bài một giờ: 14.400 khoảng 0,25 giây, 14.401 điểm đầu/cuối, foreground đổi liên tục, DPAPI/SQLite thật nhưng **đồng hồ giả lập**; common sai khác ≤1 giây theo quantum và có ba eye reminder. Không tuyên bố đạt ±30 giây/giờ trên Windows thực.
+- Chrome `/f1` qua HTTPS/database tạm thật: login, lưu quota/group, cấp offline180, đủ 336 checkbox, preset và copy thứ Hai sang Chủ nhật, đọc lại policy từ API; task tạo trên UI→submit bằng device API→parent approve có đúng reward900; pause TTL7200 và hủy. Viewport390 không tràn body (scrollWidth390), lịch/bảng cuộn nội bộ. Console chỉ có 401 trước đăng nhập, không lỗi JavaScript. DB integrity=ok/FK không vi phạm. Hồ sơ hoàn toàn giả; không sao chép token, CA/key hoặc DB lab vào repository.
+
+### Giới hạn và điều kiện chuyển bước
+
+Không còn test tự động thất bại hoặc lỗi F1 đã biết chưa sửa trong các đường kiểm thử trên. **Chưa nghiệm thu F1 Windows E2E**: chưa cài/chạy SCM LocalSystem + Tray Standard User trong VM, chưa quan sát khóa phiên180s hoặc SLA≤5s, chưa kill game lab, chưa chạy hai VM offline/reboot, chưa đo một giờ Windows thật, sleep/hibernate/lock-unlock/RTC rollback/72h thật, ACL/DPAPI LocalSystem hoặc UI Tray task/pause/eye nhiều chu kỳ. Các ca bắt buộc còn lại W-F1-01…07 ở [runbook](F1_TIME_QUOTA.md).
+
+Giới hạn kỹ thuật đã ghi nhận: escrow chưa đối soát không tự hoàn nên có thể tạm giữ tiền khi máy mất; không thu hồi ngay ngân sách đã phát cho máy offline khi giảm policy; reboot không có trusted anchor thì fail-open; crash có thể giữ charge prepaid tối đa một giây mỗi pool còn credit; offline cảnh báo chỉ dedup tại thiết bị, không bảo đảm một thông báo duy nhất xuyên partition; sampling không xác định chính xác thời điểm đổi foreground giữa hai mẫu. Ledger usage bền qua crash, nhưng đoạn app event đang mở chưa flush có thể thiếu duration khi tiến trình chết (báo cáo F3 không thay thế ledger).
+
+**Đủ để kết thúc triển khai F1, chưa đủ để ký nghiệm thu Windows F1.** Bước còn lại của F1 là thực hiện runbook trên VM được phép và lưu bằng chứng; không dùng các PASS mô phỏng để thay thế. Dừng lượt này tại F1; chưa bắt đầu F2/DNS hoặc phase mới.
+
+### File F1 chính
+
+`server/app/quota_models.py`, `quota.py`, `f1.html`, `agent_control.py`, `main.py`; `server/migrations/versions/0003_f1_quota.py`, migration env; `agent/quota.py`, `activity_windows.py`, `runtime.py`, `windows_service.py`, `tray.py`, `storage.py`, `transport.py`, `ipc.py`, `protocol.py`; `tests/test_f1.py`; `scripts/measure_f1_counter.py`; `pyproject.toml`/`uv.lock`; docs API/DECISIONS/IMPLEMENTATION_PLAN/REQUIREMENTS_MATRIX/F1_TIME_QUOTA và evidence. Các thay đổi P07 trước đó được giữ nguyên, không tính là triển khai lại F1.
+
+## Lịch sử Windows Agent P07
+
+Ngày cập nhật: 2026-11-13. Giai đoạn hiện tại: **Windows Agent (P07)**, với phần control plane cần cho tích hợp P04 và dữ liệu minh bạch của Tray. Đã triển khai code và kiểm thử tự động; chưa nghiệm thu trên VM Windows 10/11 có quyền cài Service.
+
+- **Service / Tray:** Service SCM hiển thị, chạy LocalSystem trong Session 0. Khởi chạy Tray công khai bằng token Standard User có SID được chỉ định, chỉ ở console đang hoạt động. IPC named pipe chặn remote; xác minh SID/session/PID, chủ sở hữu SYSTEM, PID của SCM và challenge HMAC. GUI phải còn phản hồi và icon phải đăng ký được với shell thì Tray mới phát tín hiệu; lease hết thì ngừng kiểm soát. Script cài đặt cấu hình SCM Recovery và ACL riêng cho Program Files và ProgramData.
+- **Backend thật:** migration `0002`, heartbeat mỗi 60 giây, chống sequence lặp theo boot, WSS báo đổi policy/lệnh, HTTP poll dự phòng 2 giây khi WSS không kết nối. Lệnh có scope, TTL, idempotency, audit và ACK bền. `lock_now` gọi API Windows từ Tray; ACK chỉ sau SCM xác nhận phiên khóa. `unlock` gỡ khóa khẩn OGK, Windows vẫn yêu cầu đăng nhập. `add_15_minutes` ghi 900 giây một lần theo hồ sơ, phát tín hiệu và thông báo cho các thiết bị cùng hồ sơ; bộ đếm chưa dùng credit khi P03 chưa triển khai.
+- **Bảo mật và dữ liệu:** tái sử dụng backend ghép đôi, refresh/revoke, HMAC RFC 8785 và API xoay khóa. HTTPS/WSS kiểm chain, hostname và SPKI pin trước khi gửi token. SQLite cục bộ bảo vệ credential, cache, receipt và nội dung hàng đợi bằng DPAPI theo LocalSystem; Standard User không đọc kho. Kiểm scope, MAC, version/digest trước khi kích hoạt. Heartbeat nonce qua TLS đã pin làm mốc monotonic tối đa 72 giờ; sau khi khởi động lại hoặc mất mốc phải có heartbeat mới. Batch event có ID bền và lưu đúng bảy trường F3.
+- **NT1–NT6:** Tray có thông báo khởi động, giải thích dữ liệu ghi nhận, hai nút yêu cầu, phản hồi và lịch sử lấy từ backend, thông báo lý do khóa và trợ giúp 111. Báo cáo app đã đồng bộ và lịch sử phiên bản dùng cùng API với parent. Chưa có bộ đếm hay app/DNS filter để tạo dữ liệu sử dụng thật hoặc áp dụng miễn chặn trường học; các hành vi đó vẫn thuộc các phase tương ứng. Không đổi chức năng khẩn cấp hoặc credential Windows.
+
+| File | Nội dung |
+|---|---|
+| `agent/`, `agent_bootstrap.py`, `pyproject.toml`, `uv.lock` | Service, Tray, IPC, TLS, ghép đôi, policy cache và event queue |
+| `server/app/agent_control.py`, `server/app/agent_models.py`, `server/migrations/versions/0002_windows_agent.py` | Control/WS, lệnh, heartbeat, event ingest và API minh bạch |
+| `tests/test_windows_agent.py`, `tests/test_named_pipe_windows.py` | Backend thật qua TLS/WSS loopback, Win32 pipe và DPAPI user trong bộ thử |
+| `scripts/`, [WINDOWS_AGENT.md](WINDOWS_AGENT.md), [API.md](API.md) | Cài Service và kiểm thử trên VM, hướng dẫn xoay pin và các ca cần quan sát trực tiếp |
+
+Kết quả kiểm thử cuối: **26 passed in 16.12s** (Windows, Python 3.14.3, `.venv/Scripts/python -m pytest -q -o faulthandler_timeout=25` trong staging từ snapshot Bright; loopback được cấp quyền). Chạy lại trực tiếp tại Bright với -B và -p no:cacheprovider: **26 passed in 15.90s**; git diff --check đạt. Đã kiểm tra cú pháp PowerShell, chế độ xem trước installer không ghi hệ thống, đường nạp bootstrap Windows, biên dịch module và dependency lock. DPAPI user và named pipe Win32 đã chạy trên Windows hiện tại; ACK khóa dùng sự kiện SCM mô phỏng ở ranh giới adapter trong bài tích hợp, chưa chứng minh khóa màn hình thật. Các ca V-AG01–V-AG07 có [script và runbook](WINDOWS_AGENT.md), trạng thái **chưa nghiệm thu VM**. Không cài Service hay đổi DNS/proxy/CA/firewall ở máy hiện tại. Không tạo Word/PDF.
+
+Bước tiếp theo: nghiệm thu Windows 10/11 VM, sau đó triển khai P03 (quota ledger, lease, escrow), P08 (counter/đối soát offline) và các phase còn lại theo dependency. Chưa đóng SLA khóa dưới 5 giây hoặc nghiệm thu khôi phục phiên Windows dựa trên loopback.
+
+## Mốc backend nền tảng
+
 Ngày cập nhật: 2026-11-13. Giai đoạn hiện tại: **Backend nền tảng**. Phạm vi lượt này gồm phần backend của P01, P02 và Policy API/versioning/xác minh của P04 theo yêu cầu.
 
 ## Đã triển khai trong lượt này
@@ -102,3 +199,17 @@ Kiểm tra tự động bằng Python bundled trên bốn bản Markdown: không
 
 Bước tiếp theo được ghi nhận ở cuối P00 là P01: scaffold và dependency lock, DB/migration/seed contract, config/schema tests; chưa tự chuyển sang P02. Trước bất kỳ thay đổi OS đặc quyền, xác nhận môi trường VM được ủy quyền theo AGENTS. Mỗi phase cập nhật file thay đổi, test commands/actual results, matrix evidence và quyết định mới.
 
+
+## Chuẩn bị nghiệm thu Windows VM F1 (2026-11-13)
+
+**E2E BLOCKED tại mốc chuẩn bị.** VirtualBox 7.2.22 đã cài sau khi người dùng xác nhận. Hai VM x64 `OGK-F1-A` và `OGK-F1-B` đã được tạo với UEFI/TPM 2.0, 2 vCPU, 6 GiB RAM, đĩa động 80 GiB và snapshot `empty-before-windows`. VM A đã khởi động thử với đĩa trống. Backend lab qua HTTPS loopback và CA cấp ứng dụng trả HTTP 200. Windows guest đang chờ hoàn tất bộ cài.
+
+Regression tại Bright đạt **56 PASS / 0 FAIL / 0 SKIPPED** trong 191,35 giây. Mã trong manifest vẫn khớp. Script QA `observe_f1_vm.py` đã qua kiểm tra timestamp/đọc idle trên host. Chưa có phép đo khóa WTS, 1 giờ active hay kết quả SCM/Tray trên guest. [JUnit](evidence/f1-vm-preflight-regression.xml), [trạng thái môi trường](evidence/f1-vm-preflight.json).
+
+## Khôi phục nghiệm thu VM F1 (2026-11-13, 21:07 UTC+7)
+
+A dừng ở 42% sau reboot và B dừng ở 23%. Đĩa không có lần ghi mới trong hơn bốn giờ. Log VirtualBox ghi `NEM ... Snail execution mode` và `VBoxIsoMaker does not support async I/O`. Log Panther A dừng sau các bản ghi đăng ký ứng dụng hệ thống. Chưa xác định nguyên nhân gốc. Sau reset A và reboot từ hộp thoại của Setup, cùng lỗi `The computer restarted unexpectedly or encountered an unexpected error` xuất hiện.
+
+Đã tắt A bằng `shutdown /s /t 0` từ console guest và giữ đĩa cũ trong snapshot `stalled-unattended-preserved`. Lần cài tiếp theo dùng ISO Microsoft gốc, chỉ gắn đĩa mới `OGK-F1-A-manual.vdi` 80 GiB và tạm ngắt NIC ảo A. Đã qua kiểm tra phần cứng, chọn đĩa chưa phân vùng duy nhất và bắt đầu cài thủ công. B giữ nguyên cấu hình và đĩa. SHA-256 ISO khớp bản đã ghi, kích thước 8.225.329.152 byte. Backend host loopback vẫn HTTP 200.
+
+**E2E BLOCKED** trong lúc chờ Windows guest sử dụng được. Chưa có SCM/Tray, log WTS, sai số khóa thực hay bài một giờ. 48 hash mã/test còn khớp và giữ kết quả regression 56 PASS / 0 FAIL / 0 SKIPPED. [Bằng chứng khôi phục](evidence/f1-vm-recovery.json), [điểm tiếp tục](F1_TIME_QUOTA.md#tiếp-tục-từ-lần-cài-thủ-công-vm-a).

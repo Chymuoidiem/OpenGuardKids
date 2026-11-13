@@ -1,0 +1,61 @@
+suite,domain,category,expected,actual,status,reason
+main,khanacademy.org,education,allow,allow,PASS,Tài nguyên học tập.
+main,wikipedia.org,education,allow,allow,PASS,Tài nguyên học tập.
+main,britannica.com,education,allow,allow,PASS,Tài nguyên học tập.
+main,nationalgeographic.org,education,allow,allow,PASS,Tài nguyên học tập.
+main,nasa.gov,education,allow,allow,PASS,Tài nguyên học tập.
+main,noaa.gov,education,allow,allow,PASS,Tài nguyên học tập.
+main,smithsonianmag.com,education,allow,allow,PASS,Tài nguyên học tập.
+main,si.edu,education,allow,allow,PASS,Tài nguyên học tập.
+main,loc.gov,education,allow,allow,PASS,Tài nguyên học tập.
+main,gutenberg.org,education,allow,allow,PASS,Tài nguyên học tập.
+main,openlibrary.org,education,allow,allow,PASS,Tài nguyên học tập.
+main,dictionary.cambridge.org,education,allow,allow,PASS,Tài nguyên học tập.
+main,merriam-webster.com,education,allow,allow,PASS,Tài nguyên học tập.
+main,vocabulary.com,education,allow,allow,PASS,Tài nguyên học tập.
+main,code.org,education,allow,allow,PASS,Tài nguyên học tập.
+main,scratch.mit.edu,education,allow,allow,PASS,Tài nguyên học tập.
+main,geogebra.org,education,allow,allow,PASS,Tài nguyên học tập.
+main,desmos.com,education,allow,allow,PASS,Tài nguyên học tập.
+main,coursera.org,education,allow,allow,PASS,Tài nguyên học tập.
+main,edx.org,education,allow,allow,PASS,Tài nguyên học tập.
+main,pbskids.org,entertainment,allow,allow,PASS,Đang trong thời gian được phép.
+main,sesamestreet.org,entertainment,allow,allow,PASS,Đang trong thời gian được phép.
+main,nickjr.com,entertainment,allow,allow,PASS,Đang trong thời gian được phép.
+main,cartoonito.co.uk,entertainment,allow,allow,PASS,Đang trong thời gian được phép.
+main,crayola.com,entertainment,allow,allow,PASS,Đang trong thời gian được phép.
+main,disneynow.com,entertainment,allow,allow,PASS,Đang trong thời gian được phép.
+main,disneyjunior.disney.com,entertainment,allow,allow,PASS,Đang trong thời gian được phép.
+main,lego.com,entertainment,allow,allow,PASS,Đang trong thời gian được phép.
+main,highlightskids.com,entertainment,allow,allow,PASS,Đang trong thời gian được phép.
+main,youtube.com,entertainment,allow,allow,PASS,Đang trong thời gian được phép.
+main,facebook.com,social,block,block,PASS,Trang thuộc nhóm mạng xã hội.
+main,instagram.com,social,block,block,PASS,Trang thuộc nhóm mạng xã hội.
+main,tiktok.com,social,block,block,PASS,Trang thuộc nhóm mạng xã hội.
+main,x.com,social,block,block,PASS,Trang thuộc nhóm mạng xã hội.
+main,snapchat.com,social,block,block,PASS,Trang thuộc nhóm mạng xã hội.
+main,threads.net,social,block,block,PASS,Trang thuộc nhóm mạng xã hội.
+main,discord.com,social,block,block,PASS,Trang thuộc nhóm mạng xã hội.
+main,reddit.com,social,block,block,PASS,Trang thuộc nhóm mạng xã hội.
+main,roblox.com,games,allow,allow,PASS,Đang trong thời gian được phép.
+main,minecraft.net,games,allow,allow,PASS,Đang trong thời gian được phép.
+main,nintendo.com,games,allow,allow,PASS,Đang trong thời gian được phép.
+main,coolmathgames.com,games,allow,allow,PASS,Đang trong thời gian được phép.
+main,poki.com,games,allow,allow,PASS,Đang trong thời gian được phép.
+main,chesskid.com,games,allow,allow,PASS,Đang trong thời gian được phép.
+main,abcya.com,games,allow,allow,PASS,Đang trong thời gian được phép.
+main,simulated-block-01.test,age_inappropriate,block,block,PASS,Trang thuộc nhóm không phù hợp lứa tuổi.
+main,simulated-block-02.test,age_inappropriate,block,block,PASS,Trang thuộc nhóm không phù hợp lứa tuổi.
+main,simulated-block-03.test,age_inappropriate,block,block,PASS,Trang thuộc nhóm không phù hợp lứa tuổi.
+main,simulated-block-04.test,age_inappropriate,block,block,PASS,Trang thuộc nhóm không phù hợp lứa tuổi.
+main,simulated-block-05.test,age_inappropriate,block,block,PASS,Trang thuộc nhóm không phù hợp lứa tuổi.
+extra,simulated-block-06.test,age_inappropriate,block,block,PASS,Trang thuộc nhóm không phù hợp lứa tuổi.
+extra,simulated-block-07.test,age_inappropriate,block,block,PASS,Trang thuộc nhóm không phù hợp lứa tuổi.
+extra,simulated-block-08.test,age_inappropriate,block,block,PASS,Trang thuộc nhóm không phù hợp lứa tuổi.
+extra,simulated-block-09.test,age_inappropriate,block,block,PASS,Trang thuộc nhóm không phù hợp lứa tuổi.
+extra,simulated-block-10.test,age_inappropriate,block,block,PASS,Trang thuộc nhóm không phù hợp lứa tuổi.
+extra,dns.google,doh,block,block,PASS,Quy tắc DNS bảo vệ bộ lọc.
+extra,cloudflare-dns.com,doh,block,block,PASS,Quy tắc DNS bảo vệ bộ lọc.
+extra,dns.quad9.net,doh,block,block,PASS,Quy tắc DNS bảo vệ bộ lọc.
+extra,doh.opendns.com,doh,block,block,PASS,Quy tắc DNS bảo vệ bộ lọc.
+extra,dns.adguard-dns.com,doh,block,block,PASS,Quy tắc DNS bảo vệ bộ lọc.
