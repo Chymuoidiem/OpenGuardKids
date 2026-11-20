@@ -117,3 +117,14 @@ Nhận định pháp lý trong DOCX được giữ dưới dạng mục tiêu LO
 - Xóa toàn bộ hồ sơ dùng HMAC fingerprint làm tombstone. Proof cài đặt dùng được riêng cho kiểm tra và ACK xóa, kể cả khi token thường đã thu hồi. Phụ huynh chỉ thấy số thứ tự thiết bị và mốc ACK.
 - Trình duyệt child-view tái sử dụng phiên scoped 30 phút. Trẻ gửi yêu cầu qua API của hồ sơ. Chấp thuận xin thêm giờ cấp 15 phút một lần qua ledger cũ.
 - Giữ quy trình lab đã có cho proxy và chứng chỉ được cài thủ công. Installer khôi phục DNS/DoH đã quản lý. Administrator có đường phục hồi gỡ offline và phải thu hồi thiết bị từ dashboard khi server hoạt động trở lại.
+
+## Task 6 — tổng kiểm tra (2026-11-14)
+
+- D44 — Nhật ký xóa append-only nằm ngoài database (`OGK_DELETION_JOURNAL`, mặc định `<db>.deletions.jsonl`), ghi và fsync trước khi commit việc xóa/ACK. Server áp lại khi khởi động; dòng cuối bị cắt do crash được bỏ qua (giao dịch chưa commit), dòng hỏng ở giữa làm server từ chối khởi động. Bản ghi chỉ chứa ID giả danh và HMAC fingerprint, dọn sau 90 ngày bằng giới hạn tuổi backup. Lý do: tombstone trong DB không sống sót khi khôi phục backup cũ (C06/C13).
+- D45 — Miễn chặn theo tên (`SAFETY_APPS`) chỉ áp dụng khi ảnh tiến trình nằm dưới `SystemRoot` hoặc thư mục trình thông dịch của agent **và** chủ sở hữu tệp là SYSTEM, Administrators hoặc TrustedInstaller. Tiến trình hệ thống thật không thay đổi; bản sao do trẻ tạo (kể cả trong `C:\Windows\Temp`) được xét theo quy tắc hash/tên/mặc định. Không đổi thứ tự ưu tiên của MASTER §7.2.
+- D46 — Phản hồi DNS cho tên miền nhóm giải trí/trò chơi được phép theo lịch/ngân sách có TTL tối đa 30 giây. Không đóng kết nối đang mở và không giải mã HTTPS; giới hạn này được ghi trong F2 và THREATMODEL.
+- D47 — Hàng đợi event cục bộ dừng ghi `domain_query` ở 16.000/20.000 để giữ chỗ cho event sử dụng, chặn, cảnh báo và khóa. Đếm truy vấn DNS có thể thiếu khi offline rất lâu; điều này được ưu tiên hơn việc dừng kiểm soát.
+- D48 — Đoạn foreground đang mở được checkpoint cùng ví quota (ghi mỗi giây đã trả). Khi khởi động lại, agent phát `app_stop` với thời lượng đã checkpoint. Báo cáo đã khử chồng lấn theo thời điểm bắt đầu nên bản ghi lặp do crash giữa hai lần ghi không bị cộng hai lần.
+- D49 — FastAPI chạy với telemetry OpenTelemetry tắt cố định; dashboard có CSP chỉ cho phép tài nguyên/kết nối cùng origin. Củng cố D26.
+- D50 — Child-view thấy mọi quyết định của phụ huynh làm thay đổi luật hoặc thời gian của trẻ (policy, tạm dừng, nhiệm vụ/thưởng, giữ ngân sách offline, lệnh, phản hồi yêu cầu), không thấy audit xác thực/ghép đôi/thiết bị hoặc IP. Mở rộng NT5 từ cùng nguồn audit.
+- D51 — Giao diện web nằm ở thư mục `/dashboard` theo danh mục sản phẩm nộp của đề; server phục vụ cùng nội dung tại `/` và `/f1`. `agent/requirements.txt` và `server/requirements.txt` sinh từ `uv.lock` (có hash), test kiểm tra không lệch phiên bản.

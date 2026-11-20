@@ -136,21 +136,23 @@ function ruleSummary(payload) {
 async function showAudit(id, childMode) {
   const {data} = await api('/audit?child_id=' + id);
   if (id !== (childScope || $('child').value)) return;
-  const rows = data.items.filter(row => row.action === 'policy.updated' || (!childMode && row.action !== 'policy.applied'));
+  const rows = data.items.filter(row => row.action !== 'policy.applied');
   const names = {'policy.updated':'Phụ huynh thay đổi quy tắc','child.created':'Tạo hồ sơ',
     'child.updated':'Sửa hồ sơ','device.enrolled':'Ghép đôi thiết bị','device.revoked':'Gỡ ghép đôi',
     'device.uninstall_authorized':'Xác thực gỡ cài đặt','agent.command_created':'Gửi lệnh',
     'agent.command_result':'Thiết bị trả kết quả','agent.request_created':'Gửi yêu cầu',
-    'agent.request_reviewed':'Phản hồi yêu cầu','quota.clock_signal':'Cảnh báo đồng hồ',
-    'quota.pause_started':'Tạm dừng giới hạn','quota.pause_cancelled':'Áp dụng lại giới hạn',
-    'quota.task_created':'Giao nhiệm vụ','quota.task_submitted':'Gửi nhiệm vụ','quota.task_decided':'Duyệt nhiệm vụ'};
+    'agent.request_reviewed':'Phản hồi yêu cầu','agent.clock_tamper':'Cảnh báo chỉnh đồng hồ',
+    'agent.elapsed_gap':'Thiết bị mất mốc thời gian','quota.pause':'Tạm dừng giới hạn 2 giờ',
+    'quota.pause_cancelled':'Áp dụng lại giới hạn','quota.offline_reserved':'Giữ thời gian dùng khi mất mạng',
+    'quota.task_created':'Giao nhiệm vụ','quota.task_approved':'Duyệt nhiệm vụ và thưởng giờ',
+    'quota.task_rejected':'Chưa duyệt nhiệm vụ','policy.applied':'Thiết bị đã áp dụng quy tắc'};
   $(childMode ? 'childAudit' : 'auditLog').replaceChildren(...(rows.length ? rows.map(row => {
     const box = node('details');
     const when = new Date(row.timestamp).toLocaleString('vi-VN', {timeZone:policy?.timezone || 'Asia/Ho_Chi_Minh'});
     box.append(node('summary', when + ' · ' + (names[row.action] || 'Cập nhật hồ sơ')));
     if (childMode) {
       for (const [label, change] of [['Trước khi đổi', row.old], ['Sau khi đổi', row.new]]) {
-        if (!change) continue;
+        if (!change?.version) continue;
         box.append(node('p', label + ' · Quy tắc ' + change.version));
         if (change.filters?.schedule) {
           const rules = node('ul');

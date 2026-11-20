@@ -1,5 +1,97 @@
 # Tiến độ OpenGuard Kids
 
+## Task 6 — Tổng kiểm tra, sửa lỗi và hoàn thiện (2026-11-14)
+
+**Kết luận: IMPLEMENTATION COMPLETE – WINDOWS E2E BLOCKED.** Không có bài Windows E2E nào được chạy; không có tiêu chí nào cần Windows thật được đánh dấu PASS.
+
+### Môi trường và xác minh lại trạng thái báo cáo
+
+- Repository: `C:\Users\Admin\Documents\Coding\OpenGuardKids`, nhánh `main` tại `9b370a5`, `git status` sạch lúc bắt đầu. Không reset/clean, không thay đổi cấu hình Windows của máy chính.
+- Máy chưa có `uv`/virtualenv: cài `uv` vào venv công cụ tạm ngoài repo rồi `uv sync --locked --no-install-project` (Python 3.13). Không sửa `uv.lock`.
+- Đã đọc lại DOCX gốc (trích 280 dòng), AGENTS, MASTER_PROMPT, IMPLEMENTATION_PLAN, PROGRESS, REQUIREMENTS_MATRIX và toàn bộ mã server/agent/dashboard/scripts.
+- **Baseline trước khi sửa: 142 PASS / 0 FAIL / 0 SKIPPED** (213,99 giây) — khớp số liệu Task 5.
+- Migration trên SQLite sạch: `upgrade head → check → downgrade base → upgrade head → check` đạt, head `0004`, `foreign_key_check` rỗng, `integrity_check` ok, WAL, bảng `events` đúng bảy cột. Task 6 không đổi schema.
+
+### Kiểm tra kiến trúc
+
+Luồng Dashboard → FastAPI → SQLite → PolicyVersion (HMAC riêng thiết bị) → heartbeat/WSS + poll 2 s → agent `verify` → cache → Service/Tray → enforcement chỉ có **một** đường policy và **một** sổ quota (server `quota_accounts/ledger/leases`; agent chỉ tiêu grant đã ký, không tự tạo quota). Một database, một API. `device_id`/`child_id` phát từ ghép đôi và được kiểm ở mọi endpoint thiết bị. Cập nhật ledger trong `BEGIN IMMEDIATE`. IPC kiểm PID/SID/session + HMAC. Ownership lọc ở tầng truy vấn (`child_query`/`device_query`). Không tìm thấy cơ chế xung đột hoặc đường vòng ownership.
+
+### Lỗi phát hiện và đã sửa
+
+| # | Mức | Lỗi | Sửa | Test |
+|---|---|---|---|---|
+| 1 | Quyền riêng tư | Khôi phục backup cũ làm hồ sơ đã xóa xuất hiện lại (tombstone nằm cùng DB; tài liệu nói có "nhật ký xóa" nhưng mã không có) | Nhật ký xóa append-only ngoài DB, ghi trước commit, áp lại khi khởi động, lệnh `python -m server.app.privacy` (D44) | `test_erasure_journal_replays_after_restoring_older_backup` (tắt bản sửa thì test thất bại), `test_journal_torn_tail_corrupt_middle_and_pruning` |
+| 2 | Bảo mật | Đổi tên game bị chặn thành `explorer.exe`/`python.exe` được miễn chặn theo tên | Miễn chặn chỉ cho ảnh dưới Windows/trình thông dịch agent **và** thuộc SYSTEM/Administrators/TrustedInstaller (D45) | `test_renamed_executable_cannot_borrow_safety_exemption`, `test_protected_image_requires_trusted_root_and_owner` |
+| 3 | Bảo mật | Mọi tệp dưới `SystemRoot` không bao giờ bị kết thúc, kể cả game trẻ chép vào `C:\Windows\Temp` | Như #2 | Như #2 |
+| 4 | Quyền riêng tư | FastAPI có OpenTelemetry tích hợp; biến môi trường có thể bật xuất request/body ra collector ngoài | Tắt cố định trong `create_app` (D49) | `test_framework_telemetry_cannot_be_enabled_by_environment` |
+| 5 | Yêu cầu bắt buộc | Offline lâu, truy vấn DNS làm đầy hàng đợi 20.000 → bộ đếm quota dừng, `lock_now` bị bỏ | `domain_query` dừng ở 16.000 (D47) | `test_dns_queries_leave_room_for_enforcement_events` |
+| 6 | Yêu cầu (F2/F1) | Hết quota trò chơi nhưng DNS cache của OS/trình duyệt còn TTL dài | TTL ≤ 30 s cho nhóm giải trí/trò chơi (D46) | `test_budgeted_categories_get_short_dns_ttl` |
+| 7 | Dữ liệu | Crash làm mất thời lượng đoạn ứng dụng đang mở | Checkpoint đoạn cùng ví quota, phát `app_stop` khi khởi động lại (D48) | `test_crash_recovers_open_foreground_segment` |
+| 8 | Quyền riêng tư | `LOG.exception` có thể ghi tên ứng dụng/miền từ thông báo validation vào `agent.log` | Chỉ ghi loại lỗi | Rà soát mã |
+| 9 | Bảo mật | `/agent/security` không giới hạn tần suất (spam audit) | 20/phút/thiết bị | `test_agent_security_signal_is_rate_limited` |
+| 10 | Bảo mật/dữ liệu | `GET /quota/{id}?day=` (cả child-view) tạo bản ghi ledger cho ngày tùy ý | Giới hạn [hôm nay − 7, hôm nay + 2] | `test_balance_reads_cannot_create_far_ledger_days` |
+| 11 | Giao diện/NT5 | Nhãn audit dùng khóa không tồn tại (`quota.pause_started`, `quota.task_decided`, `quota.clock_signal`); trẻ chỉ thấy thay đổi policy | Sửa nhãn; trẻ thấy mọi quyết định đổi luật/thời gian, không thấy IP/xác thực/thiết bị (D50) | `test_child_sees_parent_rule_decisions_but_not_security_internals` |
+| 12 | Bảo mật | Dashboard không có CSP | CSP cùng origin, `frame-ancestors 'none'` | `test_dashboard_is_same_origin_only`, `test_sql_metacharacters_are_data_and_dashboard_has_no_html_sinks` |
+| 13 | Triển khai | Script cài không rollback khi lỗi giữa chừng | Rollback service/thư mục do lần chạy tạo | Kiểm tra cú pháp PowerShell; chạy thật BLOCKED (W-T6-02) |
+| 14 | Bàn giao | Thiếu `/dashboard`, `agent/requirements.txt`, `.env.example`, `TEST_PLAN.md`, `AI_USAGE.md`, checklist demo, công cụ đo M4 | Bổ sung (D51); `scripts/benchmark_m4.py` | `test_requirements_files_match_lock`, `test_m4_collectors_record_raw_samples` |
+| 15 | Tài liệu | WINDOWS_AGENT.md còn nói F1/F2 "thuộc phase kế tiếp" | Cập nhật | — |
+| 16 | Ổn định test | `DNSListeners(port=0)` bind TCP trên đúng số cổng UDP vừa chọn; cổng có thể bị chiếm/thuộc dải loại trừ → `WinError 10013` (1 ERROR ở `test_domain_case[main-noaa.gov]`) | Chỉ khi port=0: thử lại tối đa 10 cổng; cổng 53 cố định không đổi hành vi | Chạy lại test_f2/task5/task6 (103 PASS) và toàn bộ suite |
+| 17 | NT5/MASTER §5.1 | Màn hình trẻ và Tray chưa giải thích quota cộng dồn nhiều máy | Thêm câu giải thích ở child-view, Tray, PRIVACY_CHILD | Rà soát |
+
+Trong quá trình sửa: một lần regression có 1 FAIL do chính test mới giả định sai thứ tự nhãn thiết bị (đã sửa test, chạy riêng 5/5 đạt); một lần khác đạt 159/159; một lần có 1 ERROR do race cổng (#16, đã sửa). Số liệu cuối dưới đây là lần chạy sau tất cả thay đổi mã.
+
+### Rà soát F1 — các giới hạn đã biết
+
+- **Reservation chưa đối soát giữ ngân sách.** Lease online tối đa 10 s, mỗi máy tối đa 2 lease mở → giữ tối đa ~20 s/máy và agent tự thu hồi qua `GET /quota/leases`. Grant offline do phụ huynh giữ chỗ bị giữ tới khi đối soát hoặc hết ngày (grant không vượt quá cuối ngày; ledger theo ngày nên không chuyển sang hôm sau). **Không vi phạm yêu cầu bắt buộc**: MASTER §6.6 yêu cầu không giải phóng khi chưa chứng minh thiết bị hết quyền dùng. Không sửa vì giải phóng sớm phá bảo đảm chống double spending. Tác động nghiệm thu: một máy offline/mất có thể làm giảm số dư còn cấp được trong ngày đúng bằng phần phụ huynh đã giữ cho nó.
+- **Crash mất duration app event:** đã giảm còn ≤ ~1 giây (#7). Ledger quota vốn đã bền.
+- **Windows E2E:** BLOCKED. Phép đo dispatch 180,020 s trước đây **không** chứng minh Windows đã khóa đúng hạn.
+- Idle 300 s, cảnh báo 600/300/60, deadline 180 s, grace, lịch 7×48, quota nhiều máy, offline/reboot, fail-open 72 h, clock tampering, nhóm ứng dụng, thưởng, pause, nhắc mắt: có hiện thực và test tự động (xem [ma trận](REQUIREMENTS_MATRIX.md#task-6--bảng-truy-vết-tổng-hợp-2026-11-14)).
+
+### Rà soát F2 — quota trò chơi web và giới hạn quan sát
+
+Quyết định DNS được đưa ra lúc truy vấn. Sau khi hết ngân sách trò chơi: (1) bản ghi trong cache DNS của Windows/trình duyệt — nay hết hạn trong ≤ 30 s nhờ rút TTL; (2) **kết nối TCP/QUIC đang mở (keep-alive, WebSocket) vẫn tiếp tục** — lọc DNS không quan sát hay cắt được. Muốn cắt cần WFP/firewall theo tiến trình hoặc can thiệp trình duyệt; không triển khai vì ngoài phạm vi và không giải mã HTTPS diện rộng. Ứng dụng trò chơi (exe) vẫn bị dừng theo nhóm. Ghi trong THREATMODEL #20 và W-T6-05.
+
+F208: chưa có firewall rule cổng 53 nên truy vấn trực tiếp tới resolver ngoài (`nslookup x 8.8.8.8`) vẫn đi được; đổi DNS adapter cần quyền Admin. Ghi là giới hạn, cần đo ở W-F2-MANUAL.
+
+### Danh mục cấm
+
+Quét mã thực thi, data flow, schema và log: không có hook bàn phím, đọc tiêu đề cửa sổ, chụp màn hình, clipboard, micro/webcam, đọc email/tài liệu, ẩn tiến trình/service, URL đầy đủ, analytics hoặc gửi dữ liệu cho bên thứ ba. `GetLastInputInfo` chỉ đọc thời điểm thao tác cuối (không đọc phím). Proxy HTTPS chỉ giải mã một domain lab. Dependency `opentelemetry-api` (kéo theo FastAPI) không có SDK/exporter và nay bị tắt cố định. Không có SQL ghép chuỗi; không có bí mật/khóa trong các tệp được theo dõi.
+
+### Security review
+
+| Hạng mục | Kết quả | Bằng chứng |
+|---|---|---|
+| Authentication bypass, broken access control | Không phát hiện; endpoint trình duyệt/thiết bị đều bắt buộc xác thực | test_auth_integration.py, test_task5.py |
+| IDOR | Không phát hiện; trả 404 thống nhất | test_policy_device_integration.py, test_task5.py |
+| CSRF, session fixation | Đạt (Origin + token, xoay phiên khi đăng nhập) | test_auth_integration.py |
+| Token replay, refresh reuse | Đạt (thu hồi cả họ token) | test_policy_device_integration.py |
+| Policy tampering/rollback | Đạt | test_foundation.py, test_windows_agent.py |
+| Event duplication, command replay | Đạt | test_task5.py, test_f1.py, test_windows_agent.py |
+| Rate limit bypass | Thiếu ở `/agent/security` → đã sửa | test_task6.py |
+| SQL injection, XSS, CSV injection | Đạt; thêm CSP | test_task6.py, test_task5.py |
+| Secret exposure | Không có; telemetry tắt; log agent chỉ ghi loại lỗi | rà soát, test_task6.py |
+| Unsafe file permissions, IPC trái phép | Mã đã kiểm SID/PID/HMAC; ACL thật BLOCKED | test_named_pipe_windows.py; V-AG01 |
+
+### Kết quả kiểm thử cuối
+
+**159 PASS / 0 FAIL / 0 ERROR / 0 SKIPPED**, 240,29 giây — `python -B -m pytest -q -p no:cacheprovider -o faulthandler_timeout=300 -rA --junitxml=docs/evidence/task6-regression.xml`. [JUnit](evidence/task6-regression.xml). Gồm 142 test cũ + 17 test mới trong [`tests/test_task6.py`](../tests/test_task6.py). Bộ DNS chính **50/50** (37/37 cho phép, 13/13 chặn, 0/20 dương tính giả giáo dục), bổ sung **10/10**.
+
+### Windows E2E và M1–M6
+
+**BLOCKED.** Máy làm việc không có VirtualBox; VM `OGK-F1-A/B` của phiên trước không có trên máy này (không xóa/sửa VM). Danh sách hợp nhất các bài cần Windows thật, kể cả bài mới W-T6-01…06: [WINDOWS_E2E_CHECKLIST.md](WINDOWS_E2E_CHECKLIST.md). Công cụ M4 mới `scripts/benchmark_m4.py` ghi mẫu thô (≥ 30) cho DNS p50/p95, CPU/RAM, độ trễ policy và lệnh; chưa có số đo thật. M1/M3/M5/M6 có quy trình trong checklist; chưa có capture hay số liệu. Không tạo số liệu hay ảnh minh chứng.
+
+### Triển khai
+
+README bổ sung cấu trúc, tài khoản demo, chạy server cho VM, cài/ghép đôi/Tray/DNS lab, gỡ và khôi phục mạng, sao lưu/khôi phục, xử lý sự cố. Chưa đo thời gian cài trên Windows sạch nên **chưa khẳng định** mục tiêu 15 phút.
+
+### Tệp thay đổi
+
+Mã: `server/app/{config,main,privacy,quota,resources}.py`, `agent/{activity_windows,dns_proxy,filter_policy,notices,quota,runtime,storage}.py`, `dashboard/` (chuyển từ `server/app/f1.html`, `dashboard.js`), `scripts/Install-WindowsAgent.ps1`, `scripts/benchmark_m4.py`, `agent/requirements.txt`, `server/requirements.txt`, `.env.example`, `tests/test_task6.py`. Tài liệu: README, PROGRESS, REQUIREMENTS_MATRIX, PRIVACY, THREATMODEL, DECISIONS, WINDOWS_AGENT, AI_USAGE (mới), TEST_PLAN (mới), WINDOWS_E2E_CHECKLIST (mới), PRIVACY_CHILD, IMPLEMENTATION_PLAN, `demo/demo_checklist.md` (mới).
+
+### Bước tiếp theo
+
+Chuẩn bị một máy có hypervisor và hai guest Windows cài xong, rồi chạy [WINDOWS_E2E_CHECKLIST.md](WINDOWS_E2E_CHECKLIST.md) theo thứ tự: W-T5-01 → W-F1-01/06 → W-T5-02/03 (≥ 30 mẫu) → F2 → hai VM → gỡ cài đặt → M1–M6. Nhóm bổ sung thông tin công cụ AI các phiên trước vào AI_USAGE.md. Chưa viết báo cáo chính, phụ lục PDF hay video.
+
 ## Task 5 — F3, F4 và F5 (2026-11-13)
 
 Đã tích hợp vào Bright từ bản chụp giữ nguyên thay đổi chưa commit. Mã, script và test đã đối chiếu SHA-256 với bản chạy regression. Giữ nguyên DOCX gốc và bằng chứng Task 1–4.

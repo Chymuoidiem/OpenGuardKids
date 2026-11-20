@@ -396,3 +396,7 @@ Hoàn tất sản phẩm đợt phát triển chỉ khi tất cả hạng mục 
 P01–P04 tách thiết kế trong tài liệu này thành ARCHITECTURE.md, API.md, POLICY_PROTOCOL.md có schema thực/OpenAPI; P06/P12 PRIVACY.md và child version; P12 THREATMODEL.md/ASVS; P13 TEST_PLAN.md/evidence manifest/demo_checklist; P14 README.md, agent README, AI_USAGE.md và setup/uninstall troubleshooting. Không tạo chúng ở P00 vì người dùng chỉ yêu cầu bốn file kế hoạch.
 
 Mỗi phase ghi trong PROGRESS: đầu vào/dependency, files changed, tests command/môi trường/actual, bugs/limits, matrix rows cập nhật và next step. Mọi thay đổi quyết định thêm ADR trong DECISIONS, không âm thầm đổi N=3/fail-open/shared quota/180s/lab-only. Các căn cứ kỹ thuật và điểm giới hạn đã đối chiếu nằm ở cuối DECISIONS; đây là thiết kế cần thử nghiệm, không chứng nhận sản phẩm đã hoạt động.
+
+## Trạng thái sau Task 6 (2026-11-14)
+
+P01–P12 đã hiện thực và có kiểm thử tự động; P13 (đo lường/đường vòng) và P14 (cài trên máy sạch, nghiệm thu) còn **BLOCKED** vì chưa có VM Windows. Task 6 không đổi kiến trúc hay schema; các bản sửa và quyết định D44–D51 ở [DECISIONS](DECISIONS.md), danh sách việc còn lại ở [WINDOWS_E2E_CHECKLIST](WINDOWS_E2E_CHECKLIST.md).

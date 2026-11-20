@@ -9,7 +9,7 @@ NT3 · Em có thể xin thêm giờ, báo một trang bị chặn nhầm và xem
 
 NT4 · Khi áp dụng giới hạn, ứng dụng cho em biết điều gì bị giới hạn, lý do, quy tắc, ai đặt và em có thể làm gì.
 
-NT5 · Em có thể xem thời gian sử dụng đã đồng bộ và các lần thay đổi quy tắc từ cùng nguồn dữ liệu với phụ huynh.
+NT5 · Thời gian của em được tính chung cho mọi máy của em: dùng hai máy cùng lúc 10 phút thì thời gian còn lại giảm 20 phút. Em có thể xem thời gian sử dụng đã đồng bộ và các lần thay đổi quy tắc từ cùng nguồn dữ liệu với phụ huynh.
 
 NT6 · Các chức năng khẩn cấp của Windows vẫn do Windows quản lý. Tài nguyên trường học đã xác minh, Tổng đài 111 và trang hỗ trợ khẩn cấp được miễn lọc khi tính năng lọc được bật. Khi Windows khóa, em cần đăng nhập trước khi mở trình duyệt. Em cũng có thể gọi 111 từ điện thoại."""
 LOCK_NOTICE = ("Phiên Windows sẽ khóa. Phụ huynh đã chọn Khóa ngay. "

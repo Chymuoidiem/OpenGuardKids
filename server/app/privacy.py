@@ -1,5 +1,8 @@
 """Profile erasure with proof-bound cleanup on an agent's next connection."""
 from datetime import datetime, timedelta, timezone
+import json
+import os
+from threading import RLock
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -11,9 +14,10 @@ from sqlalchemy.orm import Session
 from .agent_models import AgentChildRequest, AgentCommand, AgentPresence
 from .auth import use_capability
 from .db import transaction
-from .http import browser, engine, missing, now, owned_child, peer, rate, settings
+from .http import ApiError, browser, engine, missing, now, owned_child, peer, rate, settings
 from .models import (Audit, AuthSession, Child, Device, DeviceCredential, DevicePolicyKey,
-                     Enrollment, Outbox, Policy, PolicyVersion, RateBucket, Reauth, Receipt, Totp, events)
+                     Enrollment, Outbox, ParentProfile, Policy, PolicyVersion, RateBucket, Reauth,
+                     Receipt, Totp, events)
 from .privacy_models import DeletionJob, DeletionTarget, EventDelivery
 from .quota_models import (LeaseAllocation, LeaseReceipt, ParentPause, ParentTask, QuotaAccount,
                            QuotaLease, QuotaLedger, QuotaWarning)
@@ -22,6 +26,95 @@ from .security import digest, keyed_hash, new_id
 
 router = APIRouter(tags=["privacy"])
 ACTIVITY_AGE = 90 * 86400
+# Backups are limited to ACTIVITY_AGE (PRIVACY.md), so older journal lines are already
+# reflected in every backup that may still be restored.
+JOURNAL_GUARD = RLock()
+
+
+def append_journal(path, record):
+    """Durably append one pseudonymous erasure record before the database commit."""
+    line = json.dumps({"v": 1, **record}, separators=(",", ":"), sort_keys=True) + "\n"
+    try:
+        with JOURNAL_GUARD:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "a", encoding="utf-8") as stream:
+                stream.write(line)
+                stream.flush()
+                os.fsync(stream.fileno())
+    except OSError:
+        raise ApiError(503, "deletion_journal", "Chưa ghi được nhật ký xóa. Hãy thử lại.", retry=5) from None
+
+
+def read_journal(path):
+    if not path.is_file():
+        return []
+    with JOURNAL_GUARD:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    records = []
+    for index, line in enumerate(lines):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            # Only the final line can be torn by a crash, and then its deletion never committed.
+            if index == len(lines) - 1:
+                break
+            raise RuntimeError("Deletion journal is corrupt; refusing to start without erasure history") from None
+        if record.get("v") != 1 or record.get("type") not in ("deletion", "ack"):
+            raise RuntimeError("Unsupported deletion journal record")
+        records.append(record)
+    return records
+
+
+def reapply_deletions(database, path):
+    """Replay erasures and device ACKs recorded after the restored backup was taken."""
+    records = read_journal(path)
+    if not records:
+        return 0
+    acks = {row["proof_hash"]: row["acked_at"] for row in records if row["type"] == "ack"}
+    purged = 0
+    with transaction(database) as db:
+        for row in (record for record in records if record["type"] == "deletion"):
+            child = db.get(Child, row["child_id"])
+            if child is not None:
+                devices = db.scalars(select(Device).where(Device.child_id == child.id)).all()
+                purge_child(db, child.id, devices)
+                purged += 1
+            job = db.get(DeletionJob, row["job_id"])
+            if job is None:
+                if db.get(ParentProfile, row["owner_id"]) is None:
+                    continue
+                job = DeletionJob(id=row["job_id"], owner_id=row["owner_id"],
+                                  requested_at=row["requested_at"], completed_at=None)
+                db.add(job)
+                db.flush()
+            stamps = []
+            for proof, label in row["targets"]:
+                target = db.get(DeletionTarget, proof)
+                if target is None:
+                    target = DeletionTarget(proof_hash=proof, job_id=job.id, label=label)
+                    db.add(target)
+                if target.acked_at is None and proof in acks:
+                    target.acked_at = acks[proof]
+                stamps.append(target.acked_at)
+            if job.completed_at is None and all(stamp is not None for stamp in stamps):
+                job.completed_at = max(stamps, default=row["requested_at"])
+    return purged
+
+
+def prune_journal(path, stamp):
+    with JOURNAL_GUARD:
+        if not path.is_file():
+            return
+        keep = [row for row in read_journal(path)
+                if row.get("requested_at", row.get("acked_at", stamp)) > stamp - ACTIVITY_AGE]
+        pending = path.with_name(path.name + ".pending")
+        with open(pending, "w", encoding="utf-8") as stream:
+            stream.writelines(json.dumps(row, separators=(",", ":"), sort_keys=True) + "\n" for row in keep)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(pending, path)
 
 
 class Deletion(Capability):
@@ -89,12 +182,17 @@ def start_deletion(body: Deletion, request: Request):
                           completed_at=stamp if not devices else None)
         db.add(job)
         db.flush()
+        targets = []
         for index, device in enumerate(devices, start=1):
-            db.add(DeletionTarget(proof_hash=proof_hash(settings(request).master_key,
-                                                        device.installation_fingerprint_hash),
-                                  job_id=job.id, label=index))
+            proof = proof_hash(settings(request).master_key, device.installation_fingerprint_hash)
+            targets.append([proof, index])
+            db.add(DeletionTarget(proof_hash=proof, job_id=job.id, label=index))
         purge_child(db, child.id, devices)
         db.flush()
+        # Journal before commit: a restore of an older backup replays this erasure.
+        append_journal(settings(request).journal_path, {
+            "type": "deletion", "job_id": job.id, "owner_id": actor.user.id, "child_id": child.id,
+            "requested_at": stamp, "targets": targets})
         return job_view(db, job)
 
 
@@ -143,15 +241,20 @@ def ack(body: DeletionAck, request: Request):
         if target.acked_at is None:
             target.acked_at = now(request)
             db.flush()
+            append_journal(settings(request).journal_path, {
+                "type": "ack", "job_id": target.job_id, "proof_hash": target.proof_hash,
+                "acked_at": target.acked_at})
             pending = db.scalar(select(func.count()).select_from(DeletionTarget).where(
                 DeletionTarget.job_id == target.job_id, DeletionTarget.acked_at.is_(None)))
             if pending == 0:
                 db.get(DeletionJob, target.job_id).completed_at = target.acked_at
 
 
-def clean_expired(database, stamp):
+def clean_expired(database, stamp, journal=None):
     """Prune raw activity and expired operational metadata on every maintenance run."""
     cutoff = stamp - ACTIVITY_AGE
+    if journal is not None:
+        prune_journal(journal, stamp)
     # Use a conservative UTC day boundary for F1 rows in all supported timezones.
     # No grant older than this can be used offline or restored to today's quota.
     old_day = (datetime.fromtimestamp(cutoff, timezone.utc).date() - timedelta(days=1)).isoformat()
@@ -179,3 +282,20 @@ def clean_expired(database, stamp):
         db.execute(delete(Outbox).where(Outbox.created_at <= cutoff))
     with database.connect() as connection:
         connection.execute(text("PRAGMA wal_checkpoint(PASSIVE)"))
+
+
+def main():
+    """Operator command after restoring a database backup; the server also replays on start."""
+    from .config import Settings
+    from .db import make_engine
+
+    config = Settings.from_env()
+    database = make_engine(config.database_url)
+    try:
+        print(f"Reapplied erasures: {reapply_deletions(database, config.journal_path)}")
+    finally:
+        database.dispose()
+
+
+if __name__ == "__main__":
+    main()

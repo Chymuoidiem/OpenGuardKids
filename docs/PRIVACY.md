@@ -36,6 +36,8 @@ Bảng và payload sự kiện có đúng bảy trường. Mỗi batch có ID v�
 | Audit gồm người thao tác, đối tượng, mốc giờ, IP mã hóa, giá trị cũ/mới | Kiểm toán thay đổi, giới hạn và gỡ thiết bị | 90 ngày | Phụ huynh theo scope, trẻ xem thay đổi luật với trường bảo mật đã ẩn | Tác vụ định kỳ, xóa hồ sơ |
 | Dấu vết giao nhận, digest, ID xử lý, hạn và bucket rate limit | Chống đếm lặp, chống spam và thông báo đồng bộ | Receipt từ 24 giờ đến tối đa tuổi dữ liệu tương ứng. Bucket đến hết cửa sổ | Backend | Tác vụ định kỳ hoặc xóa hồ sơ |
 | ID việc xóa, chủ yêu cầu, mốc xóa/ACK, thứ tự thiết bị và HMAC fingerprint | Báo đúng tiến độ và chặn cài đặt cũ gửi lại | Giữ tối thiểu để theo dõi thiết bị chưa xác nhận và chặn phát lại | Phụ huynh chỉ thấy trạng thái và số thứ tự, backend giữ HMAC | Xử lý theo vòng đời tài khoản và chính sách backup |
+| Nhật ký xóa (`*.deletions.jsonl`): ID việc xóa, ID phụ huynh, ID hồ sơ đã xóa, mốc yêu cầu/ACK, HMAC fingerprint và thứ tự thiết bị. Không có biệt danh, múi giờ hay hoạt động | Áp lại việc xóa khi khôi phục backup cũ để dữ liệu đã xóa không xuất hiện lại | 90 ngày kể từ mốc yêu cầu/ACK (bằng giới hạn tuổi backup); server tự dọn | Backend và người vận hành server | Tự dọn định kỳ; không phục hồi tệp này từ backup |
+| Đoạn ứng dụng đang mở trong ví quota cục bộ (tên tệp thực thi, mốc bắt đầu, số giây) | Ghi lại `app_stop` nếu agent bị dừng đột ngột | Đến khi đoạn kết thúc hoặc lần khởi động kế tiếp | Windows Service LocalSystem | Tự xóa khi đoạn kết thúc; xóa hồ sơ/gỡ cài đặt xóa cả kho |
 | SQLite local, policy, hàng đợi và credential DPAPI | Hoạt động khi offline và đối soát | Event 90 ngày, credential/policy theo vòng đời ghép đôi | Windows Service LocalSystem | Tự dọn định kỳ khi chạy, xóa qua lệnh khi kết nối lại hoặc gỡ cài đặt hợp pháp |
 | Dấu vết chẩn đoán agent, cấu hình mạng và bản sao phục hồi | Vận hành và phục hồi thiết lập do ứng dụng thay đổi | Log giới hạn dung lượng, cấu hình đến khi gỡ hoặc khôi phục | Quản trị viên cục bộ | Gỡ cài đặt hoặc khôi phục trong lab |
 
@@ -45,4 +47,12 @@ Báo cáo dùng tổng đã đối soát trong quota chung. Hai máy dùng đồ
 
 Nút **Xóa toàn bộ dữ liệu của con tôi** yêu cầu xác thực lại, xóa hồ sơ và dữ liệu liên quan trên server, thu hồi quyền thiết bị và chờ agent xóa cache. Dashboard báo số thiết bị đang chờ xác nhận. Agent offline xử lý khi kết nối lại. Thiết bị vĩnh viễn không kết nối sẽ tiếp tục hiện đang chờ. SQLite dùng secure delete và checkpoint. Việc này không bảo đảm xóa pháp chứng trên mọi thiết bị lưu trữ.
 
-Bản sao lưu do đơn vị triển khai tạo cần được mã hóa, giới hạn tối đa 90 ngày và giữ nhật ký xóa tách khỏi bản sao. Trước khi phục hồi bản sao, cần áp dụng lại các yêu cầu xóa đã phát sinh sau thời điểm sao lưu. Triển khai lab không tự tạo hoặc gửi backup ra ngoài. [Phiên bản dành cho trẻ](PRIVACY_CHILD.md)
+Bản sao lưu do đơn vị triển khai tạo cần được mã hóa và giới hạn tối đa 90 ngày. Server ghi mỗi yêu cầu xóa và mỗi ACK của thiết bị vào **nhật ký xóa** (mặc định `<database>.deletions.jsonl`, đổi bằng `OGK_DELETION_JOURNAL`) *trước khi* commit. Mỗi lần khởi động, server áp lại nhật ký này trước khi phục vụ yêu cầu; người vận hành cũng có thể chạy `python -m server.app.privacy` ngay sau khi khôi phục. Vì vậy:
+
+1. Không đưa tệp nhật ký vào cùng bộ backup với database và không bao giờ khôi phục nó từ backup.
+2. Quy trình khôi phục: dừng server → chép database từ backup → giữ nguyên nhật ký hiện tại → khởi động server (hoặc chạy lệnh trên) → kiểm tra trang xóa dữ liệu.
+3. Nếu nhật ký hỏng ở giữa, server từ chối khởi động thay vì phục vụ dữ liệu có thể đã bị xóa.
+
+Đã có kiểm thử tự động cho quy trình này trên SQLite; chưa diễn tập trên máy chủ triển khai. Triển khai lab không tự tạo hoặc gửi backup ra ngoài.
+
+Server không bật telemetry của framework: FastAPI được cấu hình tắt OpenTelemetry, nên biến môi trường không thể làm request hoặc nội dung bị gửi tới collector bên ngoài. Dashboard có Content-Security-Policy chỉ cho phép kết nối cùng origin. [Phiên bản dành cho trẻ](PRIVACY_CHILD.md)

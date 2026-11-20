@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from ctypes import wintypes
 import os
 from pathlib import Path
+import sys
 import time
 
 import psutil
@@ -22,6 +23,34 @@ _realtime = ctypes.WinDLL("api-ms-win-core-realtime-l1-1-2.dll", winmode=0x00000
 _unbiased_precise = _realtime.QueryUnbiasedInterruptTimePrecise
 _unbiased_precise.argtypes = [ctypes.POINTER(ctypes.c_ulonglong)]
 _unbiased_precise.restype = None
+
+
+def trusted_roots():
+    """Locations a Standard User cannot write: Windows and the interpreter hosting the agent."""
+    roots = [os.environ.get("SystemRoot", r"C:\Windows"), Path(sys.executable).parent, sys.base_prefix]
+    return tuple(dict.fromkeys(Path(root) for root in roots if root))
+
+
+# SYSTEM, Administrators and TrustedInstaller. A file the child copied (for example into
+# C:\Windows\Temp, which Standard Users may write) is owned by the child instead.
+TRUSTED_OWNERS = frozenset({"S-1-5-18", "S-1-5-32-544",
+                            "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"})
+
+
+def image_owner(path):
+    descriptor = win32security.GetFileSecurity(str(path), win32security.OWNER_SECURITY_INFORMATION)
+    return win32security.ConvertSidToStringSid(descriptor.GetSecurityDescriptorOwner())
+
+
+def protected_image(path, roots=None, owner=image_owner):
+    """True only for an administrator-owned image below Windows or the agent's interpreter."""
+    # WindowsPath comparison is case-insensitive.
+    if not any(path.is_relative_to(root) for root in roots or trusted_roots()):
+        return False
+    try:
+        return owner(path) in TRUSTED_OWNERS
+    except (OSError, pywintypes.error):
+        return False
 
 
 _query_image = ctypes.WinDLL("kernel32", use_last_error=True).QueryFullProcessImageNameW
@@ -67,7 +96,9 @@ def tray_sample():
 
 class Identity:
     def __init__(self):
+        self.roots = trusted_roots()
         self.cache = {}
+        self.protected = {}
         self.hash_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ogk-identity")
         self.pending = {}
 
@@ -116,10 +147,19 @@ class Identity:
                 if len(self.cache) > 128:
                     self.cache.pop(next(iter(self.cache)))
             return {"app": path.name.casefold(), "sha256": hashed, "hash_state": state,
+                    "protected": self.is_protected(path, identity),
                     "idle_sec": value["idle_sec"], "pid": pid, "created": created, "sid": sid,
                     "awake_mono": awake_clock(), "image_identity": identity}
         except (OSError, psutil.Error, pywintypes.error):
             return None
+
+    def is_protected(self, path, identity):
+        key = (path, identity)
+        if key not in self.protected:
+            if len(self.protected) > 256:
+                self.protected.pop(next(iter(self.protected)))
+            self.protected[key] = protected_image(path, self.roots)
+        return self.protected[key]
 
     def candidates(self, session, sid):
         for pid in psutil.pids():
@@ -133,7 +173,8 @@ class Identity:
 
     def block_group(self, sample, session):
         """Use the same kernel handle for final validation and termination."""
-        if sample["app"] in SAFETY_APPS or session is None or not sample.get("sid"):
+        if ((sample["app"] in SAFETY_APPS and sample.get("protected", True))
+                or session is None or not sample.get("sid")):
             return False
         try:
             if win32ts.WTSGetActiveConsoleSessionId() != session:
@@ -151,7 +192,9 @@ class Identity:
                     return False
                 path = image_path(handle).resolve(strict=True)
                 windows = Path(os.environ["SystemRoot"]).resolve(strict=True)
-                if (path.is_relative_to(windows) or path.name.casefold() != sample["app"]
+                # Genuine Windows images stay untouchable; a child-owned copy below Windows does not.
+                if ((path.is_relative_to(windows) and protected_image(path, (windows,)))
+                        or path.name.casefold() != sample["app"]
                         or file_identity(path.stat()) != sample["image_identity"]):
                     return False
                 if win32ts.WTSGetActiveConsoleSessionId() != session:

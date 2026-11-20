@@ -8,6 +8,9 @@ from uuid import uuid4
 from .protocol import Event
 
 MAX_EVENTS = 20000
+# High-volume DNS query counts stop first, keeping room for app usage, blocks,
+# warnings and locks so a long offline period cannot halt quota enforcement.
+DNS_QUERY_LIMIT = MAX_EVENTS - 4000
 MAX_AGE = 90 * 86400
 
 
@@ -89,8 +92,9 @@ class Store:
 
     def add_event(self, value):
         event = Event.model_validate(value)
+        limit = DNS_QUERY_LIMIT if event.type == "domain_query" else MAX_EVENTS
         with closing(self.connection()) as db, db:
-            if db.execute("SELECT count(*) FROM queued").fetchone()[0] >= MAX_EVENTS:
+            if db.execute("SELECT count(*) FROM queued").fetchone()[0] >= limit:
                 return False
             db.execute("INSERT INTO queued(ts, blob) VALUES (?, ?)",
                        (event.ts, self.seal(event.model_dump(mode="json"))))
