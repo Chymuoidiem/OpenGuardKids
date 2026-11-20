@@ -11,6 +11,17 @@ class Settings:
     origin: str = "https://localhost:8443"
     allow_registration: bool = False
     demo: bool = False
+    # Append-only erasure journal kept outside database backups. It is replayed on
+    # startup so restoring an older database cannot resurrect an erased profile.
+    deletion_journal: str | None = None
+
+    @property
+    def journal_path(self):
+        from pathlib import Path
+
+        if self.deletion_journal:
+            return Path(self.deletion_journal)
+        return Path(self.database_url.removeprefix("sqlite:///") + ".deletions.jsonl")
 
     def __post_init__(self):
         origin = urlsplit(self.origin)
@@ -30,4 +41,5 @@ class Settings:
             os.getenv("OGK_ORIGIN", "https://localhost:8443"),
             os.getenv("OGK_ALLOW_REGISTRATION") == "1",
             os.getenv("OGK_DEMO") == "1",
+            os.getenv("OGK_DELETION_JOURNAL") or None,
         )

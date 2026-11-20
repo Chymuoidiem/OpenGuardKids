@@ -20,6 +20,11 @@ from .security import decrypt, keyed_hash, new_id
 
 
 router = APIRouter(tags=["profiles and policies"])
+CHILD_AUDIT_ACTIONS = (
+    "policy.updated", "policy.applied", "quota.pause", "quota.pause_cancelled",
+    "quota.task_created", "quota.task_approved", "quota.task_rejected", "quota.offline_reserved",
+    "agent.command_created", "agent.request_reviewed",
+)
 
 
 def serialize_child(child):
@@ -218,7 +223,8 @@ def audit_history(child_id: UUID, request: Request, cursor: UUID | None = None,
         child = owned_child(db, actor, child_id)
         query = select(Audit).where(Audit.child_id == child.id)
         if actor.session.role == "child-view":
-            query = query.where(Audit.action.in_(("policy.updated", "policy.applied")))
+            # NT5: every parent decision that changes the child's rules or time, never auth/device internals.
+            query = query.where(Audit.action.in_(CHILD_AUDIT_ACTIONS))
 
         if cursor:
             anchor = db.scalar(query.where(Audit.id == str(cursor)))

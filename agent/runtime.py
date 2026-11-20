@@ -673,7 +673,7 @@ class Agent:
         name = sample["app"]
         if not name.endswith(".exe") or len(name) > 124 or sample.get("sid") != self.sid:
             return False
-        decision = decide_app(policy, name, sample.get("sha256"))
+        decision = decide_app(policy, name, sample.get("sha256"), sample.get("protected", True))
         if (sample.get("hash_state") != "ready" and not sample.get("sha256")
                 and any(rule.get("sha256") for rule in policy["application_rules"])):
             # A name/default block must not override a possible hash allow.
@@ -784,11 +784,12 @@ class Agent:
                             self.quota_lock_sent = True
                 else:
                     self.bridge.set_quota_action(None)
-            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
                 self.counter.ready = False
                 self.bridge.set_quota_action(None)
                 self.quota_notice = "Ứng dụng tạm dừng kiểm soát vì chưa xác minh được bộ đếm."
-                LOG.exception("F1 counter safely stopped")
+                # Type only: validation messages can echo an app or domain name into the log.
+                LOG.error("F1 counter safely stopped: %s", type(exc).__name__)
             self.stop.wait(max(0.001, next_check - (time.monotonic()-tick_started)))
 
     def sync_quota(self):

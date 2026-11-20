@@ -68,6 +68,19 @@ class Resolver:
         return response
 
 
+# Entertainment and games are allowed only within schedule and budget. A short TTL makes
+# the OS/browser cache ask again soon after the budget ends, so the block applies quickly.
+TIMED_CATEGORIES = frozenset({"entertainment", "games"})
+TIMED_TTL = 30
+
+
+def clamp_ttl(response, limit):
+    for section in (response.answer, response.authority, response.additional):
+        for rrset in section:
+            rrset.ttl = min(rrset.ttl, limit)
+    return response
+
+
 class DNSProxy:
     def __init__(self, upstream, decide, blocked, queried=None):
         self.upstream = upstream
@@ -152,6 +165,8 @@ class DNSProxy:
                         response.answer = upstream.answer
                         response.authority = upstream.authority
                         response.additional = upstream.additional
+                    if decision and decision.category in TIMED_CATEGORIES and decision.action != "block":
+                        clamp_ttl(response, TIMED_TTL)
             except (OSError, EOFError, ValueError, dns.exception.DNSException):
                 response = self.error(request, dns.rcode.SERVFAIL)
         limit = 65535 if tcp else max(512, min(request.payload, 1232))
@@ -224,14 +239,21 @@ class DNSListeners:
     def __init__(self, proxy, port=53):
         self.servers = []
         self.threads = []
-        try:
-            udp = UDPServer(("127.0.0.1", port), UDPHandler)
-            self.servers.append(udp)
-            self.port = udp.server_address[1]
-            self.servers.append(TCPServer(("127.0.0.1", self.port), TCPHandler))
-        except OSError:
-            self.close()
-            raise
+        # Port 0 (tests/tools) lets UDP pick a free port; TCP on the same number can still be
+        # taken or reserved, so retry a few ephemeral picks. A fixed port (53) never retries.
+        for attempt in range(1 if port else 10):
+            try:
+                udp = UDPServer(("127.0.0.1", port), UDPHandler)
+                self.servers.append(udp)
+                self.port = udp.server_address[1]
+                self.servers.append(TCPServer(("127.0.0.1", self.port), TCPHandler))
+                break
+            except OSError:
+                for server in self.servers:
+                    server.server_close()
+                self.servers = []
+                if port or attempt == 9:
+                    raise
         for server in self.servers:
             server.proxy = proxy
             thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.1},

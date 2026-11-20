@@ -170,40 +170,60 @@ $sid = (New-Object Security.Principal.NTAccount($ChildAccount)).Translate(
     [Security.Principal.SecurityIdentifier]).Value
 if ($sid -notmatch '^S-1-5-21-' -or $sid.EndsWith('-500')) { throw 'Use a standard local or domain Windows account.' }
 
-New-ProtectedDirectory $install $true
-New-ProtectedDirectory $data $false
-Write-Trust $sid
-foreach ($file in @('pyproject.toml','uv.lock','agent_bootstrap.py')) {
-    Copy-Item -LiteralPath (Join-Path $source $file) -Destination $install
-}
-foreach ($relative in @('agent','server','server\app')) {
-    $to = Join-Path $install $relative
-    New-Item -ItemType Directory -Path $to | Out-Null
-    Get-ChildItem -LiteralPath (Join-Path $source $relative) -File | Where-Object { $_.Extension -eq '.py' -or $_.Name -eq 'domain_catalog.csv' } | Copy-Item -Destination $to
-}
-$previousVenv = $env:UV_PROJECT_ENVIRONMENT
+# Roll back only what this run created, so a failed install can simply be retried.
+$created = @()
+$serviceCreated = $false
 try {
-    $env:UV_PROJECT_ENVIRONMENT = Join-Path $install '.venv'
-    Push-Location $install
+    $created += $install
+    New-ProtectedDirectory $install $true
+    $created += $data
+    New-ProtectedDirectory $data $false
+    Write-Trust $sid
+    foreach ($file in @('pyproject.toml','uv.lock','agent_bootstrap.py')) {
+        Copy-Item -LiteralPath (Join-Path $source $file) -Destination $install
+    }
+    foreach ($relative in @('agent','server','server\app')) {
+        $to = Join-Path $install $relative
+        New-Item -ItemType Directory -Path $to | Out-Null
+        Get-ChildItem -LiteralPath (Join-Path $source $relative) -File | Where-Object { $_.Extension -eq '.py' -or $_.Name -eq 'domain_catalog.csv' } | Copy-Item -Destination $to
+    }
+    $previousVenv = $env:UV_PROJECT_ENVIRONMENT
     try {
-        & $uv sync --locked --no-install-project --no-dev --no-managed-python --python $python --link-mode copy
-        Assert-NativeSuccess 'Dependency install'
-    } finally { Pop-Location }
-} finally { $env:UV_PROJECT_ENVIRONMENT = $previousVenv }
-$hostExe = Join-Path $install '.venv\Scripts\python.exe'
-$bootstrap = Join-Path $install 'agent_bootstrap.py'
-& $hostExe -I -c 'import servicemanager,win32ts,tkinter'
-Assert-NativeSuccess 'Installed runtime check'
+        $env:UV_PROJECT_ENVIRONMENT = Join-Path $install '.venv'
+        Push-Location $install
+        try {
+            & $uv sync --locked --no-install-project --no-dev --no-managed-python --python $python --link-mode copy
+            Assert-NativeSuccess 'Dependency install'
+        } finally { Pop-Location }
+    } finally { $env:UV_PROJECT_ENVIRONMENT = $previousVenv }
+    $hostExe = Join-Path $install '.venv\Scripts\python.exe'
+    $bootstrap = Join-Path $install 'agent_bootstrap.py'
+    & $hostExe -I -c 'import servicemanager,win32ts,tkinter'
+    Assert-NativeSuccess 'Installed runtime check'
 
-$binPath = '"' + $python + '" -I -S "' + $bootstrap + '" service'
-$parameters = @{
-    Name=$name; BinaryPathName=$binPath; DisplayName='OpenGuard Kids'; StartupType='Automatic'
-    Description='OpenGuard Kids: Vietnamese tray and parent policy service.'
+    $binPath = '"' + $python + '" -I -S "' + $bootstrap + '" service'
+    $parameters = @{
+        Name=$name; BinaryPathName=$binPath; DisplayName='OpenGuard Kids'; StartupType='Automatic'
+        Description='OpenGuard Kids: Vietnamese tray and parent policy service.'
+    }
+    New-Service @parameters | Out-Null
+    $serviceCreated = $true
+    & sc.exe failure $name 'reset=' 86400 'actions=' 'restart/5000/restart/30000'
+    Assert-NativeSuccess 'SCM recovery setup'
+    & sc.exe failureflag $name 1
+    Assert-NativeSuccess 'SCM recovery failure flag'
+    Start-Service -Name $name
+} catch {
+    Write-Warning 'Installation failed; removing the service and directories created by this run.'
+    if ($serviceCreated) {
+        Stop-Service -Name $name -ErrorAction SilentlyContinue
+        & sc.exe delete $name | Out-Null
+    }
+    foreach ($path in @($data, $install)) {
+        if ($created -contains $path -and (Test-Path -LiteralPath $path)) {
+            Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    throw
 }
-New-Service @parameters | Out-Null
-& sc.exe failure $name 'reset=' 86400 'actions=' 'restart/5000/restart/30000'
-Assert-NativeSuccess 'SCM recovery setup'
-& sc.exe failureflag $name 1
-Assert-NativeSuccess 'SCM recovery failure flag'
-Start-Service -Name $name
 Get-CimInstance -ClassName Win32_Service -Filter "Name='$name'" | Select-Object Name,State,StartName,ProcessId

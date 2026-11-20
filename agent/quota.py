@@ -34,9 +34,35 @@ class Counter:
         self.reason = None
         self.ready = False  # reboot always needs authenticated reconciliation first
         self.funding_checked = set()
+        self.credentials = None
+        self.recover_segment()
         self.save()
 
+    def recover_segment(self):
+        """Close a foreground segment left open by a crash, using its last durable length.
+
+        The checkpoint rides on the wallet writes made for every paid second, so at most
+        about one second of app duration is lost. A duplicate app_stop after a crash between
+        the two local writes has the same start and is not double counted by reports.
+        """
+        row = self.data.pop("open_segment", None)
+        if not row or int(row["seconds"]) < 1:
+            return
+        try:
+            self.store.add_event({"ts": row["ts"], "device_id": row["device_id"], "child_id": row["child_id"],
+                                  "policy_id": row["policy_id"], "type": "app_stop", "subject": row["app"],
+                                  "duration_sec": int(row["seconds"])})
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
     def save(self):
+        if self.segment and self.credentials:
+            policy, stamp, app, seconds = self.segment
+            self.data["open_segment"] = {
+                "ts": int(stamp), "app": app, "seconds": seconds, "policy_id": policy["policy_id"],
+                "device_id": self.credentials["device_id"], "child_id": self.credentials["child_id"]}
+        else:
+            self.data.pop("open_segment", None)
         self.store.write_quota(self.data)
 
     def alert(self, code, stamp):
@@ -76,6 +102,8 @@ class Counter:
             self.fraction = seconds + self.fraction - whole
             self.event(policy, stamp, "app_stop", app, whole)
             self.segment = None
+            if "open_segment" in self.data:
+                self.save()
 
     def usable(self, row, stamp, day, pools, version):
         p = row["grant"]

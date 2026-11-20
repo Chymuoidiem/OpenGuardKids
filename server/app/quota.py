@@ -77,6 +77,7 @@ class SecuritySignal(Closed):
 
 @router.post("/agent/security")
 def security_signal(body: SecuritySignal, request: Request):
+    rate(request, "agent-security", authenticate(request), 20, 60)
     with transaction(engine(request)) as db:
         device, _ = active_device(db, request)
         key = digest(f"security/{device.id}/{body.operation_id}".encode())
@@ -306,7 +307,11 @@ def balances(child_id: UUID, request: Request, day: date | None = None):
     with transaction(engine(request)) as db:
         child = child_context(db, request, child_id)
         revision = current_revision(db, child.id)
-        chosen = day or local_day(now(request), revision.payload)
+        today = local_day(now(request), revision.payload)
+        chosen = day or today
+        # Reading balances materializes ledger rows; keep it to days a grant can address.
+        if not today - timedelta(days=7) <= chosen <= today + timedelta(days=2):
+            raise ApiError(422, "quota_day", "Ngày nằm ngoài phạm vi ngân sách.")
         pools = ["common"] + ["group:" + row["group_id"] for row in revision.payload["group_budgets"]]
         rows = [account(db, child.id, chosen, pool, revision, now(request)) for pool in pools]
         return {"day": chosen.isoformat(), "pause_until": pause_until(db, child.id, now(request)),

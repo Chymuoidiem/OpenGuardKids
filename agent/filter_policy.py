@@ -100,9 +100,12 @@ def parent_rule(rule, identifier, category="uncategorized"):
     return Decision(action, reason, identifier, "Phụ huynh", category)
 
 
-def decide_app(policy, name, sha256):
-    if name in SAFETY_APPS or any(entry["kind"] == "application" and entry["subject"] == name
-                                 for entry in policy.get("permanent_exceptions", ())):
+def decide_app(policy, name, sha256, protected=True):
+    """`protected` is False when the image lies outside Windows or the agent's own runtime,
+    so a renamed copy (game.exe -> explorer.exe) cannot borrow the safety exemption."""
+    if (protected and name in SAFETY_APPS) or any(
+            entry["kind"] == "application" and entry["subject"] == name
+            for entry in policy.get("permanent_exceptions", ())):
         return Decision("allow", "Ứng dụng thiết yếu.", "An toàn Windows")
     rule = app_rule(policy["application_rules"], name, sha256)
     if rule:
