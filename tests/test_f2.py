@@ -1,11 +1,13 @@
 """F2 tests use inert files, real loopback sockets and test-only CAs."""
 import csv
 from collections import Counter
+from errno import EACCES
 import hashlib
 from pathlib import Path
 import socket
 import ssl
 from threading import Event as Signal, Thread
+from unittest.mock import Mock
 from uuid import uuid4
 
 import dns.flags
@@ -16,6 +18,7 @@ import dns.rrset
 import pytest
 import trustme
 
+from agent import dns_proxy
 from agent.dns_proxy import DNSListeners, DNSProxy, Resolver
 from agent.executable import file_identity, hash_file
 from agent.filter_policy import CATEGORY_NAMES, Decision, DomainFilter, decide_app, event_domain, load_catalog
@@ -182,6 +185,43 @@ def network():
 def ask(port, name, kind="A", *, tcp=False):
     method = dns.query.tcp if tcp else dns.query.udp
     return method(dns.message.make_query(name, kind), "127.0.0.1", port=port, timeout=2)
+
+
+def test_dns_ephemeral_port_retries_outside_the_tcp_exclusion(monkeypatch):
+    failed_udp = Mock(server_address=("127.0.0.1", 55141))
+    udp = Mock(server_address=("127.0.0.1", 60000))
+    tcp = Mock(server_address=udp.server_address)
+    bind_udp = Mock(side_effect=[failed_udp, udp])
+    bind_tcp = Mock(side_effect=[PermissionError(EACCES, "TCP port excluded"), tcp])
+    monkeypatch.setattr(dns_proxy, "UDPServer", bind_udp)
+    monkeypatch.setattr(dns_proxy, "TCPServer", bind_tcp)
+    monkeypatch.setattr(dns_proxy, "sample", lambda ports, count: [60000])
+
+    listeners = DNSListeners(object(), port=0)
+    try:
+        assert listeners.port == 60000
+        assert [call.args[0][1] for call in bind_udp.call_args_list] == [0, 60000]
+        assert [call.args[0][1] for call in bind_tcp.call_args_list] == [55141, 60000]
+        failed_udp.server_close.assert_called_once()
+    finally:
+        listeners.close()
+    udp.server_close.assert_called_once()
+    tcp.server_close.assert_called_once()
+
+
+def test_dns_fixed_port_preserves_bind_error(monkeypatch):
+    udp = Mock(server_address=("127.0.0.1", 53))
+    bind_udp = Mock(return_value=udp)
+    bind_tcp = Mock(side_effect=PermissionError(EACCES, "TCP port excluded"))
+    monkeypatch.setattr(dns_proxy, "UDPServer", bind_udp)
+    monkeypatch.setattr(dns_proxy, "TCPServer", bind_tcp)
+
+    with pytest.raises(PermissionError, match="TCP port excluded"):
+        DNSListeners(object(), port=53)
+
+    bind_udp.assert_called_once()
+    bind_tcp.assert_called_once()
+    udp.server_close.assert_called_once()
 
 
 def test_dns_udp_tcp_cache_ttl_and_policy_change(network):

@@ -1,6 +1,8 @@
 """Loopback DNS proxy with policy applied ahead of the upstream cache."""
 from collections import OrderedDict
+from errno import EACCES, EADDRINUSE
 import ipaddress
+from random import sample
 import socketserver
 import struct
 from threading import BoundedSemaphore, Lock, Thread
@@ -239,20 +241,24 @@ class DNSListeners:
     def __init__(self, proxy, port=53):
         self.servers = []
         self.threads = []
-        # Port 0 (tests/tools) lets UDP pick a free port; TCP on the same number can still be
-        # taken or reserved, so retry a few ephemeral picks. A fixed port (53) never retries.
-        for attempt in range(1 if port else 10):
+        # Windows can allocate ports in sequence and reserve different ranges for UDP and TCP.
+        # Try the OS-selected port first, then spread retries across the dynamic port range.
+        candidates = [port] if port else [0, *sample(range(49152, 65536), 15)]
+        for attempt, candidate in enumerate(candidates):
             try:
-                udp = UDPServer(("127.0.0.1", port), UDPHandler)
+                udp = UDPServer(("127.0.0.1", candidate), UDPHandler)
                 self.servers.append(udp)
-                self.port = udp.server_address[1]
-                self.servers.append(TCPServer(("127.0.0.1", self.port), TCPHandler))
+                selected = udp.server_address[1]
+                self.servers.append(TCPServer(("127.0.0.1", selected), TCPHandler))
+                self.port = selected
                 break
-            except OSError:
+            except OSError as error:
                 for server in self.servers:
                     server.server_close()
-                self.servers = []
-                if port or attempt == 9:
+                self.servers.clear()
+                port_conflict = (error.errno in {EACCES, EADDRINUSE}
+                                 or getattr(error, "winerror", None) in {10013, 10048})
+                if not port_conflict or attempt == len(candidates) - 1:
                     raise
         for server in self.servers:
             server.proxy = proxy

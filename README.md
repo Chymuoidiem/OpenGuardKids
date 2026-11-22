@@ -1,11 +1,13 @@
 # OpenGuard Kids
 
-OpenGuard Kids giúp phụ huynh quản lý thời gian sử dụng máy tính, thiết lập quy tắc ứng dụng và website, và cùng trẻ xem báo cáo hoạt động. Bạn có thể chạy dashboard trên một máy Windows. Để thử việc áp dụng quy tắc và nhận lệnh từ xa, cần ghép đôi Windows Agent trong máy ảo.
+OpenGuard Kids giúp phụ huynh đặt hạn mức và lịch dùng máy, quản lý ứng dụng và website, rồi cùng trẻ xem báo cáo hoạt động. Bạn có thể mở dashboard demo trên Windows. Để thử áp dụng quy tắc và gửi lệnh từ xa, hãy ghép đôi Windows Agent trong máy ảo lab.
+
+Phụ huynh có thể chọn **Chặt chẽ**, **Cân bằng** hoặc **Nới lỏng** khi tạo hồ sơ và đổi mức sau đó. Dashboard hiển thị thời gian còn lại theo giờ:phút, trạng thái các danh mục web và báo cáo theo tuần có thể tải dưới dạng CSV. Bộ lọc áp dụng theo tên miền đã phân loại hoặc do phụ huynh gán nhóm. Danh mục tích hợp dùng tên miền mô phỏng cho các nhóm nội dung người lớn, cờ bạc và bạo lực.
 
 ## Yêu cầu
 
-- Python 3.11 trở lên và `uv`.
-- PowerShell và trình duyệt web.
+- Windows 10 hoặc 11, Python 3.11 trở lên, PowerShell và trình duyệt web.
+- `uv` để đồng bộ thư viện. Trình khởi chạy có thể cài `uv` qua pip nếu máy chưa có.
 
 ## Tải mã nguồn
 
@@ -16,9 +18,26 @@ git clone https://github.com/Chymuoidiem/OpenGuardKids.git
 Set-Location -LiteralPath '.\OpenGuardKids'
 ```
 
-Nếu đã tải ZIP, giải nén rồi mở PowerShell ngay trong thư mục chứa `pyproject.toml` và `alembic.ini`. Chạy các lệnh dưới đây từ thư mục đó. Nếu repo để riêng tư, tài khoản GitHub của bạn cần quyền truy cập để tải mã.
+Nếu đã tải ZIP, giải nén và mở thư mục chứa `pyproject.toml` và `alembic.ini`. Chạy các lệnh bên dưới từ thư mục này.
 
-## Cài dependency
+## Chạy nhanh trên Windows
+
+| Tệp | Chức năng |
+|---|---|
+| [`run_app.bat`](run_app.bat) | Nhấp đúp để chạy `run_app.ps1` và mở dashboard. |
+| [`run_app.ps1`](run_app.ps1) | Đồng bộ thư viện, chuẩn bị khóa và chứng chỉ HTTPS lab, cập nhật SQLite, tạo dữ liệu demo và chạy server. |
+| [`run_python_test.bat`](run_python_test.bat) | Nhấp đúp để mở menu Python. Ưu tiên trình thông dịch trong `.venv`. |
+| [`run_openguardkids.py`](run_openguardkids.py) | Menu để mở dashboard, chạy pytest hoặc chạy test rồi mở dashboard. |
+
+1. Nhấp đúp **`run_app.bat`**. Nếu trình duyệt mở trước khi server sẵn sàng, đợi dòng báo server khởi động rồi tải lại [https://localhost:8443](https://localhost:8443/).
+2. Đăng nhập bằng **`demo.parent`**. Với cơ sở dữ liệu mới, dùng mật khẩu mẫu in trong cửa sổ khởi chạy. Nếu hồ sơ demo đã có, dùng mật khẩu đã đặt cho cơ sở dữ liệu đó. Mật khẩu mẫu chỉ dùng cho demo cục bộ.
+3. Nhấn **Ctrl+C** trong cửa sổ chạy server để dừng.
+
+`run_app.ps1` sẽ dừng tiến trình Python đang nghe trên cổng `8443`. Nếu bạn đang dùng cổng này cho ứng dụng Python khác, hãy kiểm tra tiến trình trước khi chạy launcher.
+
+## Chạy thủ công trong PowerShell
+
+### Cài thư viện
 
 ```powershell
 python --version
@@ -26,7 +45,7 @@ uv --version
 uv sync --locked --no-install-project
 ```
 
-## Chuẩn bị dữ liệu demo
+### Chuẩn bị dữ liệu demo
 
 Tạo khóa mã hóa một lần và nạp cấu hình vào PowerShell. Tệp `demo-master.key` được Git bỏ qua. Giữ khóa riêng tư và dùng lại với cùng `demo.sqlite3`.
 
@@ -48,9 +67,9 @@ uv run --locked --no-install-project alembic upgrade head
 uv run --locked --no-install-project python -m server.seed
 ```
 
-Khi seed hỏi mật khẩu, nhập ít nhất 10 ký tự. Tài khoản là **`demo.parent`**. Nếu đã tạo tài khoản demo trước đó, đăng nhập bằng mật khẩu cũ.
+Nếu chưa đặt biến `OGK_DEMO_PASSWORD`, seed sẽ hỏi mật khẩu. Nhập từ 10 đến 128 ký tự. Với SQLite mới, seed tạo tài khoản **`demo.parent`** và hai hồ sơ trẻ giả. Nếu tài khoản đã tồn tại, dùng mật khẩu hiện tại.
 
-## Khởi động dashboard
+### Khởi động dashboard
 
 Nếu chưa có chứng chỉ lab cho `localhost`, tạo một bộ mới:
 
@@ -64,7 +83,7 @@ Giữ cửa sổ PowerShell đang mở và chạy:
 uv run --locked --no-install-project python -m server.app.serve --cert lab-cert.pem --key lab.key
 ```
 
-Mở **[https://localhost:8443](https://localhost:8443/)** và đăng nhập bằng `demo.parent`. Bạn có thể chỉnh quota và lịch, xem chế độ trẻ, thử TOTP và tải báo cáo tuần. Báo cáo sử dụng sẽ ít dữ liệu cho đến khi agent ghép đôi và đồng bộ.
+Mở **[https://localhost:8443](https://localhost:8443/)** và đăng nhập bằng `demo.parent`. Bạn có thể chỉnh hạn mức và lịch, chuyển sang chế độ xem của trẻ, thử TOTP và tải báo cáo tuần. Báo cáo bắt đầu có dữ liệu sử dụng sau khi Agent ghép đôi và đồng bộ hoạt động.
 
 Nếu trình duyệt báo chứng chỉ chưa được tin cậy, hãy cấu hình trình duyệt trong môi trường lab tin CA công khai `lab-ca.pem`, hoặc dùng chứng chỉ có SAN `localhost` do CA đã được trình duyệt tin cậy cấp. Để kiểm tra backend với CA lab, mở PowerShell thứ hai trong thư mục dự án và chạy:
 
@@ -87,17 +106,23 @@ Nhấn `Ctrl+C` để dừng server. Lần sau, nạp lại bốn biến môi tr
 
 Các biến môi trường được giải thích trong [`.env.example`](.env.example).
 
-## Tài khoản demo
-
-Seed tạo phụ huynh **`demo.parent`** với mật khẩu do bạn nhập lúc seed và hai hồ sơ trẻ giả. Repository không chứa mật khẩu demo cố định.
-
 ## Kiểm thử
+
+Mở **`run_python_test.bat`** rồi chọn **2** để chạy toàn bộ `pytest -v`. Lựa chọn **3** chạy test rồi mở dashboard kể cả khi test thất bại. Xem dòng tổng kết của pytest để biết kết quả.
+
+Có thể chạy toàn bộ bộ kiểm thử từ PowerShell.
 
 ```powershell
 uv run --locked --no-install-project python -m pytest -q
 ```
 
-Toàn bộ suite chạy trên Windows, mất khoảng 4–5 phút. Xem [kế hoạch kiểm thử](docs/TEST_PLAN.md).
+Lệnh sau chạy riêng ca thu mẫu M4 sau khi sửa lỗi chọn cổng UDP/TCP.
+
+```powershell
+uv run --locked --no-install-project python -m pytest -q tests/test_task6.py::test_m4_collectors_record_raw_samples
+```
+
+Lần kiểm tra đầy đủ gần nhất trên Windows đạt **176 ca** trong khoảng 5 phút 47 giây. [Tiến độ](docs/PROGRESS.md#sửa-cổng-dns-thử-nghiệm-của-m4-2026-11-23) · [Kế hoạch kiểm thử](docs/TEST_PLAN.md)
 
 ## Chạy server cho máy ảo trong mạng lab
 

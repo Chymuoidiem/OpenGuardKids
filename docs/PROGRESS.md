@@ -323,3 +323,9 @@ A dừng ở 42% sau reboot và B dừng ở 23%. Đĩa không có lần ghi m�
 Đã cập nhật dashboard, API sửa hồ sơ/chính sách và báo cáo, cùng logic lọc ứng dụng/DNS của Agent. Ba danh mục nhạy cảm có dữ liệu thử bằng tên miền dành riêng. Đã kiểm tra API, chữ ký chính sách, luồng dashboard và bố cục báo cáo trong Chrome với dữ liệu giả. Tiếp tục nghiệm thu trên Windows guest với Agent cùng bản. [Kết quả giao diện](UI_PROGRESS.md#mức-kiểm-soát-danh-mục-và-báo-cáo) · [Quyết định](DECISIONS.md#mức-kiểm-soát-và-báo-cáo-2026-11-22)
 
 Toàn bộ bộ kiểm thử trên Bright đạt **174 ca** trong 347,56 giây. Có 60 cảnh báo định dạng khi xuất JUnit cho các thuộc tính của bộ F2.
+
+## Sửa cổng DNS thử nghiệm của M4 (2026-11-23)
+
+Windows có thể cấp cho UDP một cổng đang dành riêng cho TCP. Khi các cổng được cấp liên tiếp, nhiều lần thử có thể rơi vào cùng dải dành riêng. Với yêu cầu cổng động, DNS Proxy thử cổng hệ điều hành cấp trước rồi thử các cổng tách nhau trong dải động khi gặp lỗi bind. Cổng cấu hình cố định vẫn trả lỗi bind cho bên gọi. [DNS Proxy](../agent/dns_proxy.py) · [Kiểm thử hồi quy](../tests/test_f2.py)
+
+Đã tái hiện `WinError 10013` bằng socket loopback trên Windows và xác minh bản sửa phục vụ DNS qua UDP lẫn TCP ở cổng dự phòng. Bộ F2 và Task 6 đạt **99 ca**. Toàn bộ pytest trên Bright đạt **176 ca** trong 346,83 giây.
