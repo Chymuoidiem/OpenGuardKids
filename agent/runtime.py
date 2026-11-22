@@ -669,11 +669,11 @@ class Agent:
                 LOG.warning("F2 block event could not be queued")
 
     def enforce_application(self, sample, context):
-        _, policy, _, session = context
+        stamp, policy, _, session = context
         name = sample["app"]
         if not name.endswith(".exe") or len(name) > 124 or sample.get("sid") != self.sid:
             return False
-        decision = decide_app(policy, name, sample.get("sha256"), sample.get("protected", True))
+        decision = decide_app(policy, name, sample.get("sha256"), sample.get("protected", True), stamp=stamp)
         if (sample.get("hash_state") != "ready" and not sample.get("sha256")
                 and any(rule.get("sha256") for rule in policy["application_rules"])):
             # A name/default block must not override a possible hash allow.

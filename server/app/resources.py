@@ -11,10 +11,11 @@ from .http import (
     page, settings,
 )
 from .models import Audit, Child, PolicyVersion, Receipt
-from .policy import current_revision, default_draft, policy_digest, save_revision, signed_envelope
+from .policy import (apply_preset, current_revision, default_draft, draft_from_payload, policy_digest,
+                     policy_document, save_revision, signed_envelope)
 from .schemas import (
     ChildDraft, ChildPatch, ChildViewResponse, PolicyAck, PolicyDraft, PolicyEnvelope, PolicyView,
-    RevisionView, utc_text,
+    PresetChange, RevisionView, utc_text,
 )
 from .security import decrypt, keyed_hash, new_id
 
@@ -67,13 +68,17 @@ def children(request: Request, cursor: UUID | None = None, limit: int = Query(50
 def create_child(body: ChildDraft, request: Request, idempotency_key: str | None = Header(None)):
     with transaction(engine(request)) as db:
         actor = browser(db, request, roles={"parent"}, write=True)
-        replay = receipt(db, request, actor, "children", idempotency_key, body.model_dump(mode="json"))
+        replay = receipt(db, request, actor, "children", idempotency_key,
+                         body.model_dump(mode="json", exclude_none=True))
         if replay and replay.result_ref:
             return serialize_child(owned_child(db, actor, replay.result_ref))
-        child = Child(id=new_id(), parent_id=actor.user.id, **body.model_dump())
+        child = Child(id=new_id(), parent_id=actor.user.id, **body.model_dump(exclude={"preset"}))
         db.add(child)
         db.flush()
-        save_revision(db, child, default_draft(child), actor.user.id, now(request))
+        draft = default_draft(child)
+        if body.preset is not None:
+            draft = apply_preset(draft.model_dump(), body.preset)
+        save_revision(db, child, draft, actor.user.id, now(request))
         public = serialize_child(child)
         audit(db, request, actor.user.id, "child.created", child.id, child_id=child.id, new=public)
         save_receipt(db, replay, child.id)
@@ -109,7 +114,8 @@ def summarize(revision):
 
 def filter_audit(payload):
     fields = ("quota", "schedule", "timezone", "warnings", "group_budgets", "application_rules",
-              "domain_rules", "safesearch", "f2", "default_unknown_domain_action", "permanent_exceptions")
+              "domain_rules", "safesearch", "f2", "default_unknown_domain_action", "permanent_exceptions",
+              "access")
     return {field: payload[field] for field in fields if field in payload}
 
 
@@ -153,16 +159,14 @@ def read_policy(child_id: UUID, request: Request, response: Response, version: i
 
 
 @router.put("/policy/{child_id}", response_model=RevisionView)
-def replace_policy(child_id: UUID, body: PolicyDraft, request: Request, response: Response,
+def replace_policy(child_id: UUID, body: PolicyDraft | PresetChange, request: Request, response: Response,
                    if_match: str | None = Header(None), idempotency_key: str | None = Header(None)):
     if if_match is None:
         raise ApiError(428, "version_required", "Cần gửi If-Match của policy hiện hành.")
     with transaction(engine(request)) as db:
         actor = browser(db, request, roles={"parent"}, write=True)
         child = owned_child(db, actor, child_id)
-        draft = body.model_dump(mode="json")
-        if draft["f2"] is None:
-            del draft["f2"]
+        draft = body.model_dump(mode="json") if isinstance(body, PresetChange) else policy_document(body)
         replay = receipt(db, request, actor, f"policy/{child.id}", idempotency_key,
                          {"if_match": if_match, "draft": draft})
         if replay and replay.result_ref:
@@ -174,6 +178,11 @@ def replace_policy(child_id: UUID, body: PolicyDraft, request: Request, response
         current = current_revision(db, child.id)
         if if_match != tag(current):
             raise ApiError(412, "stale_version", "Phiên bản policy đã thay đổi.")
+        if isinstance(body, PresetChange):
+            body = apply_preset(draft_from_payload(current.payload), body.preset)
+        elif "access" not in body.model_fields_set and "access" in current.payload:
+            draft["access"] = current.payload["access"]
+            body = PolicyDraft.model_validate(draft)
         try:
             revision = save_revision(db, child, body, actor.user.id, now(request), previous=current)
         except ValueError:

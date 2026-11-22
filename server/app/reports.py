@@ -10,7 +10,8 @@ from fastapi import APIRouter, Request, Response
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from agent.filter_policy import CATEGORY_NAMES, load_catalog
+from agent.filter_policy import (CATEGORY_NAMES, catalog_category, decide_category, load_catalog,
+                                 match_domain_rule, suffixes)
 
 from .agent_models import AgentPresence
 from .http import ApiError, browser, engine, now, owned_child
@@ -33,6 +34,30 @@ def applied_policy(db, child_id, start):
     return db.scalar(select(PolicyVersion).where(
         PolicyVersion.child_id == child_id, PolicyVersion.effective_at < start
     ).order_by(PolicyVersion.version.desc()).limit(1))
+
+
+def allowed_categories_today(db, child_id, policy, today, stamp, paused):
+    groups = {f"group:{row['group_id']}": row["daily_limit_sec"] for row in policy["group_budgets"]}
+    accounts = {row.pool: row for row in db.scalars(select(QuotaAccount).where(
+        QuotaAccount.child_id == child_id, QuotaAccount.day == today["day"],
+        QuotaAccount.pool.in_(groups)))}
+
+    def budget(group):
+        if today["remaining_sec"] == 0:
+            return False
+        if not group:
+            return True
+        pool = f"group:{group}"
+        base = groups.get(pool)
+        row = accounts.get(pool)
+        return base is None or (base + row.reward_sec - row.consumed_sec if row else base) > 0
+
+    rows = []
+    for category in ("education", "entertainment", "games", "social"):
+        decision = decide_category(policy, category, stamp, budget)
+        rows.append({"category": category, "allowed": paused or decision.action == "allow",
+                     "reason": "Đang tạm dừng giới hạn." if paused else decision.reason})
+    return rows
 
 
 def report(db, child, stamp, week=None, *, include_devices=False):
@@ -106,8 +131,12 @@ def report(db, child, stamp, week=None, *, include_devices=False):
     for day in selected:
         weekly_apps.update(apps[day])
         weekly_domains.update(domains[day])
+    domain_rules = {rule["domain"]: rule for rule in revision.payload["domain_rules"]}
     for domain, count in domains[today].items():
-        categories[CATALOG.get(domain, "uncategorized")] += count
+        parents = tuple(suffixes(domain))
+        rule = match_domain_rule(domain_rules, parents)
+        category = rule["category"] if rule and rule["action"] == "category" else catalog_category(CATALOG, parents)
+        categories[category] += count
     weekly = []
     for offset in range(-3, 1):
         week_start = monday + timedelta(weeks=offset)
@@ -125,6 +154,8 @@ def report(db, child, stamp, week=None, *, include_devices=False):
         "pause_until": pause_until(db, child.id, stamp), "policy_version": revision.version,
     }
     if include_devices:
+        result["allowed_categories_today"] = allowed_categories_today(
+            db, child.id, revision.payload, daily[today], stamp, bool(result["pause_until"]))
         result["devices"] = [
             {"id": device.id, "status": device.status,
              "online": bool(device.status == "active" and presence and presence.last_heartbeat > stamp - 125),

@@ -215,6 +215,9 @@ simulated-block-09.test,age_inappropriate,RFC 2606 reserved fixture,synthetic,20
 simulated-block-10.test,age_inappropriate,RFC 2606 reserved fixture,synthetic,2026-11-13
 simulated-block-11.test,age_inappropriate,RFC 2606 reserved fixture,synthetic,2026-11-13
 simulated-block-12.test,age_inappropriate,RFC 2606 reserved fixture,synthetic,2026-11-13
+simulated-adult.test,adult,RFC 2606 reserved fixture,synthetic,2026-11-22
+simulated-gambling.test,gambling,RFC 2606 reserved fixture,synthetic,2026-11-22
+simulated-violence.test,violence,RFC 2606 reserved fixture,synthetic,2026-11-22
 unknown-service.test,uncategorized,RFC 2606 reserved fixture,synthetic,2026-11-13
 community-portal.test,uncategorized,RFC 2606 reserved fixture,synthetic,2026-11-13
 local-store.test,uncategorized,RFC 2606 reserved fixture,synthetic,2026-11-13

@@ -19,7 +19,10 @@ SecretToken = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{43}$")]
 Seconds = Annotated[int, Field(strict=True, ge=0, le=86400)]
 Version = Annotated[int, Field(strict=True, ge=1, le=2**53 - 1)]
 AgeBand = Literal["6-11"]
-Category = Literal["education", "entertainment", "social", "games", "age_inappropriate", "uncategorized"]
+ProfilePreset = Literal["strict", "balanced", "relaxed"]
+KnownCategory = Literal["education", "entertainment", "social", "games", "age_inappropriate",
+                        "adult", "gambling", "violence"]
+Category = KnownCategory | Literal["uncategorized"]
 
 
 def utc_text(ts):
@@ -73,6 +76,7 @@ class ChildDraft(Closed):
     nickname: ShortText
     age_band: AgeBand = "6-11"
     timezone: Annotated[str, StringConstraints(min_length=1, max_length=80)] = "Asia/Ho_Chi_Minh"
+    preset: ProfilePreset | None = None
 
     @field_validator("timezone")
     @classmethod
@@ -153,7 +157,7 @@ class DomainRule(Closed):
     id: UUID
     domain: Annotated[str, StringConstraints(min_length=1, max_length=253)]
     include_subdomains: StrictBool = True
-    action: Literal["allow", "block"]
+    action: Literal["allow", "block", "category"]
     category: Category = "uncategorized"
     reason: Reason | None = None
 
@@ -161,6 +165,12 @@ class DomainRule(Closed):
     @classmethod
     def domain_only(cls, value):
         return normalize_domain(value)
+
+    @model_validator(mode="after")
+    def assigned_category(self):
+        if self.action == "category" and self.category == "uncategorized":
+            raise ValueError("Choose a category for this domain")
+        return self
 
 
 class GroupBudget(Closed):
@@ -195,6 +205,16 @@ class FilterSettings(Closed):
         return sorted({normalize_domain(value) for value in values})
 
 
+class AccessSettings(Closed):
+    preset: ProfilePreset | None = None
+    category_filter_enabled: StrictBool = True
+    category_actions: dict[KnownCategory, Literal["allow", "timed", "block"]] = Field(default_factory=dict)
+
+
+class PresetChange(Closed):
+    preset: ProfilePreset
+
+
 class PolicyDraft(Closed):
     timezone: Annotated[str, StringConstraints(min_length=1, max_length=80)]
     quota: Quota
@@ -206,6 +226,7 @@ class PolicyDraft(Closed):
     warnings: Warnings = Field(default_factory=Warnings)
     f2: FilterSettings | None = None
     default_unknown_domain_action: Literal["block_with_review", "allow"] = "block_with_review"
+    access: AccessSettings | None = None
 
     @field_validator("timezone")
     @classmethod

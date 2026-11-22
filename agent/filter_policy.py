@@ -16,6 +16,9 @@ CATEGORY_NAMES = {
     "social": "mạng xã hội",
     "games": "trò chơi",
     "age_inappropriate": "không phù hợp lứa tuổi",
+    "adult": "nội dung người lớn",
+    "gambling": "cờ bạc",
+    "violence": "bạo lực",
     "uncategorized": "chưa phân loại",
 }
 SAFETY_DOMAINS = frozenset({"tongdai111.vn", "canhsatpccc.gov.vn"})
@@ -39,6 +42,7 @@ APP_GROUPS = {
     "minecraft.exe": "games", "minecraftlauncher.exe": "games",
     "robloxplayerbeta.exe": "games", "steam.exe": "games",
 }
+SCHOOL_BROWSERS = frozenset({"chrome.exe", "msedge.exe", "firefox.exe"})
 SAFE_SEARCH = {
     "google": ("forcesafesearch.google.com", frozenset({
         "www.google.com", "google.com", "www.google.com.vn", "google.com.vn",
@@ -91,6 +95,7 @@ class Decision:
     actor: str = "Mặc định hệ thống"
     category: str = "uncategorized"
     target: str | None = None
+    timed: bool = False
 
 
 def parent_rule(rule, identifier, category="uncategorized"):
@@ -100,7 +105,7 @@ def parent_rule(rule, identifier, category="uncategorized"):
     return Decision(action, reason, identifier, "Phụ huynh", category)
 
 
-def decide_app(policy, name, sha256, protected=True):
+def decide_app(policy, name, sha256, protected=True, *, stamp=None):
     """`protected` is False when the image lies outside Windows or the agent's own runtime,
     so a renamed copy (game.exe -> explorer.exe) cannot borrow the safety exemption."""
     if (protected and name in SAFETY_APPS) or any(
@@ -110,7 +115,17 @@ def decide_app(policy, name, sha256, protected=True):
     rule = app_rule(policy["application_rules"], name, sha256)
     if rule:
         return parent_rule(rule, f"Quy tắc ứng dụng {rule['name']}")
+    preset = (policy.get("access") or {}).get("preset")
+    group = APP_GROUPS.get(name)
+    if group == "games" and (
+        preset == "strict" or (preset == "balanced" and stamp is not None and
+                                datetime.fromtimestamp(stamp, ZoneInfo(policy["timezone"])).weekday() < 5)
+    ):
+        reason = "Chế độ Chặt chẽ chặn trò chơi." if preset == "strict" else "Trò chơi chỉ được mở vào cuối tuần."
+        return Decision("block", reason, "Chế độ hồ sơ", "Phụ huynh")
     if (policy.get("f2") or {}).get("default_app_action") == "block":
+        if preset == "strict" and (group == "education" or name in SCHOOL_BROWSERS):
+            return Decision("allow", "Ứng dụng học tập hoặc trình duyệt học tập.", "Chế độ hồ sơ")
         return Decision("block", "Ứng dụng chưa được phụ huynh cho phép.", "Danh sách cho phép", "Phụ huynh")
     return Decision("allow", "Ứng dụng được phép theo mặc định.", "Ứng dụng mặc định")
 
@@ -118,6 +133,45 @@ def decide_app(policy, name, sha256, protected=True):
 def load_catalog(path=Path(__file__).with_name("domain_catalog.csv")):
     with path.open(encoding="utf-8", newline="") as stream:
         return {normalize_domain(row["domain"]): row["category"] for row in csv.DictReader(stream)}
+
+
+def catalog_category(catalog, parents):
+    return next((catalog[name] for name in parents if name in catalog), "uncategorized")
+
+
+def match_domain_rule(rules, parents):
+    return next((rules[name] for index, name in enumerate(parents)
+                 if name in rules and (index == 0 or rules[name]["include_subdomains"])), None)
+
+
+def decide_category(policy, category, stamp, quota):
+    access = policy.get("access") or {}
+    if not access.get("category_filter_enabled", True):
+        return Decision("allow", "Phụ huynh đã tắt bộ lọc theo danh mục.", "Danh mục website",
+                        "Phụ huynh", category)
+    if category == "uncategorized":
+        action = "allow" if policy["default_unknown_domain_action"] == "allow" else "block"
+    else:
+        action = access.get("category_actions", {}).get(category)
+        if action is None:
+            action = {"education": "allow", "entertainment": "timed", "games": "timed"}.get(category, "block")
+    if action == "allow":
+        return Decision("allow", f"Cho phép nhóm {CATEGORY_NAMES[category]}.",
+                        "Danh mục website", category=category)
+    if action == "timed":
+        local = datetime.fromtimestamp(stamp, ZoneInfo(policy["timezone"]))
+        if category == "games" and access.get("preset") == "balanced" and local.weekday() < 5:
+            return Decision("block", "Trò chơi chỉ được mở vào cuối tuần.", "Chế độ hồ sơ",
+                            "Phụ huynh", category)
+        scheduled = policy["schedule"]["days"][local.weekday()][local.hour * 2 + local.minute // 30]
+        group = "games" if category == "games" else "education" if category == "education" else None
+        if scheduled and quota(group):
+            return Decision("allow", "Đang trong thời gian được phép.", "Lịch và hạn mức",
+                            "Phụ huynh", category, timed=True)
+        return Decision("block", "Đã ngoài lịch hoặc không còn thời gian sử dụng.", "Lịch và hạn mức",
+                        "Phụ huynh", category)
+    return Decision("block", f"Trang thuộc nhóm {CATEGORY_NAMES[category]}.",
+                    "Danh mục website", category=category)
 
 
 class DomainFilter:
@@ -138,15 +192,16 @@ class DomainFilter:
                                 any(candidate in f2["doh_endpoints"] for candidate in parents)
                                 else "Mặc định hệ thống")
         rules = {r["domain"]: r for r in policy["domain_rules"]}
-        category = next((self.catalog[name] for name in parents if name in self.catalog), "uncategorized")
+        category = catalog_category(self.catalog, parents)
         explicit = None
-        for name in parents:
-            rule = rules.get(name)
-            if rule and (name == domain or rule["include_subdomains"]):
-                explicit = parent_rule(rule, f"Quy tắc tên miền {name}", rule["category"])
-                if explicit.action == "block":
-                    return explicit
-                break
+        rule = match_domain_rule(rules, parents)
+        if rule and rule["action"] == "category":
+            category = rule["category"]
+        elif rule:
+            explicit = parent_rule(rule, f"Quy tắc tên miền {rule['domain']}", rule["category"])
+            if explicit.action == "block":
+                return explicit
+        access = policy.get("access") or {}
         search = policy["safesearch"]
         if search["enabled"]:
             for provider in search["providers"]:
@@ -155,32 +210,14 @@ class DomainFilter:
                     return Decision("allow", "Đích phân giải của chế độ tìm kiếm an toàn.",
                                     f"SafeSearch {provider}", category=category)
                 if domain in domains:
-                    if provider == "youtube" and explicit is None:
-                        limit = self.timed_access(policy, stamp, quota, "entertainment")
+                    timed = False
+                    if explicit is None and (provider == "youtube" or category != "uncategorized"
+                                             or access.get("preset") == "strict"):
+                        search_category = "entertainment" if provider == "youtube" and category == "uncategorized" else category
+                        limit = decide_category(policy, search_category, stamp, quota)
                         if limit.action == "block":
                             return limit
+                        timed = limit.timed
                     return Decision("rewrite", "Chế độ tìm kiếm an toàn.", f"SafeSearch {provider}",
-                                    category=category, target=target)
-        if explicit:
-            return explicit
-        if category == "education":
-            return Decision("allow", "Tài nguyên học tập.", "Danh mục 6–11 tuổi", category=category)
-        if category in {"entertainment", "games"}:
-            return self.timed_access(policy, stamp, quota, category)
-        if category == "uncategorized" and policy["default_unknown_domain_action"] == "allow":
-            return Decision("allow", "Phụ huynh cho phép trang chưa phân loại.", "Trang chưa phân loại",
-                            "Phụ huynh", category)
-        return Decision("block", f"Trang thuộc nhóm {CATEGORY_NAMES[category]}.",
-                        "Danh mục 6–11 tuổi", category=category)
-
-
-    @staticmethod
-    def timed_access(policy, stamp, quota, category):
-        local = datetime.fromtimestamp(stamp, ZoneInfo(policy["timezone"]))
-        scheduled = policy["schedule"]["days"][local.weekday()][local.hour * 2 + local.minute // 30]
-        group = "games" if category == "games" else None
-        if scheduled and quota(group):
-            return Decision("allow", "Đang trong thời gian được phép.", "Lịch và ngân sách",
-                            "Phụ huynh", category)
-        return Decision("block", "Đã ngoài lịch hoặc không còn ngân sách trên máy.",
-                        "Lịch và ngân sách", "Phụ huynh", category)
+                                    category=category, target=target, timed=timed)
+        return explicit or decide_category(policy, category, stamp, quota)

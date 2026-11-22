@@ -165,7 +165,7 @@ class DNSProxy:
                         response.answer = upstream.answer
                         response.authority = upstream.authority
                         response.additional = upstream.additional
-                    if decision and decision.category in TIMED_CATEGORIES and decision.action != "block":
+                    if decision and decision.action != "block" and (decision.timed or decision.category in TIMED_CATEGORIES):
                         clamp_ttl(response, TIMED_TTL)
             except (OSError, EOFError, ValueError, dns.exception.DNSException):
                 response = self.error(request, dns.rcode.SERVFAIL)

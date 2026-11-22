@@ -400,3 +400,7 @@ Mỗi phase ghi trong PROGRESS: đầu vào/dependency, files changed, tests com
 ## Trạng thái sau Task 6 (2026-11-14)
 
 P01–P12 đã hiện thực và có kiểm thử tự động; P13 (đo lường/đường vòng) và P14 (cài trên máy sạch, nghiệm thu) còn **BLOCKED** vì chưa có VM Windows. Task 6 không đổi kiến trúc hay schema; các bản sửa và quyết định D44–D51 ở [DECISIONS](DECISIONS.md), danh sách việc còn lại ở [WINDOWS_E2E_CHECKLIST](WINDOWS_E2E_CHECKLIST.md).
+
+## Cập nhật giao diện và chính sách (2026-11-22)
+
+Mức kiểm soát, danh mục web và báo cáo dùng luồng chính sách và dữ liệu của P04, P06, P09–P11. Kiểm tra hồ sơ cũ, tạo và đổi mức, chữ ký bản chính sách, quyền truy cập báo cáo và giao diện ở hai vai trò. Khi nghiệm thu trên guest, cập nhật Windows Agent rồi kiểm tra chặn theo danh mục, theo lịch và các quy tắc riêng qua DNS Proxy. [Tiến độ giao diện](UI_PROGRESS.md#mức-kiểm-soát-danh-mục-và-báo-cáo)

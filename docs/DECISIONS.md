@@ -128,3 +128,9 @@ Nhận định pháp lý trong DOCX được giữ dưới dạng mục tiêu LO
 - D49 — FastAPI chạy với telemetry OpenTelemetry tắt cố định; dashboard có CSP chỉ cho phép tài nguyên/kết nối cùng origin. Củng cố D26.
 - D50 — Child-view thấy mọi quyết định của phụ huynh làm thay đổi luật hoặc thời gian của trẻ (policy, tạm dừng, nhiệm vụ/thưởng, giữ ngân sách offline, lệnh, phản hồi yêu cầu), không thấy audit xác thực/ghép đôi/thiết bị hoặc IP. Mở rộng NT5 từ cùng nguồn audit.
 - D51 — Giao diện web nằm ở thư mục `/dashboard` theo danh mục sản phẩm nộp của đề; server phục vụ cùng nội dung tại `/` và `/f1`. `agent/requirements.txt` và `server/requirements.txt` sinh từ `uv.lock` (có hash), test kiểm tra không lệch phiên bản.
+
+## Mức kiểm soát và báo cáo (2026-11-22)
+
+- D52 — Mức Chặt chẽ, Cân bằng và Nới lỏng được lưu trong `access` ở bản chính sách đã ký. Hồ sơ cũ hiển thị Tùy chỉnh. Đổi mức thay hạn mức chung, hành động ứng dụng mặc định và cấu hình lọc danh mục. Nới lỏng mở lịch cả ngày và bỏ hạn mức nhóm. Quy tắc riêng theo tên ứng dụng, hash và tên miền vẫn được ưu tiên. Nhóm tuổi ở mỗi thẻ là gợi ý khi chọn mức.
+- D53 — Lọc theo danh mục có thể tắt độc lập với SafeSearch, DoH và quy tắc riêng theo tên miền. Ba nhóm nhạy cảm dùng tên miền mô phỏng trong catalog kèm chức năng gán danh mục cho tên miền do phụ huynh nhập.
+- D54 — Dashboard hiển thị thời lượng phụ huynh theo giờ:phút. Vòng thời gian còn lại làm tròn phút lên khi vẫn còn giây. Agent và báo cáo CSV tính theo giây.

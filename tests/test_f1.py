@@ -475,7 +475,9 @@ def test_warning_claim_security_audit_and_parent_scope(app,client,clock,family):
 def test_f1_page_and_ipc_activity_validation(client):
     page=client.get('/f1')
     assert page.status_code==200
-    assert 'renderSchedule' in page.text and page.headers['x-frame-options']=='DENY'
+    assert 'id="schedule"' in page.text and page.headers['x-frame-options'] == 'DENY'
+    assert '<script src="/dashboard.js"></script>' in page.text
+    assert 'function renderSchedule(' in client.get('/dashboard.js').text
     from agent.ipc import validate
     assert validate({"op":"pulse","activity":{"pid":1,"idle_sec":300}})["activity"]["idle_sec"]==300
     for activity in ({"pid":-1,"idle_sec":0},{"pid":1,"idle_sec":float('nan')},{"pid":1,"idle_sec":0,"title":"forbidden"}):

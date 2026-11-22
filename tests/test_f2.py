@@ -18,7 +18,7 @@ import trustme
 
 from agent.dns_proxy import DNSListeners, DNSProxy, Resolver
 from agent.executable import file_identity, hash_file
-from agent.filter_policy import Decision, DomainFilter, decide_app, event_domain, load_catalog
+from agent.filter_policy import CATEGORY_NAMES, Decision, DomainFilter, decide_app, event_domain, load_catalog
 from agent.lab_https import LabHTTPS, QuietHandler
 from agent.protocol import Event
 from agent.runtime import Agent, TrayBridge
@@ -95,9 +95,10 @@ def test_catalog_safety_and_metadata():
     with path.open(encoding="utf-8", newline="") as stream:
         rows = list(csv.DictReader(stream))
     assert len(rows) == len(CATALOG) >= 200
-    assert len(set(CATALOG.values())) == 6
+    assert set(CATALOG.values()) == set(CATEGORY_NAMES)
     assert all(row["source"] and row["verification"] and row["updated_on"] for row in rows)
-    assert all(row["domain"].endswith(".test") for row in rows if row["category"] == "age_inappropriate")
+    sensitive = {"age_inappropriate", "adult", "gambling", "violence"}
+    assert all(row["domain"].endswith(".test") for row in rows if row["category"] in sensitive)
 
 
 def test_label_boundaries_and_school_priority():

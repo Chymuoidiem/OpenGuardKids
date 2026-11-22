@@ -1,0 +1,54 @@
+from html.parser import HTMLParser
+
+
+class DashboardMarkup(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids = {}
+        self.destinations = []
+
+    def handle_starttag(self, tag, attributes):
+        attrs = dict(attributes)
+        if element_id := attrs.get("id"):
+            assert element_id not in self.ids, f"Duplicate dashboard ID: {element_id}"
+            self.ids[element_id] = (tag, attrs)
+        if tag == "a" and "nav-item" in attrs.get("class", "").split():
+            self.destinations.append((attrs["data-destination"], attrs["href"]))
+
+
+def test_dashboard_shell_and_legacy_destinations(client):
+    root, alias = (client.get(path) for path in ("/", "/f1"))
+    assert root.status_code == alias.status_code == 200
+    assert root.content == alias.content
+    markup = DashboardMarkup()
+    markup.feed(root.text)
+    assert markup.destinations == [
+        ("overview", "#overview"),
+        ("time", "#controls"),
+        ("applications", "#applicationPanel"),
+        ("filtering", "#filterPanel"),
+        ("reports", "#reports"),
+        ("requests", "#requests"),
+        ("tasks", "#tasksPanel"),
+        ("remote", "#remotePanel"),
+        ("devices", "#devices"),
+        ("profiles", "#profiles"),
+        ("audit", "#changes"),
+        ("security", "#security"),
+    ]
+    assert all(href[1:] in markup.ids for _, href in markup.destinations)
+    assert "privacy" in markup.ids
+    assert "hidden" in markup.ids["parentLayout"][1]
+    assert "hidden" in markup.ids["startChildView"][1]
+    assert "hidden" in markup.ids["parentSecurityLink"][1]
+    assert markup.ids["sidebarDrawer"][0] == "dialog"
+    assert markup.ids["openSidebar"][1]["aria-controls"] == "sidebarDrawer"
+
+
+def test_existing_dashboard_assets_and_privacy_routes(client):
+    assert client.get("/dashboard.js").headers["content-type"].startswith("text/javascript")
+    parent = client.get("/privacy")
+    child = client.get("/privacy/child")
+    assert parent.status_code == child.status_code == 200
+    assert all(response.headers["content-type"].startswith("text/plain") for response in (parent, child))
+    assert parent.content != child.content

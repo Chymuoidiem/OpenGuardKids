@@ -1,204 +1,1812 @@
-const requestStatus = {pending:'Đang chờ', approved:'Đồng ý', reviewed:'Đã trả lời', rejected:'Từ chối'};
-const duration = seconds => seconds === null ? 'Không giới hạn' :
-  Math.floor(seconds / 60) + ' phút ' + seconds % 60 + ' giây';
-const commands = {lock_now:'Khóa ngay', unlock:'Bỏ khóa của OpenGuard Kids', add_15_minutes:'Cộng 15 phút'};
-const commandStatus = {pending:'Đang chờ', delivered:'Đã gửi', applied:'Đã áp dụng', failed:'Không áp dụng được', expired:'Hết hạn'};
+'use strict';
+
+const compactLayout = matchMedia('(max-width: 1023px)');
+const navigation = [...$('parentNavigation').querySelectorAll('.nav-item')];
+const pages = [...$('main').querySelectorAll('[data-page]')];
+const parentPopovers = [$('notifications'), $('accountMenu')];
+let sessionRole = null;
+let parentScopeState = 'loading';
+let scopeVersion = 0;
+let savedSchedule;
+let connectionState = 'checking';
+let toastAnchor;
+
+function updateConnection(state) {
+  connectionState = state;
+  const offline = !navigator.onLine;
+  const unavailable = state === 'unavailable';
+  $('connectionBadge').dataset.tone = !offline && state === 'connected' ? 'success' : 'warning';
+  $('connectionText').textContent = offline ? 'Mất kết nối mạng' : unavailable ? 'Chưa kết nối máy chủ' :
+    state === 'connected' ? 'Đã kết nối máy chủ' : 'Đang kết nối';
+  $('offlineBanner').hidden = !offline && !unavailable;
+  $('offlineText').textContent = offline ? 'Thiết bị này đang ngoại tuyến. Hãy kết nối mạng rồi tải lại dữ liệu.' :
+    unavailable ? 'Chưa nhận được phản hồi từ máy chủ. Hãy thử lại.' : '';
+  if (sessionRole === 'child-view' && (offline || unavailable)) {
+    $('childApps').replaceChildren();
+    $('childNoticePanel').hidden = true;
+    $('childAppNote').textContent = 'Chưa kiểm tra được quy tắc mới nhất.';
+  }
+}
+
+window.addEventListener('offline', () => updateConnection(connectionState));
+window.addEventListener('online', () => updateConnection('checking'));
+updateConnection(connectionState);
+
+function showToast(text, tone = 'info') {
+  if (!$('toast').contains(document.activeElement)) toastAnchor = document.activeElement;
+  $('toast').dataset.tone = tone;
+  $('toast').hidden = false;
+  $('status').textContent = text;
+}
+
+function dismissToast() {
+  const hadFocus = $('toast').contains(document.activeElement);
+  $('toast').hidden = true;
+  $('status').textContent = '';
+  if (hadFocus) {
+    const fallback = sessionRole === 'parent' ? $('main') : $('childMode');
+    (toastAnchor?.getClientRects().length ? toastAnchor : fallback).focus({preventScroll:true});
+  }
+}
+
+$('dismissToast').onclick = dismissToast;
+
+function setSessionView(role) {
+  sessionRole = role;
+  const parent = role === 'parent';
+  const child = role === 'child-view';
+  document.body.classList.toggle('child-view', child);
+  $('parentLayout').hidden = !parent;
+  $('mobileToolbar').hidden = !parent;
+  $('childMode').classList.toggle('hidden', !child);
+  $('loginPanel').hidden = role !== 'guest';
+  $('sessionState').hidden = !!role;
+  $('skipLink').href = parent ? '#main' : child ? '#childMode' : '#loginPanel';
+  $('skipLink').hidden = !role;
+  $('notifications').hidden = !parent;
+  $('accountMenu').hidden = !parent;
+  for (const id of ['regularBrand', 'regularBrandTitle', 'regularTagline']) $(id).hidden = child;
+  $('childBrand').hidden = !child;
+  $('childPublic').hidden = !child;
+  $('accountRole').textContent = parent ? 'Phụ huynh' : child ? 'Chế độ xem của trẻ' : '';
+  $('accountMenu').querySelector('summary').setAttribute('aria-label', 'Tài khoản · ' + $('accountRole').textContent);
+  $('logout').hidden = !parent;
+  $('parentSecurityLink').hidden = !parent;
+  $('childLogout').hidden = !child;
+  $('childPrivacyLink').hidden = !child;
+  if (!parent) $('startChildView').hidden = true;
+  if (!parent) {
+    clearTotpSetup();
+    clearRecoveryCodes();
+    clearPairCode();
+  }
+  parentPopovers.forEach(popover => { popover.open = false; });
+}
+
+function sessionLoading(text) {
+  $('sessionState').dataset.state = 'loading';
+  $('sessionStatus').textContent = text;
+  $('retrySession').hidden = true;
+}
+
+async function bootstrap() {
+  setSessionView(null);
+  childScope = null;
+  sessionLoading('Đang kiểm tra phiên đăng nhập…');
+  try {
+    await init();
+    if (sessionRole === 'parent' && location.hash) navigate(currentDestination());
+  } catch (error) {
+    if (error.status === 401) {
+      setSessionView('guest');
+    } else {
+      setSessionView(null);
+      $('sessionState').dataset.state = 'error';
+      $('sessionStatus').textContent = errorText(error);
+      $('retrySession').hidden = false;
+    }
+  }
+}
+
+$('retrySession').onclick = bootstrap;
+$('showPassword').onchange = event => { $('password').type = event.target.checked ? 'text' : 'password'; };
+$('loginFactors').onchange = () => {
+  const active = $('loginFactors').querySelector(':checked').value;
+  for (const id of ['otp', 'recoveryCode']) {
+    const input = $(id);
+    input.disabled = id !== active;
+    input.parentElement.hidden = input.disabled;
+    if (input.disabled) input.value = '';
+  }
+};
+
+function errorText(error) {
+  if (childScope) return 'Chưa thực hiện được. Em hãy kiểm tra thông tin hoặc thử lại sau.';
+  return error instanceof TypeError ? 'Chưa kết nối được máy chủ. Hãy thử lại.' : error.message;
+}
+
+async function hasExpiredSession() {
+  try { await api('/auth/me'); }
+  catch (error) { return error.status === 401; }
+  return false;
+}
+
+function currentDestination(hash = location.hash) {
+  const target = $(hash.slice(1));
+  return target && $('main').contains(target) && target.closest('[data-page]') ? target : $('overview');
+}
+
+function renderNavigation(target = currentDestination()) {
+  if (sessionRole !== 'parent') return;
+  const page = target.closest('[data-page]');
+  const current = navigation.find(link => link.dataset.destination === page.dataset.page);
+  for (const link of navigation) {
+    if (link === current) link.setAttribute('aria-current', 'location');
+    else link.removeAttribute('aria-current');
+  }
+  const title = current.querySelector('.nav-label').textContent;
+  $('mobilePageName').textContent = title;
+  const ready = parentScopeState === 'ready';
+  for (const view of pages) view.hidden = view !== page || (view.hasAttribute('data-scoped') && !ready);
+  $('overviewData').hidden = !ready;
+  $('scopeState').hidden = ready || !page.matches('#overview, [data-scoped]');
+  const overview = page.id === 'overview';
+  $('scopeTitle').hidden = overview;
+  $('scopeTitle').textContent = title;
+}
+
+function navigate(target) {
+  renderNavigation(target);
+  const page = target.closest('[data-page]')?.dataset.page;
+  if (page !== 'security') {
+    clearTotpSetup();
+    clearRecoveryCodes();
+  }
+  if (page !== 'devices') clearPairCode();
+  const focusTarget = target.getClientRects().length ? target : $('scopeTitle');
+  const heading = focusTarget.matches('h1,h2') ? focusTarget : focusTarget.querySelector('h1,h2');
+  if (heading) {
+    heading.tabIndex = -1;
+    heading.focus({preventScroll:true});
+  }
+  if (focusTarget.getClientRects().length) focusTarget.scrollIntoView({block:'start'});
+}
+
+function syncSidebar() {
+  const drawer = $('sidebarDrawer');
+  const focusInDrawer = drawer.contains(document.activeElement);
+  const activeLink = $('parentNavigation').querySelector('[aria-current]');
+  if (drawer.open) drawer.close('resize');
+  $('sidebarDesktop').hidden = compactLayout.matches;
+  (compactLayout.matches ? drawer : $('sidebarDesktop')).append($('sidebarContent'));
+  if (focusInDrawer && !compactLayout.matches) activeLink?.focus();
+}
+
+compactLayout.addEventListener('change', syncSidebar);
+syncSidebar();
+$('openSidebar').onclick = () => {
+  const drawer = $('sidebarDrawer');
+  drawer.returnValue = '';
+  drawer.showModal();
+  $('openSidebar').setAttribute('aria-expanded', 'true');
+  $('closeSidebar').focus();
+};
+$('closeSidebar').onclick = () => $('sidebarDrawer').close();
+$('sidebarDrawer').onclick = event => {
+  if (event.target !== event.currentTarget) return;
+  const {left, right, top, bottom} = event.currentTarget.getBoundingClientRect();
+  if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) {
+    event.currentTarget.close();
+  }
+};
+$('sidebarDrawer').addEventListener('close', event => {
+  $('openSidebar').setAttribute('aria-expanded', 'false');
+  if (!event.currentTarget.returnValue && compactLayout.matches) $('openSidebar').focus();
+});
+
+for (const popover of parentPopovers) {
+  popover.addEventListener('toggle', () => {
+    if (popover.open) for (const other of parentPopovers) if (other !== popover) other.open = false;
+  });
+  popover.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && popover.open) {
+      popover.open = false;
+      popover.querySelector('summary').focus();
+    }
+  });
+}
+
+document.addEventListener('click', event => {
+  for (const popover of parentPopovers) if (!popover.contains(event.target)) popover.open = false;
+  const link = event.target.closest('a[href^="#"]');
+  if (!link || !['parent', 'child-view', 'guest'].includes(sessionRole) || event.defaultPrevented ||
+      event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const target = $(link.hash.slice(1));
+  if (link === $('skipLink')) {
+    event.preventDefault();
+    target.focus();
+    return;
+  }
+  if (sessionRole !== 'parent' || !target?.closest('[data-page]')) return;
+  event.preventDefault();
+  parentPopovers.forEach(popover => { popover.open = false; });
+  if ($('sidebarDrawer').open) $('sidebarDrawer').close('navigate');
+  if (location.hash !== link.hash) history.pushState(null, '', link.hash);
+  navigate(target);
+});
+window.addEventListener('hashchange', () => {
+  if (sessionRole === 'parent') navigate(currentDestination());
+});
+
+function setScopeState(state, error) {
+  parentScopeState = state;
+  $('scopeState').dataset.state = state;
+  $('scopeStatus').textContent = {
+    loading:'Đang đồng bộ dữ liệu của hồ sơ…',
+    empty:'Tạo hồ sơ trẻ để xem thời gian sử dụng, lịch và thiết bị.',
+    error:error ? errorText(error) : '',
+    ready:'',
+  }[state];
+  $('createProfileLink').hidden = state !== 'empty';
+  $('retryScope').hidden = state !== 'error';
+  $('reload').disabled = state === 'loading';
+  $('startChildView').hidden = state !== 'ready';
+  $('notificationLink').hidden = state !== 'ready';
+  $('profileDetails').hidden = state !== 'ready';
+  $('deleteProfile').disabled = state !== 'ready';
+  $('deletionScope').textContent = state === 'ready' ? 'Hồ sơ được chọn · ' + selectedProfileName() :
+    'Chọn một hồ sơ để xóa dữ liệu của trẻ.';
+  if (state === 'empty') $('profileCreator').open = true;
+  if (state !== 'ready') {
+    for (const id of ['navRequestCount', 'notificationCount']) $(id).hidden = true;
+    $('notifications').querySelector('summary').setAttribute('aria-label', 'Thông báo');
+    $('notificationSummary').textContent = state === 'empty' ? 'Yêu cầu sẽ xuất hiện khi hồ sơ của trẻ được tạo.' :
+      state === 'error' ? 'Chưa tải được yêu cầu của hồ sơ.' : 'Đang tải yêu cầu của hồ sơ…';
+    $('overviewDate').hidden = true;
+    $('overviewFacts').hidden = true;
+  }
+  renderNavigation();
+}
+
+function renderPendingRequests(requests) {
+  const recent = requests.slice(0, 3).map(request => {
+    const item = node('li');
+    item.append(node('strong', requestTitle(request) + (request.domain ? ' · ' + request.domain : '')),
+      node('div', requestState(request) + ' · ' + timestampLabel(request.created_at, policy.timezone)));
+    return item;
+  });
+  $('recentRequests').replaceChildren(...(recent.length ? recent : [node('li', 'Chưa có yêu cầu.')]));
+  const count = requests.filter(request => request.status === 'pending').length;
+  const capped = requests.length === 50;
+  const label = capped && count ? 'Ít nhất ' + count : String(count);
+  $('pendingToday').textContent = capped && !count ? '0 trong 50 gần nhất' : label;
+  for (const id of ['navRequestCount', 'notificationCount']) {
+    const badge = $(id);
+    badge.textContent = label === String(count) ? String(count) : count + '+';
+    badge.setAttribute('aria-label', label + ' yêu cầu đang chờ');
+    badge.hidden = count === 0;
+  }
+  $('notificationSummary').textContent = count ? label + ' yêu cầu đang chờ phản hồi.' :
+    'Không có yêu cầu chờ trong danh sách đã tải.';
+  $('notifications').querySelector('summary').setAttribute('aria-label',
+    count ? 'Thông báo · ' + label + ' yêu cầu đang chờ' : 'Thông báo');
+}
+
+function compactDuration(seconds) {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const remainder = seconds % 60;
+  return [hours && hours + ' g', minutes && minutes + ' p', remainder && remainder + ' s']
+    .filter(Boolean).join(' ') || '0 p';
+}
+
+function clockDuration(seconds, remaining = false) {
+  if (seconds == null) return 'Không giới hạn';
+  if (!remaining && seconds > 0 && seconds < 60) return '<00:01';
+  const minutes = (remaining ? Math.ceil : Math.floor)(seconds / 60);
+  return String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
+}
+
+function renderTimeRing(id, valueId, remaining, total) {
+  const ring = $(id);
+  const fraction = total > 0 ? Math.max(0, Math.min(1, remaining / total)) : 0;
+  ring.style.setProperty('--remaining', fraction * 100 + '%');
+  ring.toggleAttribute('data-unlimited', remaining == null);
+  $(valueId).textContent = clockDuration(remaining, true);
+}
+
+function progressBar(value, max, label) {
+  const bar = node('progress');
+  bar.className = 'progress-bar';
+  bar.max = max;
+  bar.value = value;
+  bar.setAttribute('aria-label', label);
+  return bar;
+}
+
+function timestampLabel(seconds, zone) {
+  return new Date(seconds * 1000).toLocaleString('vi-VN', {timeZone:zone, dateStyle:'short', timeStyle:'short'});
+}
+
+function renderStats(container, items) {
+  $(container).replaceChildren(...items.map(([title, value]) => {
+    const item = node('div');
+    item.append(node('dt', title), node('dd', String(value)));
+    return item;
+  }));
+}
+
+function statusText(element, label, tone) {
+  element.textContent = label;
+  element.dataset.tone = tone;
+}
+
+let reportedDevices = null;
+let reportedPolicyVersion = null;
+
+function renderPolicyStatus() {
+  const version = policy.version;
+  for (const badge of document.querySelectorAll('[data-policy-version]')) badge.textContent = 'Policy v' + version;
+  $('overviewVersion').textContent = 'Policy v' + version;
+  const active = reportedDevices?.filter(device => device.status === 'active');
+  const behind = active?.filter(device => device.applied_version < version);
+  const newer = reportedPolicyVersion > version;
+  const label = newer ? 'Máy chủ đã có v' + reportedPolicyVersion + ' · Tải lại dữ liệu' : !active ? 'Đang kiểm tra đồng bộ' : !active.length ? 'Chưa ghép đôi thiết bị' :
+    behind.length ? behind.length + ' thiết bị chưa áp dụng v' + version : 'Thiết bị đã áp dụng v' + version;
+  const tone = newer || behind?.length ? 'warning' : active?.length ? 'success' : 'neutral';
+  for (const badge of document.querySelectorAll('[data-policy-sync], #overviewPolicyBadge')) statusText(badge, label, tone);
+  const online = active?.filter(device => device.online).length;
+  statusText($('dnsStatus'), active && !active.length ? 'Chưa ghép đôi' : 'Chưa xác minh', 'neutral');
+  const presence = active?.length ? online + '/' + active.length + ' Agent trực tuyến. ' : '';
+  $('dnsDetails').textContent = presence + 'Kiểm tra trạng thái DNS Proxy trên thiết bị.';
+}
+
+function renderOverview(data, recentDays) {
+  const today = data.today;
+  const date = new Date(today.day + 'T00:00:00Z');
+  const dayIndex = (date.getUTCDay() + 6) % 7;
+  if (scheduleViewNeedsDate) {
+    scheduleViewNeedsDate = false;
+    $('scheduleView').dataset.today = String(dayIndex);
+    fitScheduleView();
+  }
+  const dateLabel = new Intl.DateTimeFormat('vi-VN', {dateStyle:'full', timeZone:'UTC'}).format(date);
+  $('overviewDate').textContent = dateLabel + ' · Múi giờ hồ sơ ' + data.timezone;
+  $('overviewDate').hidden = false;
+  const limit = today.quota_sec;
+  $('usedToday').textContent = clockDuration(today.used_sec);
+  const base = limit === null ? 'Không giới hạn thời lượng' : 'Hạn mức cơ bản ' + clockDuration(limit);
+  $('quotaLimit').textContent = base + (today.reward_sec ? ' · Thưởng ' + clockDuration(today.reward_sec) : '');
+  const quota = $('quotaProgress');
+  quota.hidden = !(limit > 0);
+  if (!quota.hidden) {
+    quota.max = limit;
+    quota.value = Math.min(limit, today.used_sec);
+    quota.setAttribute('aria-valuetext', duration(today.used_sec) + ' đã dùng · Hạn mức cơ bản ' + duration(limit));
+  }
+  const total = limit === null ? null : limit + today.reward_sec;
+  renderTimeRing('remainingRing', 'remainingToday', today.remaining_sec, total);
+  renderTimeRing('timePageRing', 'timePageRemaining', today.remaining_sec, total);
+  $('remainingNote').textContent = today.remaining_sec === null ? 'Lịch hôm nay vẫn áp dụng.' :
+    today.reserved_sec ? 'Còn có thể cấp ' + clockDuration(today.available_sec) + ' sau khi trừ giờ đã giữ chỗ.' :
+      today.remaining_sec === 0 ? 'Đã hết thời gian theo hạn mức hôm nay.' : 'Số dư theo dữ liệu đã đồng bộ.';
+  renderStats('quotaToday', [
+    ['Đã dùng hôm nay', clockDuration(today.used_sec)], ['Giờ thưởng', clockDuration(today.reward_sec)],
+  ]);
+  $('overviewCategories').replaceChildren(...data.allowed_categories_today.map(({category, allowed, reason}) => {
+    const [, name, icon] = webCategories.find(([key]) => key === category);
+    const tone = allowed ? 'success' : 'danger';
+    const row = node('li');
+    row.className = 'feature-line';
+    const label = node('div');
+    label.className = 'feature-item';
+    const copy = node('div');
+    const description = node('p', reason);
+    description.className = 'hint';
+    copy.append(node('strong', name), description);
+    label.append(featureIcon(icon, tone), copy);
+    row.append(label, badge(allowed ? 'Cho phép' : 'Không cho phép', tone));
+    return row;
+  }));
+  renderStats('overviewBlocks', [['Ứng dụng', today.blocked_apps], ['Website', today.blocked_domains]]);
+
+  if (recentDays) renderOverviewWeek(recentDays, today.day);
+  const periods = schedulePeriods(savedSchedule.days[dayIndex]);
+  $('overviewSchedule').replaceChildren(...periods.map(period => node('li', period)));
+  $('scheduleEmpty').hidden = periods.length > 0;
+
+  reportedDevices = data.devices;
+  reportedPolicyVersion = data.policy_version;
+  renderPolicyStatus();
+  const active = data.devices.filter(device => device.status === 'active');
+  const online = active.filter(device => device.online).length;
+  statusText($('overviewPresence'), active.length ?
+    online + ' trực tuyến · ' + (active.length - online) + ' ngoại tuyến' : 'Chưa có thiết bị',
+    online ? 'success' : active.length ? 'warning' : 'neutral');
+  const latestHeartbeat = Math.max(0, ...active.map(device => device.last_heartbeat || 0));
+  $('overviewLastSync').textContent = latestHeartbeat ?
+    'Liên lạc Agent gần nhất ' + timestampLabel(latestHeartbeat, data.timezone) : 'Chưa có tín hiệu Agent';
+  $('overviewFacts').hidden = false;
+  $('overviewPolicyNote').textContent = data.pause_until ?
+    'Đang tạm dừng giới hạn đến ' + timestampLabel(data.pause_until, data.timezone) :
+    'Phiên bản đã áp dụng được cập nhật khi Agent xác nhận.';
+  $('overviewDevices').replaceChildren(...active.map(device => {
+    const item = node('li');
+    const summary = node('div');
+    summary.className = 'device-summary';
+    const badge = node('span');
+    badge.className = 'status-badge';
+    statusText(badge, device.online ? 'Trực tuyến' : 'Ngoại tuyến', device.online ? 'success' : 'warning');
+    summary.append(node('strong', 'Thiết bị · ' + device.id.slice(0, 8)), badge);
+    let state = device.applied_version ? 'Đã nhận v' + device.applied_version : 'Chưa xác nhận policy';
+    if (device.agent_state === 'fail_open' || device.agent_state === 'waiting_tray') state += ' · Giới hạn chưa áp dụng';
+    if (device.queued_events) state += ' · ' + device.queued_events + ' sự kiện chờ gửi';
+    if (device.last_heartbeat) state += ' · ' + timestampLabel(device.last_heartbeat, data.timezone);
+    item.append(summary, node('small', state));
+    return item;
+  }));
+  $('devicesEmpty').hidden = active.length > 0;
+}
+
+function renderOverviewWeek(rows, today) {
+  const peak = Math.max(1, ...rows.map(row => row.used_sec));
+  const dayName = new Intl.DateTimeFormat('vi-VN', {weekday:'short', timeZone:'UTC'});
+  $('weekEmpty').hidden = rows.some(row => row.used_sec);
+  $('overviewWeek').replaceChildren(...rows.map(row => {
+    const date = new Date(row.day + 'T00:00:00Z');
+    const item = node('li');
+    item.classList.toggle('today', row.day === today);
+    item.append(node('span', clockDuration(row.used_sec)),
+      progressBar(row.used_sec, peak, row.day + ' · ' + duration(row.used_sec)),
+      node('span', dayName.format(date)));
+    return item;
+  }));
+}
+
+function confirmAction(title, explanation, label, danger = false) {
+  const dialog = $('confirmationDialog');
+  $('confirmationTitle').textContent = title;
+  $('confirmationText').textContent = explanation;
+  $('acceptConfirmation').textContent = label;
+  $('acceptConfirmation').classList.toggle('danger', danger);
+  dialog.returnValue = '';
+  dialog.showModal();
+  $('cancelConfirmation').focus();
+  return new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'ok'), {once:true}));
+}
+
+
+const requestStatus = {pending:'Đang chờ', approved:'Đã duyệt', reviewed:'Đã xem xét', rejected:'Đã từ chối'};
+const requestKinds = {
+  more_time:['Xin thêm giờ', 'clock-3'],
+  blocked_by_mistake:['Báo website chặn nhầm', 'globe'],
+};
+const taskStates = {
+  open:'Chưa gửi', submitted:'Chờ duyệt', approved:'Đã thưởng', rejected:'Đã từ chối', expired:'Hết hạn',
+};
+const duration = seconds => sessionRole === 'parent' ? clockDuration(seconds) : childDuration(seconds);
 const empty = 'Chưa có dữ liệu.';
 let childScope = null;
 let reportSequence = 0;
 let childRequestState = new Map();
+let requestRows = [];
+let taskRows = [];
+let requestDecision = null;
+let taskCreateScope = null;
+const busyTaskIds = new Set();
+let taskLoadSequence = 0;
 
-function list(container, values, describe) {
-  $(container).replaceChildren(...(values.length ? values.map(row => node('li', describe(row))) : [node('li', empty)]));
+function requestTitle(row) {
+  return requestKinds[row.kind]?.[0] || 'Yêu cầu của trẻ';
 }
 
-function chart(container, rows, field) {
-  const peak = Math.max(1, ...rows.map(row => row.used_sec));
-  const items = rows.map(row => {
-    const line = node('li'), bar = node('meter');
-    bar.min = 0;
-    bar.max = peak;
-    bar.value = row.used_sec;
-    bar.setAttribute('aria-label', row[field] + ' · ' + duration(row.used_sec));
-    line.append(node('span', row[field].slice(5)), bar, node('span', duration(row.used_sec)));
-    return line;
-  });
-  $(container).replaceChildren(...items);
+function requestState(row) {
+  return requestStatus[row.status] || 'Chưa rõ trạng thái';
 }
 
-function renderReport(data, childMode) {
-  const day = data.today;
-  $('reportNumbers').replaceChildren(...[
-    ['Đã dùng hôm nay', duration(day.used_sec)],
-    ['Còn lại', duration(day.remaining_sec)],
-    ['Giờ thưởng', duration(day.reward_sec)],
-    ['Lượt chặn ứng dụng', day.blocked_apps],
-    ['Lượt chặn website', day.blocked_domains],
-  ].map(([name, value]) => {
-    const box = node('div');
-    box.append(node('dt', name), node('dd', value));
-    return box;
-  }));
-  $('reportZone').textContent = 'Múi giờ hồ sơ ' + data.timezone +
-    (data.pause_until ? ' · Đang tạm dừng giới hạn' : '');
-  $('week').value = data.week;
-  $('week').max = data.today.day;
-  if (!childMode) $('downloadCsv').href = '/api/v1/reports/' + $('child').value + '/weekly.csv?week=' + data.week;
-  $('weekBlockCounts').textContent = 'Trong tuần đã chọn · ' +
-    data.days.reduce((sum, row) => sum + row.blocked_apps, 0) + ' lượt chặn ứng dụng · ' +
-    data.days.reduce((sum, row) => sum + row.blocked_domains, 0) + ' lượt chặn website';
-  chart('dailyChart', data.days, 'day');
-  chart('weeklyChart', data.weeks, 'week');
-  $('appRankingTitle').textContent = childMode ? 'Ứng dụng em dùng nhiều hôm nay' : '10 ứng dụng dùng nhiều trong tuần';
-  list('appRanking', childMode ? data.today_apps : data.top_apps, row => row.name + ' · ' + duration(row.seconds));
-  list('domainRanking', data.top_domains, row => row.name + ' · ' + row.queries + ' lượt');
-  list('webCategories', data.today_categories, row => row.name + ' · ' + row.queries + ' lượt hỏi địa chỉ');
-  list('recentBlocks', data.recent_blocks, row => row.subject + ' · ' +
-    (row.type === 'blocked_app' ? 'Giới hạn ứng dụng đang áp dụng.' : 'Giới hạn website đang áp dụng.'));
-  if (!childMode) renderDevices(data.devices, data.policy_version, data.timezone);
+function decisionTone(state) {
+  return ({pending:'warning', submitted:'warning', approved:'success', rejected:'danger'})[state] || 'neutral';
 }
 
-function renderDevices(devices, version, zone) {
-  const rows = devices.map((device, index) => {
-    const box = node('div');
-    box.className = 'task';
-    box.append(node('strong', 'Thiết bị ' + (index + 1) + ' · ' + device.id.slice(0, 8)),
-      node('p', (device.status === 'revoked' ? 'Đã gỡ ghép đôi' : device.online ? 'Online' : 'Offline') +
-        ' · Phiên bản ' + device.applied_version + '/' + version +
-        (device.last_heartbeat ? ' · ' + new Date(device.last_heartbeat * 1000).toLocaleString('vi-VN', {timeZone:zone}) : '')));
-    if (device.status !== 'active') return box;
-    if (device.applied_version < version || device.queued_events || !device.online) {
-      box.append(node('p', 'Thiết bị chưa đồng bộ đầy đủ.'));
+function currentParentScope() {
+  const id = $('child').value;
+  const version = scopeVersion;
+  return {id, current:() => id === $('child').value && version === scopeVersion && sessionRole === 'parent'};
+}
+
+const remoteActions = {
+  lock_now:{title:'Khóa máy ngay', icon:'lock', tone:'danger',
+    description:'Yêu cầu OpenGuard Kids khóa phiên Windows trên thiết bị đã chọn.'},
+  unlock:{title:'Mở giới hạn tạm thời', icon:'lock-open', tone:'success',
+    description:'Gỡ khóa OpenGuard Kids và cho phép bỏ qua giới hạn thời gian trong 15 phút trên máy đã chọn.'},
+  add_15_minutes:{title:'Cộng thêm 15 phút', icon:'clock-3', tone:'success',
+    description:'Cộng 15 phút vào hạn mức chung của hồ sơ hôm nay. Lệnh gửi tới máy đã chọn để theo dõi xác nhận.'},
+  pause:{title:'Tạm nghỉ 2 giờ', icon:'hourglass', tone:'warning',
+    description:'Tạm dừng giới hạn cho mọi thiết bị của hồ sơ trong 2 giờ. Lệnh khóa ngay vẫn có ưu tiên.'},
+  resume:{title:'Hủy tạm nghỉ', icon:'refresh-cw', tone:'neutral',
+    description:'Yêu cầu các thiết bị áp dụng lại giới hạn khi nhận cập nhật tiếp theo.'},
+};
+const commandStates = {
+  pending:['Đang chờ thiết bị nhận', 'warning'],
+  delivered:['Thiết bị đã nhận · Chờ xác nhận áp dụng', 'info'],
+  applied:['Agent xác nhận đã áp dụng', 'success'],
+  failed:['Agent báo không áp dụng được', 'danger'],
+  expired:['Lệnh đã hết hiệu lực', 'neutral'],
+};
+const sessionCommands = new Map();
+const remoteButtons = new Map();
+const selectedProfileName = () => $('child').selectedOptions[0]?.textContent || '';
+const deviceLabel = device => 'Thiết bị · ' + device.id.slice(0, 8);
+let deviceRows = [];
+let deviceRead = 0;
+let deviceReadError = false;
+let deviceDataLoaded = false;
+let pauseUntil = null;
+let pauseTimer;
+let remoteBusy = false;
+let commandReadBusy = false;
+let pairingTimer;
+
+function badge(text, tone) {
+  const element = node('span');
+  element.className = 'status-badge';
+  statusText(element, text, tone);
+  return element;
+}
+
+function factList(id, facts) {
+  const element = node('dl');
+  element.className = 'management-facts';
+  if (id) element.id = id;
+  for (const [label, value] of facts) {
+    const entry = node('div');
+    entry.append(node('dt', label), node('dd', value));
+    element.append(entry);
+  }
+  return element;
+}
+
+function busyControl(control, action) {
+  if (control.disabled) return;
+  const hadFocus = control === document.activeElement;
+  control.disabled = true;
+  return run(async () => {
+    try { await action(); }
+    finally {
+      control.disabled = false;
+      if (hadFocus && document.activeElement === document.body && control.getClientRects().length) control.focus();
     }
-    if (device.agent_state === 'fail_open' || device.agent_state === 'waiting_tray') {
-      box.append(node('p', 'Giới hạn chưa được áp dụng trên thiết bị.'));
-    }
-    const result = node('p');
-    result.setAttribute('role', 'status');
-    for (const [kind, label] of Object.entries(commands)) box.append(button(label, async () => {
-      const key = device.id + '/' + kind;
-      const body = {device_id:device.id, kind, ttl_seconds:60};
-      const row = (await api('/commands', 'POST', {...body, operation_id:operation(key, body)})).data;
-      pending.delete(key);
-      result.textContent = label + ' · ' + commandStatus[row.status];
-      await watchCommand(row, label, result);
-    }));
-    box.append(button('Gỡ ghép đôi', async () => {
-      const capability = await reauth('device-revoke');
-      await api('/devices/' + device.id, 'DELETE', capability);
-      await load();
-    }), result);
-    return box;
   });
-  $('deviceStatus').replaceChildren(...(rows.length ? rows : [node('p', 'Chưa ghép đôi thiết bị.')]));
 }
 
-async function watchCommand(command, label, target) {
-  for (let attempt = 0; attempt < 25 && target.isConnected; attempt++) {
-    if (!['pending','delivered'].includes(command.status)) return;
-    await new Promise(resolve => setTimeout(resolve, 2500));
-    if (!target.isConnected) return;
-    command = (await api('/commands/' + command.id)).data;
-    target.textContent = label + ' · ' + commandStatus[command.status];
+function resetManagement() {
+  deviceRows = [];
+  deviceReadError = false;
+  deviceDataLoaded = false;
+  $('remoteDevice').replaceChildren();
+  $('deviceStatus').replaceChildren(node('p', 'Đang tải thiết bị…'));
+  $('profileConsent').textContent = 'Đang tìm xác nhận ghép đôi trong nhật ký…';
+  delete $('profileConsent').dataset.recorded;
+  $('auditLog').replaceChildren();
+  $('auditStatus').textContent = 'Đang tải nhật ký…';
+  $('moreAudit').hidden = true;
+  $('commandNotice').textContent = '';
+  $('pairForm').reset();
+  clearPairCode();
+  renderPause(null);
+  renderDeviceLinks();
+  renderCommandHistory();
+}
+
+function renderProfile() {
+  const name = selectedProfileName();
+  const profile = $('child').selectedOptions[0];
+  $('profileName').textContent = name;
+  $('editNickname').value = name;
+  for (const choice of $('editPresetOptions').querySelectorAll('input')) {
+    choice.checked = choice.value === policy.access?.preset;
+  }
+  $('savePreset').disabled = !policy.access?.preset;
+  $('auditProfile').textContent = 'Hồ sơ · ' + name + ' · ' + policy.timezone;
+  $('profileFacts').replaceWith(factList('profileFacts', [
+    ['Nhóm tuổi trong hồ sơ', profile.dataset.ageBand.replace('-', '–') + ' tuổi'],
+    ['Múi giờ hồ sơ', profile.dataset.timezone],
+    ['Mức đã áp dụng', presetChoices.find(choice => choice[0] === policy.access?.preset)?.[1] || 'Tùy chỉnh'],
+    ['Hạn mức ngày thường', duration(policy.quota.weekday_sec)],
+    ['Hạn mức cuối tuần', duration(policy.quota.weekend_sec)],
+    ['Chính sách trên máy chủ', 'Phiên bản ' + policy.version],
+  ]));
+}
+
+function setRemoteAvailability() {
+  const select = $('remoteDevice');
+  const device = deviceRows.find(row => row.id === select.value);
+  select.disabled = !device || remoteBusy;
+  $('remoteDeviceStatus').textContent = deviceReadError ? 'Chưa xác minh được danh sách thiết bị. Hãy cập nhật ở mục Thiết bị.' :
+    !device ? 'Chưa có thiết bị đang ghép đôi.' :
+      (device.online ? 'Trực tuyến' : device.online === false ? 'Ngoại tuyến · Lệnh có thể chờ và hết hạn' :
+        'Chưa rõ kết nối · Lệnh có thể chờ và hết hạn') +
+      (device.last_heartbeat ? ' · Liên lạc gần nhất ' + timestampLabel(device.last_heartbeat, policy.timezone) : ' · Chưa có heartbeat');
+  for (const [kind, control] of remoteButtons) {
+    const unavailable = kind === 'pause' ? !policy : kind === 'resume' ? !pauseUntil : !device;
+    control.disabled = remoteBusy || unavailable;
   }
 }
 
-async function loadReport(week) {
+function renderDeviceLinks() {
+  const active = deviceRows.filter(device => device.status === 'active');
+  const selected = $('remoteDevice').value;
+  $('remoteDevice').replaceChildren(...active.map(device => new Option(deviceLabel(device), device.id)));
+  if (active.some(device => device.id === selected)) $('remoteDevice').value = selected;
+  const summary = deviceReadError ? 'Chưa tải được thiết bị đã ghép.' : !deviceDataLoaded ?
+    'Đang kiểm tra thiết bị đã ghép…' : active.length ?
+    active.length + ' thiết bị đang ghép đôi' : 'Chưa có thiết bị đang ghép đôi.';
+  $('profileDevices').textContent = active.length ? summary + ' · ' + active.map(deviceLabel).join(', ') : summary;
+  $('securityDevices').textContent = $('child').value ? selectedProfileName() + ' · ' + summary : 'Chưa có hồ sơ trẻ.';
+  $('securityDevicesLink').hidden = !$('child').value;
+  const offlineSelect = $('device');
+  const offlineTarget = offlineSelect.value;
+  offlineSelect.replaceChildren(...active.map(device => new Option(deviceLabel(device), device.id)));
+  if (active.some(device => device.id === offlineTarget)) offlineSelect.value = offlineTarget;
+  setRemoteAvailability();
+}
+
+function deviceCard(device, version, zone, scope) {
+  const box = node('article');
+  box.className = 'management-card';
+  const heading = node('div');
+  heading.className = 'feature-line';
+  const revoked = device.status === 'revoked';
+  const state = revoked ? ['Đã thu hồi', 'neutral'] : device.online ? ['Trực tuyến', 'success'] :
+    device.online === false ? ['Ngoại tuyến', 'warning'] : ['Chưa rõ kết nối', 'neutral'];
+  heading.append(node('h3', deviceLabel(device)), badge(...state));
+  let sync = 'Đã xác nhận phiên bản hiện hành';
+  if (revoked) sync = 'Đã ngừng đồng bộ';
+  else if (device.online === undefined) sync = 'Chưa nhận dữ liệu đồng bộ';
+  else if (!device.online) sync = 'Chờ kết nối để kiểm tra đồng bộ';
+  else if (device.applied_version !== version) sync = 'Chờ xác nhận chính sách mới';
+  else if (device.queued_events) sync = device.queued_events + ' sự kiện chờ gửi';
+  if (device.agent_state === 'fail_open' || device.agent_state === 'waiting_tray') {
+    sync += ' · Giới hạn chưa được áp dụng';
+  }
+  box.append(heading, factList(null, [
+    ['Hồ sơ', selectedProfileName()],
+    ['Heartbeat gần nhất', device.last_heartbeat ? timestampLabel(device.last_heartbeat, zone) : 'Chưa ghi nhận'],
+    ['Chính sách', (device.applied_version ? 'v' + device.applied_version : 'Chưa xác nhận') + ' / v' + version],
+    ['Đồng bộ', sync],
+    ['Ngày ghép đôi', new Date(device.enrolled_at).toLocaleString('vi-VN', {timeZone:zone})],
+  ]));
+  if (!revoked) {
+    const control = node('button', 'Thu hồi thiết bị');
+    control.type = 'button';
+    control.className = 'secondary';
+    control.onclick = () => busyControl(control, async () => {
+      if (!await confirmAction('Thu hồi ' + deviceLabel(device) + '?',
+        'Thiết bị sẽ mất quyền đồng bộ với hồ sơ ' + selectedProfileName() + '.', 'Thu hồi thiết bị', true) || !scope.current()) return;
+      const capability = await reauth('device-revoke');
+      if (!capability || !scope.current()) return;
+      await api('/devices/' + device.id, 'DELETE', capability);
+      if (!scope.current()) return;
+      message('Máy chủ đã thu hồi thiết bị.');
+      await Promise.all([loadDevices(), loadReport(), showAudit(scope.id, false)]);
+    });
+    box.append(control);
+  }
+  return box;
+}
+
+async function loadDevices(currentReport) {
+  const scope = currentParentScope();
+  const sequence = ++deviceRead;
+  const current = () => scope.current() && sequence === deviceRead;
+  const metadata = async () => {
+    const rows = [];
+    let cursor;
+    do {
+      const {data} = await api('/devices?child_id=' + scope.id + '&limit=100' + (cursor ? '&cursor=' + cursor : ''));
+      rows.push(...data.items);
+      cursor = data.next_cursor;
+    } while (cursor && current());
+    return rows;
+  };
+  try {
+    const [devices, report] = await Promise.all([metadata(), currentReport || api('/reports/' + scope.id)]);
+    if (!current()) return;
+    const presence = new Map(report.data.devices.map(device => [device.id, device]));
+    deviceRows = devices.map(device => ({
+      ...presence.get(device.id), ...device,
+      applied_version:presence.get(device.id)?.applied_version ?? device.current_policy_version,
+    }));
+    deviceReadError = false;
+    deviceDataLoaded = true;
+    const rows = deviceRows.map(device => deviceCard(device, report.data.policy_version, report.data.timezone, scope));
+    $('deviceStatus').replaceChildren(...(rows.length ? rows : [node('p', 'Chưa ghép đôi thiết bị cho hồ sơ này.')]));
+  } catch (error) {
+    if (!current()) return;
+    deviceReadError = true;
+    deviceRows = [];
+    $('deviceStatus').replaceChildren(node('p', 'Chưa tải được thiết bị. ' + errorText(error)));
+    if (error.status === 401 && await hasExpiredSession()) location.reload();
+  }
+  if (current()) renderDeviceLinks();
+}
+
+function renderPause(endsAt, cancelled = false) {
+  pauseUntil = endsAt || null;
+  clearTimeout(pauseTimer);
+  $('pauseResult').textContent = endsAt ? 'Máy chủ đã ghi tạm nghỉ đến ' +
+    timestampLabel(endsAt, policy.timezone) + '. Các máy nhận thay đổi khi đồng bộ.' :
+    cancelled ? 'Máy chủ đã hủy tạm nghỉ. Các máy nhận thay đổi khi đồng bộ.' :
+      'Máy chủ chưa ghi nhận tạm nghỉ đang hoạt động.';
+  if (endsAt) {
+    pauseTimer = setTimeout(() => {
+      $('pauseResult').textContent = 'Đã đến mốc kết thúc tạm nghỉ. Hãy tải lại hồ sơ để kiểm tra trạng thái máy chủ.';
+      pauseUntil = null;
+      setRemoteAvailability();
+    }, Math.max(0, endsAt * 1000 - Date.now()));
+  }
+  setRemoteAvailability();
+}
+
+for (const [kind, {title, description, icon, tone}] of Object.entries(remoteActions)) {
+  const item = node('li');
+  item.className = 'management-row';
+  const left = node('div');
+  left.className = 'feature-item';
+  const body = node('div');
+  const help = node('p', description);
+  help.id = kind + 'Help';
+  help.className = 'hint';
+  body.append(node('h3', title), help);
+  left.append(featureIcon(icon, tone), body);
+  const control = node('button', {
+    lock_now:'Gửi lệnh khóa', unlock:'Gửi lệnh mở', add_15_minutes:'Cộng 15 phút',
+    pause:'Tạm nghỉ', resume:'Hủy tạm nghỉ',
+  }[kind]);
+  control.id = kind;
+  control.type = 'button';
+  control.className = tone === 'danger' ? 'danger' : 'secondary';
+  control.setAttribute('aria-describedby', help.id);
+  control.disabled = true;
+  control.onclick = () => run(() => performRemoteAction(kind));
+  remoteButtons.set(kind, control);
+  item.append(left, control);
+  $('remoteActions').append(item);
+}
+
+async function performRemoteAction(kind) {
+  if (remoteBusy || parentScopeState !== 'ready' || remoteButtons.get(kind).disabled) return;
+  const scope = currentParentScope();
+  const {title, description, tone} = remoteActions[kind];
+  const device = deviceRows.find(row => row.id === $('remoteDevice').value);
+  const isPause = kind === 'pause' || kind === 'resume';
+  const context = 'Hồ sơ · ' + selectedProfileName() + '. ' + (isPause ? '' :
+    deviceLabel(device) + (device.online ? '. ' : device.online === false ?
+      ' đang ngoại tuyến. Lệnh có thể hết hạn trước khi máy nhận. ' :
+      ' chưa rõ kết nối. Lệnh có thể hết hạn trước khi máy nhận. '));
+  remoteBusy = true;
+  try {
+    if (!await confirmAction(title + '?', context + description, 'Xác nhận', tone === 'danger') || !scope.current()) return;
+    setRemoteAvailability();
+    if (isPause) {
+      const key = 'pause/' + scope.id;
+      const body = kind === 'pause' ? {operation_id:operation(key, {})} : undefined;
+      const {data} = await api('/children/' + scope.id + '/pause', kind === 'pause' ? 'POST' : 'DELETE', body);
+      pending.delete(key);
+      if (scope.current()) {
+        renderPause(data.ends_at, kind === 'resume');
+        $('overviewPolicyNote').textContent = $('pauseResult').textContent;
+      }
+    } else {
+      const body = {device_id:device.id, kind, ttl_seconds:60};
+      const key = device.id + '/' + kind;
+      const {data} = await api('/commands', 'POST', {...body, operation_id:operation(key, body)});
+      pending.delete(key);
+      sessionCommands.set(data.id, data);
+      if (scope.current()) renderCommandHistory();
+    }
+    if (scope.current()) {
+      await showAudit(scope.id, false);
+      if (kind === 'add_15_minutes') await Promise.all([refresh(), loadReport($('week').value)]);
+    }
+  } finally {
+    remoteBusy = false;
+    setRemoteAvailability();
+  }
+}
+
+function renderCommandHistory() {
+  const commands = [...sessionCommands.values()].filter(row => row.child_id === $('child').value).reverse();
+  $('refreshCommands').hidden = !commands.some(command => ['pending', 'delivered'].includes(command.status));
+  const rows = commands.map(command => {
+    const entry = node('li');
+    entry.className = 'feature-line';
+    const context = node('div');
+    const label = policy ? timestampLabel(command.applied_at || command.created_at, policy.timezone) : '';
+    context.append(node('strong', remoteActions[command.kind].title),
+      node('p', deviceLabel({id:command.device_id}) + (label ? ' · ' + label : '')));
+    entry.dataset.commandStatus = command.status;
+    const state = command.result === 'superseded' ? ['Lệnh đã được thay thế', 'neutral'] :
+      commandStates[command.status] || ['Chưa rõ trạng thái', 'neutral'];
+    entry.append(context, badge(...state));
+    return entry;
+  });
+  $('commandHistory').replaceChildren(...(rows.length ? rows : [node('li', 'Chưa gửi lệnh nào trong phiên này.')]));
+}
+
+async function refreshCommands() {
+  if (commandReadBusy) return;
+  const scope = currentParentScope();
+  const commands = [...sessionCommands.values()].filter(row => row.child_id === scope.id &&
+    ['pending', 'delivered'].includes(row.status));
+  if (!commands.length) return;
+  commandReadBusy = true;
+  let changed = false;
+  const results = await Promise.allSettled(commands.map(async row => {
+    const {data} = await api('/commands/' + row.id);
+    sessionCommands.set(data.id, data);
+    changed ||= row.status !== data.status;
+  }));
+  commandReadBusy = false;
+  if (!scope.current()) return;
+  const failed = results.find(result => result.status === 'rejected');
+  $('commandNotice').textContent = failed ? 'Chưa cập nhật được trạng thái lệnh. Hãy thử lại.' : '';
+  if (changed) renderCommandHistory();
+  if (failed?.reason.status === 401 && await hasExpiredSession()) location.reload();
+}
+
+$('remoteDevice').onchange = setRemoteAvailability;
+$('refreshCommands').onclick = () => busyControl($('refreshCommands'), refreshCommands);
+$('refreshDevices').onclick = () => busyControl($('refreshDevices'), () => loadDevices());
+setInterval(() => {
+  if (sessionRole === 'parent' && parentScopeState === 'ready' && !document.hidden && !$('remotePanel').closest('[data-page]').hidden) {
+    void refreshCommands();
+  }
+}, 2500);
+
+function resetParentActivity() {
+  const dialog = $('requestDialog');
+  if (dialog.open) dialog.close();
+  requestDecision = null;
+  requestRows = [];
+  taskRows = [];
+  $('taskForm').reset();
+  $('taskEditor').open = false;
+  $('taskFields').disabled = false;
+  $('taskTimezone').textContent = 'Nhập hạn theo múi giờ trình duyệt (' + Intl.DateTimeFormat().resolvedOptions().timeZone + ').';
+  setPolicyFeedback('taskCreateStatus');
+  $('week').value = '';
+  $('week').removeAttribute('min');
+  $('week').removeAttribute('max');
+  $('groupDuration').replaceChildren();
+  $('groupDurationNote').textContent = '';
+}
+
+function activityCard(title, icon, state, status) {
+  const card = node('article');
+  card.className = 'card feature-card feature-item';
+  card.dataset.tone = decisionTone(state);
+  const body = node('div');
+  const header = node('div');
+  header.className = 'feature-line';
+  header.append(node('h4', title), badge(status, decisionTone(state)));
+  body.append(header);
+  card.append(featureIcon(icon, card.dataset.tone), body);
+  return {card, body};
+}
+
+function activityActions(body, approve, reject, approvalLabel = 'Duyệt') {
+  const actions = node('div');
+  actions.className = 'feature-actions';
+  const accept = button(approvalLabel, approve);
+  accept.className = '';
+  actions.append(accept, button('Từ chối', reject));
+  body.append(actions);
+  return actions;
+}
+
+function dateTime(stamp) {
+  const time = node('time', timestampLabel(stamp, policy.timezone));
+  time.dateTime = new Date(stamp * 1000).toISOString();
+  return time;
+}
+
+function requestCard(row) {
+  const {card, body} = activityCard(requestTitle(row), requestKinds[row.kind]?.[1] || 'messages-square',
+    row.status, requestState(row));
+  const content = row.kind === 'more_time' ? 'Khi duyệt, con được cộng 15 phút vào hạn mức chung hôm nay.' : row.domain;
+  if (content) body.append(node('p', content));
+  const meta = node('small', $('child').selectedOptions[0].textContent + ' · ');
+  meta.append(dateTime(row.created_at));
+  body.append(meta);
+  if (row.feedback) {
+    const feedback = node('p', 'Phản hồi của phụ huynh: ' + row.feedback);
+    feedback.className = 'feature-feedback';
+    body.append(feedback);
+  }
+  if (row.status === 'pending') {
+    activityActions(card, async () => openRequestDecision(row, 'approved'),
+      async () => openRequestDecision(row, 'rejected'));
+  }
+  return card;
+}
+
+function renderRequestRows() {
+  const awaiting = requestRows.filter(row => row.status === 'pending');
+  const history = requestRows.filter(row => row.status !== 'pending');
+  $('pendingRequestCards').replaceChildren(...(awaiting.length ? awaiting.map(requestCard) : [node('p', 'Không có yêu cầu chờ duyệt.')]));
+  $('requestHistoryCards').replaceChildren(...(history.length ? history.map(requestCard) : [node('p', 'Chưa có yêu cầu đã xử lý.')]));
+  const falseBlocks = requestRows.filter(row => row.kind === 'blocked_by_mistake').map(row => {
+    const item = node('li');
+    const heading = node('div');
+    heading.className = 'feature-line';
+    heading.append(node('strong', row.domain), badge(requestState(row), decisionTone(row.status)));
+    item.append(heading, dateTime(row.created_at));
+    return item;
+  });
+  $('falseBlockRequests').replaceChildren(...(falseBlocks.length ? falseBlocks : [node('li', 'Chưa có báo cáo chặn nhầm.')]));
+  renderPendingRequests(requestRows);
+}
+
+async function refreshRequests() {
+  const scope = currentParentScope();
+  if (!scope.id) return;
+  $('childRequests').hidden = true;
+  $('falseBlockRequests').replaceChildren(node('li', 'Đang tải yêu cầu…'));
+  featureState('request', 'loading', 'Đang tải yêu cầu…');
+  try {
+    const {data} = await api('/children/' + scope.id + '/agent-requests');
+    if (!scope.current()) return;
+    requestRows = data.items;
+    renderRequestRows();
+    $('childRequests').hidden = false;
+    featureState('request', 'ready');
+  } catch (error) {
+    if (!scope.current()) return;
+    if (error.status === 401 && await hasExpiredSession()) return location.reload();
+    if (!scope.current()) return;
+    const text = 'Chưa tải được yêu cầu.';
+    featureState('request', 'error', text + ' ' + errorText(error));
+    $('falseBlockRequests').replaceChildren(node('li', text));
+    $('recentRequests').replaceChildren(node('li', text));
+    $('pendingToday').textContent = '—';
+    $('notificationSummary').textContent = text;
+    $('notifications').querySelector('summary').setAttribute('aria-label', 'Thông báo');
+    for (const id of ['navRequestCount', 'notificationCount']) $(id).hidden = true;
+  }
+}
+
+function openRequestDecision(row, status) {
+  if (row.status !== 'pending' || $('requestDialog').open) return;
+  const approve = status === 'approved';
+  requestDecision = {row, status, scope:currentParentScope(), busy:false};
+  $('requestDecisionTitle').textContent = approve ? 'Duyệt yêu cầu' : 'Từ chối yêu cầu';
+  $('requestDecisionDescription').textContent = requestTitle(row) + (row.domain ? ' · ' + row.domain : '') + '. ' +
+    (approve && row.kind === 'more_time' ? 'Hạn mức chung sẽ được cộng 15 phút.' :
+      approve && row.kind === 'blocked_by_mistake' ? 'Thay đổi quy tắc tên miền ở mục Lọc website.' : '');
+  $('requestDecisionFields').disabled = false;
+  $('requestDecisionForm').reset();
+  $('submitRequestDecision').textContent = approve ? 'Duyệt' : 'Từ chối';
+  setPolicyFeedback('requestDecisionStatus');
+  $('requestDialog').showModal();
+  $('requestFeedback').focus();
+}
+
+$('retryRequests').onclick = refreshRequests;
+$('cancelRequestDecision').onclick = () => $('requestDialog').close();
+$('requestDialog').addEventListener('cancel', event => {
+  if (requestDecision?.busy) event.preventDefault();
+});
+$('requestDecisionForm').onsubmit = event => {
+  event.preventDefault();
+  run(async () => {
+    const decision = requestDecision;
+    if (!decision || decision.busy || !decision.scope.current()) return;
+    const feedback = $('requestFeedback').value.trim();
+    if (!feedback) {
+      setPolicyFeedback('requestDecisionStatus', 'Nhập phản hồi cho con.', 'danger');
+      $('requestFeedback').focus();
+      return;
+    }
+    decision.busy = true;
+    $('requestDecisionFields').disabled = true;
+    setPolicyFeedback('requestDecisionStatus', 'Đang gửi phản hồi…');
+    let updated;
+    try {
+      updated = (await api('/agent/requests/' + decision.row.id, 'PATCH', {status:decision.status, feedback})).data;
+    } catch (error) {
+      if (!decision.scope.current()) return;
+      if (error.status === 409) {
+        $('requestDialog').close();
+        await refreshRequests();
+        if (decision.scope.current()) showToast('Yêu cầu đã được xử lý ở nơi khác. Đã kiểm tra lại danh sách.', 'danger');
+      } else if (error.status === 401 && await hasExpiredSession()) {
+        location.reload();
+      } else if (decision.scope.current()) {
+        setPolicyFeedback('requestDecisionStatus', errorText(error), 'danger');
+      }
+      return;
+    } finally {
+      if (requestDecision === decision) {
+        $('requestDecisionFields').disabled = false;
+        decision.busy = false;
+      }
+    }
+    if (!decision.scope.current()) return;
+    $('requestDialog').close();
+    requestRows = requestRows.map(row => row.id === updated.id ? updated : row);
+    renderRequestRows();
+    $('requestHistoryTitle').focus({preventScroll:true});
+    showToast(requestState(updated) + ' yêu cầu.');
+    if (updated.kind === 'more_time' && updated.status === 'approved') await refreshRewardViews();
+  });
+};
+
+function taskCard(task) {
+  const {card, body} = activityCard(task.title, 'gift', task.state, taskStates[task.state] || 'Chưa rõ trạng thái');
+  if (task.description) body.append(node('p', task.description));
+  const minutes = clockDuration(task.reward_sec);
+  const meta = node('small', minutes + ' thưởng · Hạn ');
+  meta.append(dateTime(task.deadline));
+  body.append(meta);
+  if (task.approved_day) {
+    const recorded = node('time', new Intl.DateTimeFormat('vi-VN', {dateStyle:'medium', timeZone:'UTC'})
+      .format(new Date(task.approved_day + 'T00:00:00Z')));
+    recorded.dateTime = task.approved_day;
+    const history = node('small', 'Ghi thưởng ngày ');
+    history.append(recorded);
+    body.append(history);
+  }
+  if (task.state === 'submitted') {
+    const actions = activityActions(card, () => decideTask(task, true, actions),
+      () => decideTask(task, false, actions), 'Duyệt và thưởng');
+    actions.dataset.task = task.id;
+    setTaskDecisionBusy(actions, busyTaskIds.has(task.id));
+  }
+  return card;
+}
+
+function renderTaskRows() {
+  const sections = [
+    ['submittedTaskCards', task => task.state === 'submitted', 'Chưa có nhiệm vụ chờ duyệt.'],
+    ['activeTaskCards', task => !['submitted', 'approved'].includes(task.state), 'Chưa có nhiệm vụ trong danh sách.'],
+    ['rewardHistoryCards', task => task.state === 'approved', 'Chưa có giờ thưởng từ nhiệm vụ.'],
+  ];
+  for (const [container, include, emptyLabel] of sections) {
+    const tasks = taskRows.filter(include);
+    if (container === 'rewardHistoryCards') tasks.sort((left, right) =>
+      (right.approved_day || '').localeCompare(left.approved_day || ''));
+    $(container).replaceChildren(...(tasks.length ? tasks.map(taskCard) : [node('p', emptyLabel)]));
+  }
+}
+
+async function refreshTasks(background = false) {
+  const scope = currentParentScope();
+  if (!scope.id) return;
+  const sequence = ++taskLoadSequence;
+  const current = () => scope.current() && sequence === taskLoadSequence;
+  if (!background || $('tasks').hidden) {
+    $('tasks').hidden = true;
+    featureState('task', 'loading', 'Đang tải nhiệm vụ…');
+  }
+  try {
+    const {data} = await api('/children/' + scope.id + '/tasks');
+    if (!current()) return;
+    taskRows = data.items;
+    renderTaskRows();
+    $('tasks').hidden = false;
+    featureState('task', 'ready');
+  } catch (error) {
+    if (!current()) return;
+    if (error.status === 401 && await hasExpiredSession()) return location.reload();
+    if (current()) featureState('task', 'error', 'Chưa tải được nhiệm vụ. ' + errorText(error));
+  }
+}
+
+function refreshRewardViews() {
+  return Promise.all([refresh(), loadReport($('week').value)]);
+}
+
+function setTaskDecisionBusy(actions, busy) {
+  if (!actions) return;
+  for (const control of actions.querySelectorAll('button')) control.disabled = busy;
+  let feedback = actions.querySelector('p');
+  if (!feedback) {
+    feedback = node('p');
+    feedback.className = 'hint';
+    feedback.setAttribute('role', 'status');
+    actions.append(feedback);
+  }
+  feedback.textContent = busy ? 'Đang gửi quyết định…' : '';
+  feedback.hidden = !busy;
+}
+
+async function decideTask(task, approve, actions) {
+  const scope = currentParentScope();
+  if (busyTaskIds.has(task.id)) return;
+  busyTaskIds.add(task.id);
+  setTaskDecisionBusy(actions, true);
+  let updated;
+  try {
+    updated = (await api('/tasks/' + task.id + '/decision', 'POST', {approve})).data;
+  } catch (error) {
+    if (!scope.current()) return;
+    if (error.status !== 409) throw error;
+    await refreshTasks();
+    if (scope.current()) showToast('Không còn xử lý được nhiệm vụ này. Đã kiểm tra lại danh sách.', 'danger');
+    return;
+  } finally {
+    busyTaskIds.delete(task.id);
+    const visibleActions = $('tasks').querySelector('[data-task="' + CSS.escape(task.id) + '"]');
+    setTaskDecisionBusy(visibleActions, false);
+  }
+  if (!scope.current()) return;
+  taskRows = taskRows.map(row => row.id === updated.id ? updated : row);
+  renderTaskRows();
+  $(updated.state === 'approved' ? 'rewardHistoryTitle' : 'taskListTitle').focus({preventScroll:true});
+  showToast(updated.state === 'approved' ? 'Đã duyệt và ghi giờ thưởng.' : 'Đã từ chối nhiệm vụ.');
+  await Promise.all([refreshTasks(true), updated.state === 'approved' ? refreshRewardViews() : null]);
+}
+
+$('retryTasks').onclick = () => refreshTasks();
+$('taskForm').onsubmit = event => {
+  event.preventDefault();
+  run(async () => {
+    const scope = currentParentScope();
+    if (taskCreateScope?.current() || !scope.id || parentScopeState !== 'ready') return;
+    taskCreateScope = scope;
+    const fields = $('taskFields');
+    const key = 'task/' + scope.id;
+    try {
+      const body = {title:$('taskTitle').value.trim(), description:$('taskDescription').value.trim(),
+        reward_sec:seconds('taskMinutes'), deadline:Math.floor(new Date($('taskDeadline').value).getTime() / 1000)};
+      if (!body.title) throw Error('Nhập tên nhiệm vụ.');
+      if (!Number.isFinite(body.deadline)) throw Error('Nhập hạn hoàn thành hợp lệ.');
+      fields.disabled = true;
+      setPolicyFeedback('taskCreateStatus', 'Đang giao nhiệm vụ…');
+      await api('/children/' + scope.id + '/tasks', 'POST', {...body, operation_id:operation(key, body)});
+      pending.delete(key);
+      if (!scope.current()) return;
+      event.target.reset();
+      setPolicyFeedback('taskCreateStatus', 'Đã giao nhiệm vụ.');
+      await refreshTasks(true);
+    } catch (error) {
+      if (!scope.current()) return;
+      if (error.status === 401 && await hasExpiredSession()) return location.reload();
+      if (scope.current()) setPolicyFeedback('taskCreateStatus', errorText(error), 'danger');
+    } finally {
+      if (taskCreateScope === scope) {
+        taskCreateScope = null;
+        if (scope.current()) fields.disabled = false;
+      }
+    }
+  });
+};
+
+function featureIcon(name, tone) {
+  const wrapper = node('span');
+  wrapper.className = 'metric-icon';
+  wrapper.dataset.tone = tone;
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', 'icon');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS(svg.namespaceURI, 'use');
+  use.setAttribute('href', '#icon-' + name);
+  svg.append(use);
+  wrapper.append(svg);
+  return wrapper;
+}
+
+function badge(label, tone = 'neutral') {
+  const item = node('span');
+  item.className = 'status-badge';
+  statusText(item, label, tone);
+  return item;
+}
+
+function civilDate(value) {
+  return new Intl.DateTimeFormat('vi-VN', {day:'numeric', month:'numeric', timeZone:'UTC'})
+    .format(new Date(value + 'T00:00:00Z'));
+}
+
+function moveDate(value, days) {
+  const date = new Date(value + 'T00:00:00Z');
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function featureState(name, state, message = '') {
+  const box = $(name + 'LoadState');
+  const wasRetryFocused = box.contains(document.activeElement);
+  box.hidden = state === 'ready';
+  box.dataset.state = state;
+  $(name + 'StatusText').textContent = message;
+  const retry = box.querySelector('button');
+  retry.hidden = state !== 'error';
+  if (state === 'loading' && wasRetryFocused) {
+    box.tabIndex = -1;
+    box.focus({preventScroll:true});
+  }
+}
+
+function list(container, values, describe, emptyText = empty) {
+  $(container).replaceChildren(...(values.length ? values.map(row => node('li', describe(row))) : [node('li', emptyText)]));
+}
+
+function chart(container, rows, field, childMode) {
+  const chartList = $(container);
+  if (rows.every(row => row.used_sec === 0)) {
+    const message = node('li', 'Chưa ghi nhận thời lượng trong khoảng này.');
+    chartList.className = 'feature-list report-empty';
+    chartList.replaceChildren(message);
+    return;
+  }
+  const peak = Math.max(1, ...rows.map(row => row.used_sec));
+  const items = rows.map(row => {
+    const line = node('li');
+    const label = row[field] + ' · ' + duration(row.used_sec);
+    line.title = label;
+    if (childMode) {
+      line.append(node('span', civilDate(row[field])), progressBar(row.used_sec, peak, label),
+        node('span', duration(row.used_sec)));
+    } else {
+      const track = node('span');
+      track.className = 'report-plot-track';
+      track.setAttribute('aria-hidden', 'true');
+      const bar = node('span');
+      bar.className = 'report-plot-bar';
+      bar.style.height = (100 * row.used_sec / peak) + '%';
+      track.append(bar);
+      line.append(node('strong', clockDuration(row.used_sec)), track, node('span', civilDate(row[field])));
+    }
+    return line;
+  });
+  chartList.className = childMode ? 'chart' : 'report-plot';
+  chartList.replaceChildren(...items);
+}
+
+function horizontalBars(container, values, measure, label, {distribution = false, icon} = {}) {
+  const total = values.reduce((sum, row) => sum + row[measure], 0);
+  const max = distribution ? total : Math.max(0, ...values.map(row => row[measure]));
+  $(container).className = 'feature-list report-bars';
+  $(container).replaceChildren(...(values.length ? values.map(row => {
+    const item = node('li');
+    const value = label(row[measure]);
+    const description = row.name + ' · ' + value;
+    item.title = description;
+    const summary = node('div');
+    summary.className = 'feature-line';
+    summary.append(node('strong', row.name), node('span', value));
+    const body = node('div');
+    body.append(summary, progressBar(row[measure], max || 1, description));
+    if (icon) {
+      item.className = 'feature-item';
+      item.append(featureIcon(icon, 'info'));
+    }
+    item.append(body);
+    return item;
+  }) : [node('li', empty)]));
+}
+
+function renderGroupDuration({day, pools}) {
+  const groups = Object.entries(pools).filter(([key]) => key.startsWith('group:'))
+    .map(([key, row]) => ({name:groupLabel(key.slice(6)), seconds:row.consumed}))
+    .sort((left, right) => right.seconds - left.seconds);
+  const total = groups.reduce((sum, row) => sum + row.seconds, 0);
+  $('groupDurationNote').textContent = 'Ngày ' + civilDate(day) +
+    ' · Tỷ lệ trên tổng thời lượng của các nhóm có hạn mức.';
+  horizontalBars('groupDuration', groups, 'seconds',
+    seconds => clockDuration(seconds) + (total ? ' · ' + Math.round(100 * seconds / total) + '%' : ''),
+    {distribution:true});
+}
+
+function renderReport(data, childMode, childId) {
+  const day = data.today;
+  $('reportZone').textContent = childMode ? 'Múi giờ hồ sơ ' + data.timezone +
+    (data.pause_until ? ' · Đang tạm dừng giới hạn' : '') :
+    civilDate(data.days[0].day) + ' – ' + civilDate(data.days.at(-1).day) + ' · ' + data.timezone;
+  $('week').value = data.week;
+  const oldest = moveDate(day.day, -90);
+  $('week').min = moveDate(oldest, -((new Date(oldest + 'T00:00:00Z').getUTCDay() + 6) % 7));
+  $('week').max = data.today.day;
+  const appBlocks = data.days.reduce((sum, row) => sum + row.blocked_apps, 0);
+  const domainBlocks = data.days.reduce((sum, row) => sum + row.blocked_domains, 0);
+  chart('dailyChart', data.days, 'day', childMode);
+  chart('weeklyChart', data.weeks, 'week', childMode);
+  $('appRankingTitle').textContent = childMode ? 'Ứng dụng em dùng nhiều hôm nay' : 'Top 10 ứng dụng trong tuần';
+  const queries = value => value.toLocaleString('vi-VN') + ' lượt';
+  $('recentBlocks').replaceChildren(...(data.recent_blocks.length ? data.recent_blocks.map(row => {
+    const app = row.type === 'blocked_app';
+    const item = node('li');
+    item.className = 'feature-item';
+    const details = node('div');
+    details.append(node('strong', row.subject), node('small', (app ? 'Ứng dụng' : 'Website') + ' · ' +
+      timestampLabel(row.ts, data.timezone)));
+    item.append(featureIcon(app ? 'monitor' : 'globe', 'danger'), details);
+    return item;
+  }) : [node('li', 'Hôm nay chưa ghi nhận lượt chặn.')]));
+  if (childMode) {
+    renderTimeRing('childReportRing', 'childReportRemaining', day.remaining_sec,
+      day.quota_sec === null ? null : day.quota_sec + day.reward_sec);
+    renderStats('reportNumbers', [['Đã dùng hôm nay', childDuration(day.used_sec)],
+      ['Giờ thưởng', childDuration(day.reward_sec)], ['Lượt chặn hôm nay', day.blocked_apps + day.blocked_domains]]);
+    $('weekBlockCounts').textContent = 'Trong tuần đã chọn · ' + appBlocks +
+      ' lượt chặn ứng dụng · ' + domainBlocks + ' lượt chặn website';
+    horizontalBars('appRanking', data.today_apps, 'seconds', childDuration, {icon:'monitor'});
+  } else {
+    $('downloadCsv').href = '/api/v1/reports/' + childId + '/weekly.csv?week=' + data.week;
+    $('downloadCsv').hidden = false;
+    renderStats('reportPeriodMetrics', [
+      ['Thời lượng trong tuần', clockDuration(data.days.reduce((sum, row) => sum + row.used_sec, 0))],
+      ['Lượt chặn ứng dụng', appBlocks], ['Lượt chặn website', domainBlocks],
+    ]);
+    horizontalBars('appRanking', data.top_apps, 'seconds', clockDuration, {icon:'monitor'});
+  }
+  $('domainRankingTitle').textContent = childMode ? 'Tên miền trong tuần' : 'Top 10 tên miền trong tuần';
+  horizontalBars('domainRanking', data.top_domains, 'queries', queries, {icon:'globe'});
+  const totalQueries = data.today_categories.reduce((total, row) => total + row.queries, 0);
+  horizontalBars('webCategories', data.today_categories, 'queries',
+    value => queries(value) + (totalQueries ? ' · ' + Math.round(value * 100 / totalQueries) + '%' : ''),
+    {distribution:true});
+}
+
+async function loadReport(week, currentReport) {
   const id = childScope || $('child').value;
   if (!id) return;
   const sequence = ++reportSequence;
-  const {data} = await api('/reports/' + id + (week ? '?week=' + encodeURIComponent(week) : ''));
-  if (sequence === reportSequence && id === (childScope || $('child').value)) renderReport(data, !!childScope);
+  const version = scopeVersion;
+  const path = '/reports/' + id;
+  const isCurrent = () => version === scopeVersion && sequence === reportSequence && id === (childScope || $('child').value);
+  $('reportData').hidden = true;
+  $('downloadCsv').hidden = true;
+  $('downloadCsv').removeAttribute('href');
+  $('reportZone').textContent = '';
+  featureState('report', 'loading', 'Đang tải báo cáo…');
+  try {
+    const {data} = await (currentReport || api(path + (week ? '?week=' + encodeURIComponent(week) : '')));
+    if (!isCurrent()) return;
+    let recentDays;
+    if (!childScope && data.days.some(row => row.day === data.today.day)) {
+      recentDays = data.days.filter(row => row.day <= data.today.day);
+      if (recentDays.length < 7) {
+        const previous = await api(path + '?week=' + moveDate(data.week, -1));
+        if (!isCurrent()) return;
+        recentDays = previous.data.days.concat(recentDays).slice(-7);
+      }
+    }
+    renderReport(data, !!childScope, id);
+    if (!childScope) renderOverview(data, recentDays);
+    $('reportData').hidden = false;
+    featureState('report', 'ready');
+  } catch (error) {
+    if (!isCurrent()) return;
+    if (error.status === 401 && await hasExpiredSession()) return location.reload();
+    if (isCurrent()) featureState('report', 'error', 'Chưa tải được báo cáo. ' + errorText(error));
+  }
+}
+
+function slotClock(slot) {
+  return String(Math.floor(slot / 2)).padStart(2, '0') + (slot % 2 ? ':30' : ':00');
+}
+
+function schedulePeriods(day) {
+  const periods = [];
+  let start = null;
+  for (let slot = 0; slot <= day.length; slot++) {
+    if (day[slot] && start === null) start = slot;
+    if (!day[slot] && start !== null) {
+      periods.push(slotClock(start) + '–' + slotClock(slot));
+      start = null;
+    }
+  }
+  return periods;
 }
 
 function ruleSummary(payload) {
-  const labels = ['Thứ Hai','Thứ Ba','Thứ Tư','Thứ Năm','Thứ Sáu','Thứ Bảy','Chủ nhật'];
-  const slots = payload.schedule.days.map((day, i) => {
-    const periods = [];
-    const clock = slot => String(Math.floor(slot / 2)).padStart(2,'0') + (slot % 2 ? ':30' : ':00');
-    let start = null;
-    for (let slot = 0; slot <= day.length; slot++) {
-      if (day[slot] && start === null) start = slot;
-      if (!day[slot] && start !== null) {
-        periods.push(clock(start) + '–' + clock(slot));
-        start = null;
-      }
-    }
-    return labels[i] + ' · ' + (periods.join(', ') || 'Ngày nghỉ dùng máy');
-  });
-  const blocks = [...payload.application_rules.filter(x => x.action === 'block').map(x => x.name),
-    ...payload.domain_rules.filter(x => x.action === 'block').map(x => x.domain)];
+  const slots = payload.schedule.days.map((day, i) =>
+    days[i] + ' · ' + (schedulePeriods(day).join(', ') || 'Ngày nghỉ dùng máy'));
+  const blocks = payload.domain_rules.filter(rule => rule.action === 'block').map(rule =>
+    'Bố mẹ đặt quy tắc chặn ' + rule.domain + (rule.include_subdomains ? ' và các tên miền con.' : '.') +
+    (rule.reason ? ' ' + rule.reason : ''));
   return ['Ngày thường · ' + duration(payload.quota.weekday_sec),
-    'Cuối tuần · ' + duration(payload.quota.weekend_sec), ...slots,
-    ...blocks.map(name => 'Quy tắc của phụ huynh chặn ' + name + '.')];
+    'Cuối tuần · ' + duration(payload.quota.weekend_sec), ...slots, ...blocks];
 }
 
-async function showAudit(id, childMode) {
-  const {data} = await api('/audit?child_id=' + id);
-  if (id !== (childScope || $('child').value)) return;
-  const rows = data.items.filter(row => row.action !== 'policy.applied');
-  const names = {'policy.updated':'Phụ huynh thay đổi quy tắc','child.created':'Tạo hồ sơ',
-    'child.updated':'Sửa hồ sơ','device.enrolled':'Ghép đôi thiết bị','device.revoked':'Gỡ ghép đôi',
-    'device.uninstall_authorized':'Xác thực gỡ cài đặt','agent.command_created':'Gửi lệnh',
-    'agent.command_result':'Thiết bị trả kết quả','agent.request_created':'Gửi yêu cầu',
-    'agent.request_reviewed':'Phản hồi yêu cầu','agent.clock_tamper':'Cảnh báo chỉnh đồng hồ',
-    'agent.elapsed_gap':'Thiết bị mất mốc thời gian','quota.pause':'Tạm dừng giới hạn 2 giờ',
-    'quota.pause_cancelled':'Áp dụng lại giới hạn','quota.offline_reserved':'Giữ thời gian dùng khi mất mạng',
-    'quota.task_created':'Giao nhiệm vụ','quota.task_approved':'Duyệt nhiệm vụ và thưởng giờ',
-    'quota.task_rejected':'Chưa duyệt nhiệm vụ','policy.applied':'Thiết bị đã áp dụng quy tắc'};
-  $(childMode ? 'childAudit' : 'auditLog').replaceChildren(...(rows.length ? rows.map(row => {
-    const box = node('details');
-    const when = new Date(row.timestamp).toLocaleString('vi-VN', {timeZone:policy?.timezone || 'Asia/Ho_Chi_Minh'});
-    box.append(node('summary', when + ' · ' + (names[row.action] || 'Cập nhật hồ sơ')));
-    if (childMode) {
-      for (const [label, change] of [['Trước khi đổi', row.old], ['Sau khi đổi', row.new]]) {
-        if (!change?.version) continue;
-        box.append(node('p', label + ' · Quy tắc ' + change.version));
-        if (change.filters?.schedule) {
-          const rules = node('ul');
-          rules.append(...ruleSummary(change.filters).map(text => node('li', text)));
-          box.append(rules);
-        }
-      }
-    } else {
-      box.append(node('p', 'Người thực hiện ' + row.actor + ' · IP ' + (row.source_ip || '—') + ' · Đối tượng ' + row.target),
-        node('pre', 'Giá trị cũ\n' + JSON.stringify(row.old, null, 2) + '\nGiá trị mới\n' + JSON.stringify(row.new, null, 2)));
+const auditActions = {
+  'policy.updated':'Thay đổi quy tắc', 'policy.applied':'Áp dụng quy tắc',
+  'child.created':'Tạo hồ sơ', 'child.updated':'Sửa hồ sơ',
+  'enrollment.created':'Tạo mã ghép đôi và ghi nhận đồng ý của phụ huynh',
+  'device.enrolled':'Ghép đôi thiết bị', 'device.revoked':'Thu hồi thiết bị',
+  'device.uninstall_authorized':'Cho phép gỡ cài đặt', 'agent.command_created':'Gửi lệnh',
+  'agent.command_result':'Phản hồi lệnh', 'agent.request_created':'Gửi yêu cầu',
+  'agent.request_reviewed':'Phản hồi yêu cầu', 'agent.clock_tamper':'Cảnh báo chỉnh đồng hồ',
+  'agent.elapsed_gap':'Thiết bị mất mốc thời gian', 'quota.pause':'Tạm nghỉ 2 giờ',
+  'quota.pause_cancelled':'Hủy tạm nghỉ', 'quota.offline_reserved':'Giữ thời gian dùng khi mất mạng',
+  'quota.task_created':'Giao nhiệm vụ', 'quota.task_approved':'Duyệt nhiệm vụ và thưởng giờ',
+  'quota.task_rejected':'Chưa duyệt nhiệm vụ',
+};
+let auditCursor = null;
+let auditRead = 0;
+let childAuditRead = 0;
+let childAuditCursor = null;
+let childProfileName = '';
+
+function auditValues(action, data) {
+  if (!data) return [];
+  if (action.startsWith('policy.')) {
+    const values = Number.isInteger(data.version) ? ['Phiên bản ' + data.version] : [];
+    const filter = data.filters;
+    if (!filter) return values;
+    if (filter.quota) values.push('Ngày thường · ' + duration(filter.quota.weekday_sec),
+      'Cuối tuần · ' + duration(filter.quota.weekend_sec));
+    if (filter.schedule?.days) values.push(...filter.schedule.days.map((day, i) =>
+      days[i] + ' · ' + (schedulePeriods(day).join(', ') || 'Nghỉ dùng máy')));
+    if (filter.safesearch) values.push('SafeSearch · ' + (filter.safesearch.enabled ? 'Bật' : 'Tắt'));
+    if (filter.access) {
+      const presetLabel = presetChoices.find(([key]) => key === filter.access.preset)?.[1];
+      if (presetLabel) values.push('Mức kiểm soát · ' + presetLabel);
+      values.push('Lọc theo danh mục · ' + (filter.access.category_filter_enabled ? 'Bật' : 'Tắt'));
     }
-    return box;
-  }) : [node('p', empty)]));
-}
-
-async function loadChild() {
-  const id = childScope;
-  const [current, profile, requests] = await Promise.all([
-    api('/policy/' + id), api('/children/' + id), api('/children/' + id + '/agent-requests')
-  ]);
-  policy = current.data.payload;
-  $('childGreeting').textContent = 'Chào ' + profile.data.nickname + '!';
-  list('childRules', ruleSummary(policy), value => value);
-  list('childHistory', requests.data.items, row =>
-    (row.domain ? 'Báo chặn nhầm ' + row.domain : 'Xin thêm giờ') + ' · ' +
-    requestStatus[row.status] + (row.feedback ? ' · ' + row.feedback : ''));
-  const updates = new Map(requests.data.items.map(row => [row.id, row.status]));
-  if ([...updates].some(([id, status]) => childRequestState.get(id) === 'pending' && status !== 'pending')) {
-    message('Em có câu trả lời mới từ phụ huynh.');
+    if (Array.isArray(filter.group_budgets)) values.push(...filter.group_budgets.map(group =>
+      groupLabel(group.group_id) + ' · ' + duration(group.daily_limit_sec)));
+    if (Array.isArray(filter.application_rules)) {
+      values.push('Quy tắc ứng dụng · ' + filter.application_rules.length,
+        ...filter.application_rules.filter(rule => /^[\p{L}\p{N} ._()-]+\.exe$/iu.test(rule.name))
+          .map(rule => actionName(rule.action) + ' · ' + rule.name));
+    }
+    if (Array.isArray(filter.domain_rules)) {
+      values.push('Quy tắc website · ' + filter.domain_rules.length,
+        ...filter.domain_rules.filter(rule => /^[a-z0-9.-]+\.[a-z][a-z0-9-]*$/i.test(rule.domain))
+          .map(rule => (rule.action === 'category' ? webCategories.find(([key]) => key === rule.category)[1] :
+            actionName(rule.action)) + ' · ' + rule.domain + (rule.include_subdomains ? ' và tên miền con' : '')));
+    }
+    return values;
   }
-  childRequestState = updates;
-  await Promise.all([loadReport($('week').value), showAudit(id, true)]);
+  if (action.startsWith('child.')) {
+    return ['Biệt danh · ' + data.nickname, 'Nhóm tuổi · ' + data.age_band, 'Múi giờ · ' + data.timezone];
+  }
+  if (action === 'device.revoked' || action === 'device.uninstall_authorized') {
+    return data.status === 'active' ? ['Đang ghép đôi'] : data.status === 'revoked' ? ['Đã thu hồi'] : [];
+  }
+  if (action === 'enrollment.created' || action === 'device.enrolled') {
+    return data.consent_version ? ['Đã ghi nhận xác nhận của phụ huynh'] : [];
+  }
+  const label = action === 'agent.command_created' ? remoteActions[data.kind]?.title :
+    action === 'agent.command_result' ? commandStates[data.result]?.[0] :
+    action === 'agent.request_created' ? requestKinds[data.kind]?.[0] :
+    action === 'agent.request_reviewed' ? requestStatus[data.status] : null;
+  return label ? [label] : [];
 }
 
-async function sendChildRequest(kind, domain) {
+function auditEntry(row, childMode) {
+  const box = node('details');
+  box.className = 'management-card';
+  const when = new Date(row.timestamp).toLocaleString('vi-VN', {timeZone:childMode ? childTimeZone : policy.timezone});
+  const actorDevice = !childMode && deviceRows.find(device => device.id === row.actor);
+  const actor = row.actor === currentActor.user_id ? (childMode ? 'Bố mẹ' : 'Phụ huynh') :
+    childMode ? 'Thiết bị của em' : actorDevice ? deviceLabel(actorDevice) :
+    row.action === 'agent.request_created' ? 'Người gửi yêu cầu' : 'Agent';
+  box.append(node('summary', auditActions[row.action] + ' · ' + when),
+    node('p', 'Người thực hiện · ' + actor + ' · Hồ sơ · ' + (childMode ? childProfileName : selectedProfileName())));
+  const columns = node('div');
+  columns.className = 'audit-values';
+  for (const [label, data] of [[childMode ? 'Trước khi đổi' : 'Giá trị cũ', row.old],
+    [childMode ? 'Sau khi đổi' : 'Giá trị mới', row.new]]) {
+    const column = node('div');
+    column.append(node('strong', label));
+    const values = auditValues(row.action, data);
+    if (values.length) {
+      const items = node('ul');
+      items.append(...values.map(value => node('li', value)));
+      column.append(items);
+    } else column.append(node('p', 'Chưa có giá trị ghi nhận.'));
+    columns.append(column);
+  }
+  box.append(columns);
+  return box;
+}
+
+async function showAudit(id, childMode, cursor) {
+  const version = scopeVersion;
+  const sequence = childMode ? ++childAuditRead : ++auditRead;
+  const current = () => version === scopeVersion && id === (childMode ? childScope : $('child').value) &&
+    sequence === (childMode ? childAuditRead : auditRead);
+  const box = $(childMode ? 'childAudit' : 'auditLog');
+  const path = '/audit?child_id=' + id + (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
+  $(childMode ? 'childAuditStatus' : 'auditStatus').textContent = 'Đang tải nhật ký…';
+  try {
+    const {data} = await api(path);
+    if (!current()) return;
+    const rows = data.items.filter(row => Object.prototype.hasOwnProperty.call(auditActions, row.action));
+    if (!cursor) box.replaceChildren();
+    box.append(...rows.map(row => auditEntry(row, childMode)));
+    if (!box.childElementCount && !data.next_cursor) box.append(node('p', empty));
+    if (childMode) {
+      childAuditCursor = data.next_cursor;
+      $('childMoreAudit').hidden = !childAuditCursor;
+      $('childAuditStatus').textContent = '';
+      return;
+    }
+    auditCursor = data.next_cursor;
+    $('moreAudit').hidden = !auditCursor;
+    $('auditStatus').textContent = '';
+    const consent = rows.find(row => row.action === 'enrollment.created' && row.new?.consent_version);
+    if (consent && (!cursor || !$('profileConsent').dataset.recorded)) {
+      $('profileConsent').dataset.recorded = 'true';
+      $('profileConsent').textContent = 'Phụ huynh đã xác nhận ghép đôi vào ' +
+        new Date(consent.timestamp).toLocaleString('vi-VN', {timeZone:policy.timezone}) +
+        '. Hồ sơ hiện chỉ có xác nhận từ phụ huynh.';
+    } else if (!cursor && !consent) {
+      const status = $('profileConsent');
+      delete status.dataset.recorded;
+      status.textContent = 'Chưa thấy xác nhận ghép đôi trong phần nhật ký đã tải.';
+    }
+  } catch (error) {
+    if (!current()) return;
+    if (childMode) {
+      if (error.status === 401) throw error;
+      $('childAuditStatus').textContent = 'Chưa tải được nhật ký của em. Em có thể bấm Cập nhật số liệu để thử lại.';
+    } else {
+      $('auditStatus').textContent = 'Chưa tải được nhật ký. ' + errorText(error);
+      if (!cursor && !$('profileConsent').dataset.recorded) {
+        $('profileConsent').textContent = 'Chưa kiểm tra được xác nhận ghép đôi.';
+      }
+      if (error.status === 401 && await hasExpiredSession()) location.reload();
+    }
+  }
+}
+
+$('refreshAudit').onclick = () => busyControl($('refreshAudit'), () => showAudit($('child').value, false));
+$('moreAudit').onclick = () => busyControl($('moreAudit'), () => showAudit($('child').value, false, auditCursor));
+
+let childTimeZone = 'Asia/Ho_Chi_Minh';
+let childRead = 0;
+let childRequestRead = 0;
+let childRequests = [];
+
+const childDuration = value => value == null ? 'Không giới hạn' : compactDuration(value)
+  .replace(' g', ' giờ').replace(' p', ' phút').replace(' s', ' giây');
+
+function childSchedule(payload, today, now) {
+  const local = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone:payload.timezone, year:'numeric', month:'2-digit', day:'2-digit',
+    hour:'2-digit', minute:'2-digit', hourCycle:'h23',
+  }).formatToParts(now).map(part => [part.type, part.value]));
+  const index = (new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7;
+  const slots = payload.schedule.days[index];
+  const periods = schedulePeriods(slots).join(', ') || 'Hôm nay không có khung giờ';
+  if (today !== `${local.year}-${local.month}-${local.day}`) return {periods, open:null};
+  const current = Number(local.hour) * 2 + Math.floor(Number(local.minute) / 30);
+  const next = slots.findIndex((enabled, slot) => enabled && slot > current);
+  let opening = next > -1 ? slotClock(next) : null;
+  for (let offset = 1; opening === null && offset <= 7; offset++) {
+    const day = (index + offset) % 7;
+    const first = payload.schedule.days[day].indexOf(true);
+    if (first > -1) opening = slotClock(first) + (offset === 1 ? ' ngày mai' : ' vào ' + days[day]);
+  }
+  return {periods, open:slots[current], next:opening};
+}
+
+function childGroupRemaining(pool) {
+  return pool?.base == null ? null : Math.max(0, pool.base + pool.reward - pool.consumed);
+}
+
+function childTimeBadge(remaining, hours, paused, threshold) {
+  if (paused) return ['Đang tạm nghỉ giới hạn', 'info', 'Bố mẹ đang tạm dừng giới hạn thời gian.'];
+  if (hours.open === null) return ['Chưa cập nhật', 'neutral', 'Em có thể kiểm tra giờ mới nhất ở khay OpenGuard Kids.'];
+  if (!hours.open) return hours.next ? ['Chưa đến giờ', 'warning', 'Bố mẹ cho dùng tiếp từ ' + hours.next + '.'] :
+    ['Ngoài lịch', 'warning', 'Bố mẹ chưa đặt thêm khung giờ nào cho hôm nay.'];
+  if (remaining === 0) return ['Đã hết giờ', 'warning', 'Đã dùng hết thời gian bố mẹ đặt theo số liệu đã đồng bộ.'];
+  if (remaining != null && remaining <= threshold) return ['Sắp hết giờ', 'warning', 'Em hãy lưu việc đang làm nhé.'];
+  return ['Đang mở', 'success', 'Bây giờ nằm trong giờ bố mẹ cho dùng.'];
+}
+
+function renderChildApps(payload, pools, today, hours, paused, threshold) {
+  const exceptions = new Set(payload.permanent_exceptions.filter(rule => rule.kind === 'application').map(rule => rule.subject));
+  const byName = new Map();
+  for (const rule of payload.application_rules) {
+    if (exceptions.has(rule.name)) continue;
+    if (!byName.has(rule.name)) byName.set(rule.name, []);
+    byName.get(rule.name).push(rule);
+  }
+  const rows = [];
+  const preset = payload.access?.preset;
+  const weekday = new Date(today.day + 'T00:00:00Z').getUTCDay();
+  const gamesClosed = !paused && (preset === 'strict' || (preset === 'balanced' && weekday >= 1 && weekday <= 5));
+  const gameStatus = ['Bị chặn', 'danger', preset === 'strict' ? 'Bố mẹ đang chặn trò chơi.' : 'Bố mẹ cho chơi vào cuối tuần.'];
+  function addRow(name, icon, status, group, remaining, ruleReason) {
+    const [label, tone, explanation] = status;
+    const row = node('li');
+    const copy = node('div');
+    const time = [remaining == null ? (group === null ? 'Không giới hạn thời lượng' : 'Theo giờ dùng máy chung') :
+      'Còn ' + clockDuration(remaining, true), 'Lịch dùng máy · ' + hours.periods];
+    if (label === 'Bị chặn') time[0] = 'Không có thời gian được phép';
+    const meta = node('p', time.join(' · '));
+    meta.className = 'hint';
+    copy.append(node('h3', name), meta, node('p', [explanation, ruleReason].filter(Boolean).join(' ')));
+    row.append(featureIcon(icon, tone), copy, badge(label, tone));
+    rows.push(row);
+  }
+  function balance(group) {
+    const groupLeft = childGroupRemaining(pools['group:' + group]);
+    return groupLeft === null ? today.remaining_sec : today.remaining_sec === null ? groupLeft : Math.min(groupLeft, today.remaining_sec);
+  }
+  const groups = new Set(payload.group_budgets.map(row => row.group_id));
+  if (preset === 'strict' || preset === 'balanced') groups.add('games');
+  for (const group of groups) {
+    const remaining = balance(group);
+    const status = group === 'games' && gamesClosed ? gameStatus : childTimeBadge(remaining, hours, paused, threshold);
+    addRow(groupLabel(group), group === 'games' ? 'gamepad' : 'blocks', status, group, remaining,
+      'Giờ của nhóm vẫn theo quy tắc của từng ứng dụng.');
+  }
+  for (const [name, rules] of byName) {
+    const named = rules.filter(rule => !rule.sha256);
+    const rule = named.find(rule => rule.action === 'block') || named[0] || rules[0];
+    const group = rule.group_id;
+    const remaining = balance(group);
+    const conditional = rules.some(item => item.sha256);
+    const status = conditional ? ['Tùy phiên bản', 'info', 'Bố mẹ đặt quy tắc theo phiên bản ứng dụng. Hãy xem thông báo trên máy.'] :
+      rule.action === 'block' ? ['Bị chặn', 'danger', 'Bố mẹ đã đặt quy tắc chặn ứng dụng này.'] :
+      childTimeBadge(remaining, hours, paused, threshold);
+    if (!conditional && rule.action === 'allow' && !group && payload.group_budgets.length &&
+        !paused && hours.open && remaining !== 0) {
+      status.splice(0, 3, 'Theo lịch', 'info', 'Máy sẽ kiểm tra ứng dụng có thuộc nhóm giới hạn riêng hay không.');
+    }
+    addRow(name, group === 'games' ? 'gamepad' : 'monitor', status, group, remaining, conditional ? null : rule.reason);
+  }
+  if ((!rows.length || (!byName.size && !payload.group_budgets.length)) && payload.f2?.default_app_action !== 'block') {
+    addRow('Ứng dụng theo quy tắc chung', 'monitor', childTimeBadge(today.remaining_sec, hours, paused, threshold),
+      null, today.remaining_sec, null);
+  }
+  $('childApps').replaceChildren(...rows);
+  $('childAppNote').textContent = 'Theo quy tắc của bố mẹ. “Đang mở” nghĩa là đang trong giờ được phép dùng. ' +
+    (payload.f2?.default_app_action === 'block' ? 'Ứng dụng chưa được bố mẹ cho phép sẽ bị chặn theo quy tắc mặc định.' :
+      'Ứng dụng chưa có quy tắc riêng vẫn theo lịch và thời gian dùng máy chung.');
+}
+
+function renderChildOverview(data, payload, quota, now) {
+  const today = data.today;
+  $('childDate').dateTime = today.day;
+  $('childDate').textContent = new Intl.DateTimeFormat('vi-VN', {dateStyle:'full', timeZone:'UTC'})
+    .format(new Date(today.day + 'T00:00:00Z'));
+  const total = today.quota_sec === null ? null : today.quota_sec + today.reward_sec;
+  const fraction = total > 0 ? Math.min(1, today.used_sec / total) : total === 0 ? 1 : 0;
+  $('childRing').style.setProperty('--used', fraction * 100 + '%');
+  $('childRemaining').textContent = clockDuration(today.remaining_sec, true);
+  const matching = data.policy_version === payload.version && quota?.day === today.day && data.timezone === payload.timezone;
+  const games = quota?.pools['group:games'];
+  const groupLeft = matching ? childGroupRemaining(games) : null;
+  const gameText = !matching ? 'Chưa cập nhật' : groupLeft === null ? 'Theo giờ dùng máy chung' : clockDuration(groupLeft, true);
+  renderStats('childStats', [['Đã dùng', childDuration(today.used_sec)], ['Tổng thời gian', childDuration(total)],
+    ['Giờ trò chơi còn lại theo nhóm', gameText]]);
+  $('childQuotaNote').textContent = (today.reward_sec ? 'Hôm nay em có thêm ' + childDuration(today.reward_sec) + ' được thưởng. ' : '') +
+    (groupLeft === null ? '' : 'Trò chơi cũng dùng thời gian chung.');
+  const paused = data.pause_until > now.getTime() / 1000;
+  const hours = childSchedule(payload, today.day, now);
+  const threshold = Math.max(0, ...payload.warnings.thresholds_sec);
+  $('childSchedule').textContent = matching ? 'Lịch hôm nay · ' + hours.periods + (paused ? ' · Bố mẹ đang tạm dừng giới hạn.' : '') :
+    'Đang chờ lịch và thời gian cùng cập nhật.';
+  if (matching && navigator.onLine) renderChildApps(payload, quota.pools, today, hours, paused, threshold);
+  else {
+    $('childApps').replaceChildren();
+    $('childAppNote').textContent = 'Chưa kiểm tra được khung giờ và quy tắc ứng dụng mới nhất.';
+  }
+  const notices = [];
+  if (matching && !paused && hours.open === false) {
+    notices.push(['warning', 'Ngoài giờ dùng máy theo lịch bố mẹ đặt. ' + (hours.next ? 'Em có thể dùng tiếp từ ' + hours.next + '.' : 'Em có thể xem lịch các ngày khác ở phần Quy tắc.')]);
+  } else if (matching && !paused && hours.open && today.remaining_sec === 0) {
+    notices.push(['warning', 'Đã hết thời gian theo hạn mức bố mẹ đặt. Em có thể xin thêm giờ.']);
+  } else if (matching && !paused && hours.open && today.remaining_sec !== null && today.remaining_sec <= threshold) {
+    notices.push(['warning', 'Còn ' + childDuration(today.remaining_sec) + ' theo hạn mức bố mẹ đặt. Em hãy lưu việc đang làm.']);
+  }
+  for (const [kind, label] of [['blocked_app', 'Ứng dụng'], ['blocked_domain', 'Website']]) {
+    const blocked = data.recent_blocks.find(row => row.type === kind);
+    if (blocked) notices.push(['info', label + ' ' + blocked.subject + ' đã bị chặn lúc ' +
+      timestampLabel(blocked.ts, data.timezone) + '. Xem thông báo ở khay OpenGuard Kids để biết vì sao và ai đặt quy tắc.']);
+  }
+  notices.push(['info', 'Cho mắt nghỉ nhé! Sau 20 phút dùng máy, hãy nhìn một vật xa khoảng 6 mét trong 20 giây.']);
+  const noticeList = $('childNotices');
+  if (noticeList.dataset.messages !== JSON.stringify(notices)) {
+    noticeList.dataset.messages = JSON.stringify(notices);
+    noticeList.replaceChildren(...notices.map(([tone, label]) => {
+      const item = node('li', label);
+      item.dataset.tone = tone;
+      return item;
+    }));
+  }
+  $('childNoticePanel').hidden = !navigator.onLine;
+}
+
+function renderChildRequests(rows) {
+  if ($('childHistory').childElementCount && JSON.stringify(rows) === JSON.stringify(childRequests)) return;
+  childRequests = rows;
+  const items = rows.map(row => {
+    const item = node('li');
+    const {card, body} = activityCard(requestTitle(row) + (row.domain ? ' · ' + row.domain : ''),
+      requestKinds[row.kind]?.[1] || 'messages-square', row.status, requestState(row));
+    const when = timestampLabel(row.created_at, childTimeZone);
+    body.append(node('small', when));
+    if (row.feedback) body.append(node('p', 'Bố mẹ nhắn em · ' + row.feedback));
+    item.append(card);
+    return item;
+  });
+  $('childHistory').replaceChildren(...(items.length ? items : [node('li', 'Em chưa gửi yêu cầu nào.')]));
+  const changed = rows.filter(row => childRequestState.get(row.id) === 'pending' && row.status !== 'pending');
+  if (changed.length) {
+    const messages = changed.map(row => {
+      const text = row.status === 'approved' && row.kind === 'more_time' ? 'Bố mẹ đã đồng ý cho em thêm giờ.' :
+        row.status === 'rejected' ? 'Bố mẹ chưa đồng ý với yêu cầu của em.' :
+        row.kind === 'blocked_by_mistake' ? 'Bố mẹ đã xem báo cáo chặn nhầm của em.' : 'Bố mẹ đã xem yêu cầu của em.';
+      return text + (row.feedback ? ' Bố mẹ nhắn em · ' + row.feedback : '');
+    });
+    showToast(messages.join(' '), changed.every(row => row.status === 'approved') ? 'success' : 'info');
+  }
+  childRequestState = new Map(rows.map(row => [row.id, row.status]));
+}
+
+async function loadChildRequests(id) {
+  const sequence = ++childRequestRead;
+  const {data} = await api('/children/' + id + '/agent-requests');
+  if (sequence === childRequestRead && id === childScope) renderChildRequests(data.items);
+}
+
+async function loadChildOverview(id) {
+  const sequence = ++childRead;
+  const week = $('week').value;
+  const [current, profile, report, balance] = await Promise.all([
+    api('/policy/' + id), api('/children/' + id), api('/reports/' + id),
+    api('/quota/' + id).catch(error => { if (error.status === 401) throw error; return null; }),
+  ]);
+  if (sequence !== childRead || id !== childScope) return;
+  const payload = current.data.payload;
+  childTimeZone = profile.data.timezone;
+  childProfileName = profile.data.nickname;
+  $('childGreeting').textContent = 'Xin chào, ' + childProfileName + ' 👋';
+  list('childRules', ruleSummary(payload), value => value);
+  renderChildOverview(report.data, payload, balance?.data, report.serverTime || new Date());
+  if ($('week').value === week) await loadReport(week, !week || week === report.data.week ? report : null);
+}
+
+async function refreshChild(includeAudit = true) {
+  const id = childScope;
+  const overview = loadChildOverview(id).catch(error => {
+    if (error.status === 401) throw error;
+    $('childSchedule').textContent = 'Chưa cập nhật được lịch và thời gian. Em hãy thử lại.';
+    $('childApps').replaceChildren();
+    $('childAppNote').textContent = 'Chưa kiểm tra được quy tắc mới nhất.';
+    $('childNoticePanel').hidden = true;
+    if ($('reportData').hidden) featureState('report', 'error', 'Chưa tải được báo cáo. ' + errorText(error));
+  });
+  await Promise.all([overview, overview.then(() => loadChildRequests(id)).catch(error => {
+    if (error.status === 401) throw error;
+    if (!childRequests.length) list('childHistory', [], null, 'Chưa tải được yêu cầu của em.');
+  }), includeAudit ? overview.then(() => showAudit(id, true)) : null]);
+}
+
+async function sendChildRequest(kind, domain, statusId) {
   const body = {kind, domain};
   const key = 'child-request/' + kind;
-  await api('/children/' + childScope + '/agent-requests', 'POST', {...body, operation_id:operation(key, body)});
+  const status = $(statusId);
+  status.textContent = 'Đang gửi cho bố mẹ…';
+  let submitted;
+  try {
+    submitted = await api('/children/' + childScope + '/agent-requests', 'POST', {...body, operation_id:operation(key, body)});
+  } catch (error) {
+    status.textContent = 'Chưa gửi được. ' + errorText(error);
+    if (error.status === 401) throw error;
+    return false;
+  }
   pending.delete(key);
-  await loadChild();
-  message('Em đã gửi yêu cầu. Câu trả lời sẽ hiện ở đây.');
+  ++childRequestRead;
+  const row = submitted.data;
+  renderChildRequests([row, ...childRequests.filter(item => item.id !== row.id)]);
+  status.textContent = 'Đã gửi cho bố mẹ · ' + requestState(row) + '.';
+  return true;
 }
 
 async function reauth(purpose) {
   const form = $('reauthForm'), dialog = $('reauthDialog');
-  const confirmed = new Promise((resolve, reject) => {
+  const confirmed = new Promise(resolve => {
     form.onsubmit = event => {
       event.preventDefault();
       const credentials = {purpose, password:$('confirmPassword').value};
@@ -210,108 +1818,981 @@ async function reauth(purpose) {
     };
     dialog.onclose = () => {
       form.reset();
-      if (dialog.returnValue !== 'ok') reject(Error('Đã hủy thao tác.'));
+      if (dialog.returnValue !== 'ok') resolve(null);
     };
   });
+  form.reset();
   dialog.returnValue = '';
   dialog.showModal();
-  return {reauth_token:(await api('/auth/reauth', 'POST', await confirmed)).data.reauth_token};
+  const credentials = await confirmed;
+  return credentials ? {reauth_token:(await api('/auth/reauth', 'POST', credentials)).data.reauth_token} : null;
 }
 
+let deletionRead = 0;
+let knownDeletionJobs = [];
+
 async function updateDeletionList() {
-  const {data} = await api('/privacy/deletion');
-  list('deletionJobs', data.items, job => {
-    const pending = job.devices.filter(device => !device.acked_at).length;
-    return new Date(job.requested_at * 1000).toLocaleString('vi-VN') + ' · ' +
-      (pending ? 'Đã xóa trên máy chủ. Đang chờ ' + pending + ' thiết bị xác nhận xóa.' :
-        'Đã xóa trên máy chủ và các thiết bị.') + ' · Mã ' + job.id.slice(0, 8);
-  });
+  const sequence = ++deletionRead;
+  $('deletionStatus').textContent = 'Đang kiểm tra tiến độ…';
+  try {
+    const {data} = await api('/privacy/deletion');
+    if (sessionRole !== 'parent' || sequence !== deletionRead) return;
+    renderDeletionJobs(data.items);
+    $('deletionStatus').textContent = '';
+  } catch (error) {
+    if (sequence !== deletionRead) return;
+    $('deletionStatus').textContent = 'Chưa cập nhật được tiến độ xóa. ' + errorText(error);
+    if (error.status === 401 && await hasExpiredSession()) location.reload();
+  }
 }
+
+function renderDeletionJobs(jobs) {
+  knownDeletionJobs = jobs;
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const rows = jobs.map(job => {
+    const entry = node('li');
+    entry.dataset.job = job.id;
+    const title = node('div');
+    title.className = 'feature-line';
+    const waiting = job.devices.filter(device => !device.acked_at).length;
+    title.append(node('strong', 'Yêu cầu ngày ' + timestampLabel(job.requested_at, zone)),
+      job.completed_at ? badge('Hoàn tất', 'success') : badge('Chờ thiết bị xác nhận', 'warning'));
+    entry.append(title);
+    if (job.server_deleted) entry.append(node('p', 'Đã xóa dữ liệu trên máy chủ.'));
+    if (waiting) entry.append(node('p', 'Còn ' + waiting +
+      ' thiết bị chưa xác nhận xóa. Máy đang ngoại tuyến sẽ xử lý khi kết nối lại.'));
+    if (job.completed_at) entry.append(node('p', 'Hoàn tất · ' + timestampLabel(job.completed_at, zone)));
+    if (job.devices.length) {
+      const devices = node('ul');
+      devices.append(...job.devices.map(device => node('li', 'Thiết bị ' + device.number + ' · ' +
+        (device.acked_at ? 'Đã xác nhận lúc ' + timestampLabel(device.acked_at, zone) : 'Đang chờ xác nhận'))));
+      entry.append(devices);
+    }
+    return entry;
+  });
+  $('deletionJobs').replaceChildren(...(rows.length ? rows : [node('li', 'Chưa có yêu cầu xóa.')]));
+}
+
+let totpEnabled = null;
+let totpSetupSequence = 0;
+let totpTimer;
 
 async function updateTotp() {
   const {data} = await api('/auth/totp/status');
-  $('totpStatus').textContent = data.enabled ? 'Đang bảo vệ tài khoản bằng TOTP.' : 'TOTP chưa bật.';
-  $('startTotp').hidden = data.enabled;
-  $('stopTotp').hidden = !data.enabled;
+  if (sessionRole !== 'parent') return;
+  showTotpStatus(data.enabled);
 }
 
-$('moreTime').onclick = () => run(() => sendChildRequest('more_time', null));
+function showTotpStatus(enabled) {
+  totpEnabled = enabled;
+  $('sidebarTotp').textContent = enabled ? 'Đã bật xác thực hai bước' : 'Chưa bật xác thực hai bước';
+  $('sidebarTotp').hidden = false;
+  statusText($('totpStatus'), enabled ? 'Đã bật TOTP' : 'Chưa bật TOTP', enabled ? 'success' : 'neutral');
+  $('startTotp').hidden = enabled || !$('totpVerify').hidden;
+  $('stopTotp').hidden = !enabled;
+}
+
+async function loadTotpStatus() {
+  try { await updateTotp(); }
+  catch (error) {
+    $('totpStatus').textContent = 'Chưa xác minh được TOTP. Hãy tải lại trang.';
+    if (error.status === 401 && await hasExpiredSession()) location.reload();
+  }
+}
+
+function clearTotpSetup() {
+  totpSetupSequence++;
+  clearTimeout(totpTimer);
+  $('totpVerify').hidden = true;
+  $('totpVerify').reset();
+  $('totpQr').removeAttribute('src');
+  $('totpQrStatus').textContent = '';
+  $('startTotp').hidden = totpEnabled !== false;
+}
+
+function clearRecoveryCodes() {
+  $('recoveryPanel').hidden = true;
+  $('recoveryList').replaceChildren();
+}
+
+function clearPairCode() {
+  clearTimeout(pairingTimer);
+  $('pairCode').hidden = true;
+  $('pairCodeValue').textContent = '';
+  $('pairExpiry').textContent = '';
+}
+
+$('moreTime').onclick = () => busyControl($('moreTime'), () => sendChildRequest('more_time', null, 'childRequestResult'));
 $('falseBlock').onsubmit = event => {
   event.preventDefault();
-  run(async () => {
-    await sendChildRequest('blocked_by_mistake', $('reportedDomain').value.trim().toLowerCase().replace(/\.$/,''));
-    event.target.reset();
+  busyControl($('sendFalseBlock'), async () => {
+    const input = $('reportedDomain');
+    const initial = input.value;
+    let domain = initial.trim().replace(/\.$/, '');
+    try {
+      if (!domain || /[\s/@:#?\\%]/.test(domain)) throw new Error();
+      domain = new URL('https://' + domain).hostname.replace(/\.$/, '');
+      const labels = domain.split('.');
+      if (labels.length < 2 || /^\d+$/.test(labels.at(-1)) ||
+          labels.some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) throw new Error();
+    } catch {
+      $('falseBlockResult').textContent = 'Em chỉ cần nhập tên miền, ví dụ school.example.';
+      input.focus();
+      return;
+    }
+    if (await sendChildRequest('blocked_by_mistake', domain, 'falseBlockResult') && input.value === initial) event.target.reset();
   });
 };
-$('week').onchange = () => run(() => loadReport($('week').value));
+$('week').onchange = $('retryReport').onclick = () => run(() => loadReport($('week').value));
 $('closeReauth').onclick = () => $('reauthDialog').close();
-$('deleteProfile').onclick = () => run(async () => {
-  const child_id = $('child').value;
-  if (!child_id || !confirm('Xóa hồ sơ, quy tắc, hoạt động và ghép đôi của trẻ? Không thể khôi phục.')) return;
-  const capability = await reauth('data-delete');
-  await api('/privacy/deletion', 'POST', {child_id, confirm:true, ...capability});
-  await init();
-  message('Dữ liệu trên máy chủ đã được xóa. Xem trạng thái từng thiết bị trong Quyền riêng tư.');
-});
+$('deleteProfile').onclick = async () => {
+  const control = $('deleteProfile');
+  await busyControl(control, async () => {
+    const scope = currentParentScope();
+    if (!scope.id || !await confirmAction('Xóa toàn bộ dữ liệu của ' + selectedProfileName() + '?',
+      'Hồ sơ, quy tắc, hoạt động và thông tin ghép đôi sẽ bị xóa vĩnh viễn. Máy ngoại tuyến sẽ xóa khi kết nối lại.',
+      'Xóa dữ liệu', true) || !scope.current()) return;
+    const capability = await reauth('data-delete');
+    if (!capability || !scope.current()) return;
+    const {data} = await api('/privacy/deletion', 'POST', {child_id:scope.id, confirm:true, ...capability});
+    deletionRead++;
+    renderDeletionJobs([data, ...knownDeletionJobs.filter(job => job.id !== data.id)]);
+    message(data.server_deleted ? 'Đã xóa dữ liệu trên máy chủ. Xem tiến độ trên từng thiết bị.' : 'Đã nhận yêu cầu xóa.');
+    await init();
+  });
+  control.disabled = parentScopeState !== 'ready';
+};
 $('createProfile').onsubmit = event => {
   event.preventDefault();
-  run(async () => {
-    const nickname = $('newNickname').value.trim();
-    const {data} = await api('/children', 'POST', {nickname}, {'Idempotency-Key':operation('create-profile', {nickname})});
+  busyControl($('submitProfile'), async () => {
+    if (policySaving || !await canDiscardPolicyDraft()) return;
+    const body = {nickname:$('newNickname').value.trim(),
+      preset:$('newPresetOptions').querySelector('input:checked').value};
+    const {data} = await api('/children', 'POST', body, {'Idempotency-Key':operation('create-profile', body)});
     pending.delete('create-profile');
     event.target.reset();
     await init(data.id);
   });
 };
+$('editPresetOptions').onchange = () => { $('savePreset').disabled = false; };
+$('editPreset').onsubmit = event => {
+  event.preventDefault();
+  run(async () => {
+    const scope = currentParentScope();
+    const preset = $('editPresetOptions').querySelector('input:checked')?.value;
+    if (policySaving || !preset || !await canDiscardPolicyDraft() || !scope.current()) return;
+    const relaxed = preset === 'relaxed' ? ' Lịch sẽ mở cả ngày và hạn mức riêng theo nhóm sẽ được gỡ.' : '';
+    if (!await confirmAction('Áp dụng mức ' + presetChoices.find(choice => choice[0] === preset)[1] + '?',
+      'Thay hạn mức hằng ngày, mặc định ứng dụng và bộ lọc danh mục. Các quy tắc riêng vẫn được giữ.' + relaxed,
+      'Áp dụng') || !scope.current()) return;
+    await saveEditor('presetSaveState', null, initializePolicyEditors, {refreshData:true, preset});
+  });
+};
+$('editProfile').onsubmit = event => {
+  event.preventDefault();
+  busyControl($('saveNickname'), async () => {
+    const scope = currentParentScope();
+    if (!scope.id || parentScopeState !== 'ready') return;
+    const nickname = $('editNickname').value.trim();
+    if (nickname === selectedProfileName()) return;
+    const {data} = await api('/children/' + scope.id, 'PATCH', {nickname});
+    const option = [...$('child').options].find(option => option.value === data.id);
+    if (option) option.textContent = data.nickname;
+    if (!scope.current()) return;
+    $('overviewProfile').textContent = ' — ' + data.nickname;
+    $('deletionScope').textContent = 'Hồ sơ được chọn · ' + data.nickname;
+    renderProfile();
+    message('Đã lưu biệt danh.');
+    await Promise.all([loadDevices(), showAudit(scope.id, false)]);
+  });
+};
 $('pairForm').onsubmit = event => {
   event.preventDefault();
-  run(async () => {
-    const {data} = await api('/enroll/create', 'POST', {child_id:$('child').value, consent_version:'privacy-v1'});
-    $('pairCode').textContent = 'Mã dùng một lần ' + data.code + ' · Hết hạn sau 10 phút.';
+  busyControl($('createPairCode'), async () => {
+    const scope = currentParentScope();
+    if (!scope.id || parentScopeState !== 'ready') return;
+    const {data} = await api('/enroll/create', 'POST', {child_id:scope.id, consent_version:'privacy-v1'});
+    if (!scope.current()) return;
     event.target.reset();
+    if (!$('devices').closest('[data-page]').hidden) {
+      clearPairCode();
+      $('pairCodeValue').textContent = data.code;
+      const expiresAt = new Date(data.expires_at);
+      $('pairExpiry').textContent = 'Dùng một lần · Hết hạn ' + expiresAt.toLocaleString('vi-VN', {timeZone:policy.timezone});
+      $('pairCode').hidden = false;
+      pairingTimer = setTimeout(() => {
+        $('pairCodeValue').textContent = '';
+        $('pairExpiry').textContent = 'Mã đã hết hạn. Tạo mã mới để ghép đôi.';
+      }, Math.max(0, expiresAt.getTime() - Date.now()));
+    }
+    await showAudit(scope.id, false);
   });
 };
-$('startTotp').onclick = () => run(async () => {
-  const {data} = await api('/auth/totp/setup', 'POST', await reauth('totp-setup'));
-  $('totpSecret').textContent = data.secret;
+$('hidePairCode').onclick = clearPairCode;
+$('startTotp').onclick = () => busyControl($('startTotp'), async () => {
+  const capability = await reauth('totp-setup');
+  if (!capability || sessionRole !== 'parent' || $('security').closest('[data-page]').hidden) return;
+  const sequence = ++totpSetupSequence;
+  await api('/auth/totp/setup', 'POST', capability);
+  if (sequence !== totpSetupSequence) return;
+  $('totpQrStatus').textContent = 'Đang tải mã QR…';
   $('totpQr').src = '/api/v1/auth/totp/qr';
   $('totpVerify').hidden = false;
+  $('startTotp').hidden = true;
+  $('verifyOtp').focus();
+  totpTimer = setTimeout(() => {
+    clearTotpSetup();
+    message('Phiên thiết lập TOTP đã hết hạn. Hãy thiết lập lại.');
+  }, 300000);
 });
+$('totpQr').onload = () => { $('totpQrStatus').textContent = ''; };
+$('totpQr').onerror = () => {
+  if (!$('totpVerify').hidden) $('totpQrStatus').textContent = 'Chưa tải được mã QR. Hãy hủy rồi thử thiết lập lại.';
+};
+$('cancelTotp').onclick = () => { clearTotpSetup(); $('startTotp').focus(); };
 $('totpVerify').onsubmit = event => {
   event.preventDefault();
-  run(async () => {
+  busyControl($('verifyTotp'), async () => {
+    const sequence = totpSetupSequence;
     const {data} = await api('/auth/totp/verify', 'POST', {otp:$('verifyOtp').value.trim()});
-    event.target.reset();
-    $('totpVerify').hidden = true;
-    $('totpQr').removeAttribute('src');
-    $('totpSecret').textContent = '';
-    $('recoveryPanel').hidden = false;
-    list('recoveryList', data.recovery_codes, code => code);
-    await updateTotp();
+    if (sessionRole !== 'parent') return;
+    const showCodes = sequence === totpSetupSequence;
+    showTotpStatus(data.enabled);
+    clearTotpSetup();
+    if (showCodes) {
+      $('recoveryPanel').hidden = false;
+      list('recoveryList', data.recovery_codes, code => code);
+      $('clearRecovery').focus();
+    }
   });
 };
-$('stopTotp').onclick = () => run(async () => {
-  await api('/auth/totp', 'DELETE', await reauth('totp-disable'));
-  $('recoveryPanel').hidden = true;
-  $('recoveryList').replaceChildren();
-  await updateTotp();
+$('stopTotp').onclick = () => busyControl($('stopTotp'), async () => {
+  if (!await confirmAction('Tắt xác thực hai bước?', 'Các mã khôi phục hiện tại sẽ mất hiệu lực.', 'Tắt TOTP', true)) return;
+  const capability = await reauth('totp-disable');
+  if (!capability) return;
+  await api('/auth/totp', 'DELETE', capability);
+  clearRecoveryCodes();
+  showTotpStatus(false);
+  $('startTotp').focus();
 });
-$('clearRecovery').onclick = () => {
-  $('recoveryPanel').hidden = true;
-  $('recoveryList').replaceChildren();
-};
+$('clearRecovery').onclick = () => { clearRecoveryCodes(); $('stopTotp').focus(); };
+$('endCurrentSession').onclick = () => $('logout').click();
+window.addEventListener('pagehide', () => {
+  clearTotpSetup();
+  clearRecoveryCodes();
+  clearPairCode();
+});
 $('startChildView').onclick = () => run(async () => {
-  await api('/auth/child-session', 'POST', {child_id:$('child').value});
-  location.reload();
+  if (sessionRole !== 'parent' || parentScopeState !== 'ready') return;
+  const childId = $('child').value;
+  const nickname = $('child').selectedOptions[0].textContent;
+  const confirmed = await confirmAction('Mở chế độ xem của trẻ?',
+    'Bạn sẽ xem giao diện của ' + nickname + '. Để trở về giao diện phụ huynh, hãy đăng nhập lại.', 'Mở chế độ xem');
+  if (!confirmed || childId !== $('child').value) return;
+  $('startChildView').disabled = true;
+  try {
+    await api('/auth/child-session', 'POST', {child_id:childId});
+    location.replace(location.pathname);
+  } finally {
+    $('startChildView').disabled = false;
+  }
 });
 $('childLogout').onclick = $('logout').onclick;
-$('refreshPrivacy').onclick = () => run(updateDeletionList);
-$('childRefresh').onclick = () => run(loadChild);
+$('refreshPrivacy').onclick = () => busyControl($('refreshPrivacy'), updateDeletionList);
+$('childRefresh').onclick = () => busyControl($('childRefresh'), refreshChild);
+$('childMoreAudit').onclick = () => busyControl($('childMoreAudit'), () => showAudit(childScope, true, childAuditCursor));
+for (const link of [$('childPrivacyLink'), ...$('childMode').querySelectorAll('a[href^="#"]')]) {
+  link.addEventListener('click', () => $(link.hash.slice(1))?.focus({preventScroll:true}));
+}
 let childPolling = false;
 setInterval(async () => {
-  if (!childScope || document.hidden || childPolling) return;
+  if (sessionRole !== 'child-view' || document.hidden || childPolling) return;
   childPolling = true;
-  try { await loadChild(); }
-  catch { message('Chưa kết nối được máy chủ. Em có thể tải lại sau.'); }
+  try { await refreshChild(false); }
+  catch (error) {
+    if (error.status === 401 && await hasExpiredSession()) location.reload();
+    else showToast(errorText(error), 'danger');
+  }
   finally { childPolling = false; }
 }, 20000);
+
+
+const quotaGroups = ['education', 'games'];
+const editorFields = ['quotaEdit', 'scheduleEdit', 'appRulesEdit', 'appFormFields', 'groupQuotaEdit', 'filterEdit', 'editPresetOptions'];
+const saveStates = ['quotaSaveState', 'scheduleSaveState', 'appSaveState', 'appDialogState', 'groupSaveState', 'filterSaveState', 'presetSaveState'];
+const scheduleMobile = matchMedia('(max-width: 680px)');
+let scheduleDraft;
+let scheduleViewNeedsDate = true;
+let domainDraft;
+let appEditingId;
+let appDialogOpener;
+let policySaving = false;
+
+function groupLabel(group) {
+  return group === 'education' ? 'Học tập' : group === 'games' ? 'Trò chơi' : group;
+}
+
+function groupBalance(row) {
+  return row?.available == null ? 'Không giới hạn nhóm' : 'Còn có thể cấp ' + clockDuration(row.available);
+}
+
+function renderQuotaPools(pools) {
+  const games = pools['group:games'];
+  const commonLeft = childGroupRemaining(pools.common);
+  const gameLeft = childGroupRemaining(games);
+  const useGroup = gameLeft !== null && (commonLeft === null || gameLeft <= commonLeft);
+  const source = useGroup ? games : pools.common;
+  const total = source.base == null ? null : source.base + source.reward;
+  renderTimeRing('gamesRing', 'gamesRemaining', useGroup ? gameLeft : commonLeft, total);
+  $('gamesRing').hidden = false;
+  $('gamesRemainingNote').textContent = useGroup ? 'Theo hạn mức nhóm. Lịch trò chơi vẫn áp dụng.' :
+    'Theo hạn mức chung. Lịch trò chơi vẫn áp dụng.';
+  const groups = [...new Set([...quotaGroups, ...Object.keys(pools)
+    .filter(key => key.startsWith('group:')).map(key => key.slice(6))])];
+  renderStats('timeGroupSummary', groups.map(group => [groupLabel(group), groupBalance(pools['group:' + group])]));
+  renderStats('appGroupSummary', quotaGroups.map(group => [groupLabel(group), groupBalance(pools['group:' + group])]));
+}
+
+function setPolicyFeedback(id, text = '', tone = '') {
+  $(id).textContent = text;
+  $(id).dataset.tone = tone;
+}
+
+function setPolicySaving(saving) {
+  policySaving = saving;
+  for (const id of [...editorFields, 'child', 'reload']) $(id).disabled = saving;
+  $('savePreset').disabled = saving || !$('editPresetOptions').querySelector('input:checked');
+}
+
+function renderQuotaFields() {
+  $('weekday').value = minutes(policy.quota.weekday_sec);
+  $('weekend').value = minutes(policy.quota.weekend_sec);
+  $('grace').value = policy.warnings.grace_mode;
+}
+
+function renderGroupFields() {
+  for (const group of quotaGroups) {
+    $(group).value = minutes(policy.group_budgets.find(row => row.group_id === group)?.daily_limit_sec ?? null);
+  }
+}
+
+function initializePolicyEditors() {
+  reportedDevices = reportedPolicyVersion = null;
+  scheduleViewNeedsDate = true;
+  for (const id of saveStates) setPolicyFeedback(id);
+  $('timezone').textContent = policy.timezone;
+  savedSchedule = structuredClone(policy.schedule);
+  scheduleDraft = structuredClone(savedSchedule);
+  renderQuotaFields();
+  renderGroupFields();
+  renderSchedule();
+  renderApps();
+  renderFilters();
+  $('defaultAppAction').value = appDefaultAction();
+  renderPolicyStatus();
+}
+
+function policyDraft() {
+  return Object.fromEntries(fields.map(key => [key, structuredClone(policy[key])]));
+}
+
+function editorIsDirty() {
+  if (!policy) return false;
+  return ['weekday', 'weekend'].some(day => $(day).value !== String(minutes(policy.quota[day + '_sec']))) ||
+    ['weekday', 'weekend', ...quotaGroups].some(id => $(id).validity.badInput) ||
+    $('grace').value !== policy.warnings.grace_mode ||
+    quotaGroups.some(group => $(group).value !== String(minutes(policy.group_budgets.find(row =>
+      row.group_id === group)?.daily_limit_sec ?? null))) ||
+    JSON.stringify(scheduleDraft) !== JSON.stringify(savedSchedule) ||
+    JSON.stringify(domainDraft) !== JSON.stringify(policy.domain_rules) || hasDomainFormInput() ||
+    $('unknownDomain').value !== policy.default_unknown_domain_action ||
+    $('categoryFilterEnabled').checked !== (policy.access?.category_filter_enabled ?? true) ||
+    webCategories.some(([key]) => $('category-' + key).value !== categoryAction(key)) ||
+    $('defaultAppAction').value !== appDefaultAction() ||
+    $('blockDoh').checked !== (policy.f2?.block_doh ?? true) ||
+    Object.entries(providers).some(([provider, id]) =>
+      $(id).checked !== (policy.safesearch.enabled && policy.safesearch.providers.includes(provider))) ||
+    $('dohEndpoints').value !== (policy.f2?.doh_endpoints || []).join('\n') ||
+    $('schools').value !== (policy.f2?.verified_schools || []).join('\n');
+}
+
+async function canDiscardPolicyDraft() {
+  return !editorIsDirty() || await confirmAction('Bỏ thay đổi chưa lưu?',
+    'Các thay đổi hạn mức, lịch hoặc bộ lọc đang chỉnh sẽ bị mất.', 'Bỏ thay đổi');
+}
+
+$('child').onchange = () => run(async () => {
+  const selected = $('child').value;
+  const previous = policy?.child_id;
+  if (previous) $('child').value = previous;
+  if (policySaving || !await canDiscardPolicyDraft()) return;
+  $('child').value = selected;
+  await load();
+});
+$('retryScope').onclick = $('reload').onclick = () => run(async () => {
+  if (!policySaving && await canDiscardPolicyDraft()) await load();
+});
+
+async function saveEditor(state, update, renderSaved, {refreshData = false, preset} = {}) {
+  if (policySaving || sessionRole !== 'parent' || parentScopeState !== 'ready' || !policy) return;
+  const childId = policy.child_id;
+  const scope = scopeVersion;
+  const isCurrent = () => scope === scopeVersion && childId === $('child').value;
+  const key = 'policy/' + childId;
+  let versionSaved;
+  try {
+    const draft = preset ? {preset} : policyDraft();
+    if (update) update(draft);
+    setPolicySaving(true);
+    setPolicyFeedback(state, 'Đang lưu policy…');
+    for (const rules of [draft.application_rules, draft.domain_rules]) {
+      for (const rule of rules || []) delete rule.actor;
+    }
+    const result = await api('/policy/' + childId, 'PUT', draft, {
+      'If-Match':etag, 'Idempotency-Key':operation(key, {etag, draft}),
+    });
+    versionSaved = result.data.version;
+    setPolicyFeedback(state, 'Đã lưu v' + versionSaved + '. Đang tải lại policy…');
+    const current = await api('/policy/' + childId + '?version=' + versionSaved);
+    pending.delete(key);
+    if (!isCurrent()) return;
+    policy = current.data.payload;
+    etag = current.etag;
+    renderSaved();
+    renderPolicyStatus();
+    renderProfile();
+    setPolicyFeedback(state, 'Đã lưu policy v' + versionSaved + '.');
+    if (state === 'appDialogState') setPolicyFeedback('appSaveState', 'Đã lưu policy v' + versionSaved + '.');
+    const week = $('week').value;
+    const currentReport = api('/reports/' + childId);
+    await Promise.all([loadReport(week, week ? undefined : currentReport), loadDevices(currentReport),
+      showAudit(childId, false), refreshData ? refresh() : null]);
+    if (isCurrent() && state !== 'appDialogState') {
+      setPolicyFeedback(state, 'Đã lưu policy v' + versionSaved + '. ' + $('overviewPolicyBadge').textContent + '.');
+    }
+  } catch (error) {
+    if (!isCurrent()) return;
+    if (error.status === 401 && await hasExpiredSession()) {
+      location.reload();
+      return;
+    }
+    const failure = error.status === 412 ?
+      'Policy đã được cập nhật ở nơi khác. Tải lại dữ liệu trước khi lưu.' : errorText(error);
+    const status = versionSaved ?
+      'Máy chủ đã lưu v' + versionSaved + '. Chưa tải lại được dữ liệu. ' + failure : failure;
+    setPolicyFeedback(state === 'appDialogState' && !$('appDialog').open ? 'appSaveState' : state, status, 'danger');
+  } finally {
+    setPolicySaving(false);
+    $('reload').disabled = parentScopeState === 'loading';
+    if (policy) updateScheduleButtons();
+  }
+}
+
+function quotaInputSeconds(id) {
+  const input = $(id);
+  if (!input.checkValidity()) throw Error('Nhập hạn mức từ 0 đến 1440 phút.');
+  return seconds(id);
+}
+
+$('quotaForm').onsubmit = event => {
+  event.preventDefault();
+  saveEditor('quotaSaveState', draft => {
+    draft.quota = {weekday_sec:quotaInputSeconds('weekday'), weekend_sec:quotaInputSeconds('weekend')};
+    const grace = $('grace').value;
+    if (draft.warnings.grace_mode !== grace) {
+      draft.warnings.grace_mode = grace;
+      draft.warnings.grace_duration_sec = grace === 'disabled' ? 0 : 60;
+    }
+  }, renderQuotaFields, {refreshData:true});
+};
+
+$('groupQuotaForm').onsubmit = event => {
+  event.preventDefault();
+  saveEditor('groupSaveState', draft => {
+    for (const group of quotaGroups) {
+      const limit = quotaInputSeconds(group);
+      const budget = draft.group_budgets.find(row => row.group_id === group);
+      if (budget) budget.daily_limit_sec = limit;
+      else if (limit !== null) draft.group_budgets.push({group_id:group, daily_limit_sec:limit});
+    }
+  }, () => {
+    renderGroupFields();
+    renderApps();
+  }, {refreshData:true});
+};
+
+function options(entries) {
+  return entries.map(([value, label]) => {
+    const option = node('option', label);
+    option.value = value;
+    return option;
+  });
+}
+
+const scheduleDays = days.map((label, index) => [String(index), label]);
+const allDays = ['', 'Cả tuần'];
+for (const id of ['copyFrom', 'copyTo']) $(id).replaceChildren(...options(scheduleDays));
+for (const id of ['scheduleView', 'rangeDay']) $(id).replaceChildren(...options([allDays, ...scheduleDays]));
+$('copyTo').value = '1';
+const slotOptions = Array.from({length:49}, (_, index) => [String(index), slotClock(index)]);
+$('rangeFrom').replaceChildren(...options(slotOptions.slice(0, 48)));
+$('rangeTo').replaceChildren(...options(slotOptions.slice(1)));
+$('rangeFrom').value = '14';
+$('rangeTo').value = '34';
+
+function renderSchedule() {
+  const head = node('thead');
+  const header = node('tr');
+  const timeHeading = node('th', 'Khung giờ');
+  timeHeading.scope = 'col';
+  header.append(timeHeading);
+  for (const [day, label] of scheduleDays) {
+    const cell = node('th', label);
+    cell.scope = 'col';
+    cell.dataset.day = day;
+    header.append(cell);
+  }
+  head.append(header);
+
+  const body = node('tbody');
+  for (let slot = 0; slot < 48; slot++) {
+    const line = node('tr');
+    const heading = node('th', slotClock(slot) + '–' + slotClock(slot + 1));
+    heading.scope = 'row';
+    line.append(heading);
+    for (const [day, name] of scheduleDays) {
+      const cell = node('td');
+      cell.dataset.day = day;
+      const label = node('label');
+      const input = node('input');
+      input.type = 'checkbox';
+      input.checked = scheduleDraft.days[day][slot];
+      input.setAttribute('aria-label', name + ' ' + heading.textContent);
+      input.onchange = () => {
+        scheduleDraft.days[day][slot] = input.checked;
+        announceScheduleDraft();
+      };
+      label.append(input);
+      cell.append(label);
+      line.append(cell);
+    }
+    body.append(line);
+  }
+  $('schedule').replaceChildren(head, body);
+  updateScheduleView();
+  updateScheduleButtons();
+}
+
+function updateScheduleView() {
+  const view = $('scheduleView').value;
+  for (const cell of $('schedule').querySelectorAll('[data-day]')) cell.hidden = view !== '' && cell.dataset.day !== view;
+}
+
+function updateScheduleButtons() {
+  const dirty = JSON.stringify(scheduleDraft) !== JSON.stringify(savedSchedule);
+  $('saveSchedule').disabled = $('resetSchedule').disabled = !dirty;
+  return dirty;
+}
+
+function announceScheduleDraft() {
+  setPolicyFeedback('scheduleSaveState', updateScheduleButtons() ? 'Lịch có thay đổi chưa lưu.' : '');
+}
+
+function editSchedule(dayIndices, start, end, allow) {
+  for (const day of dayIndices) scheduleDraft.days[day].fill(allow, start, end);
+  renderSchedule();
+  announceScheduleDraft();
+}
+
+function fitScheduleView() {
+  $('scheduleView').value = scheduleMobile.matches ? $('scheduleView').dataset.today || '0' : '';
+  updateScheduleView();
+}
+
+$('scheduleView').onchange = updateScheduleView;
+scheduleMobile.addEventListener('change', fitScheduleView);
+fitScheduleView();
+$('copyDay').onclick = () => {
+  if ($('copyTo').value === $('copyFrom').value) {
+    setPolicyFeedback('scheduleSaveState', 'Chọn hai ngày khác nhau để sao chép.', 'danger');
+    return;
+  }
+  scheduleDraft.days[$('copyTo').value] = [...scheduleDraft.days[$('copyFrom').value]];
+  renderSchedule();
+  announceScheduleDraft();
+};
+for (const control of $('scheduleEdit').querySelectorAll('[data-range]')) control.onclick = () => {
+  const start = Number($('rangeFrom').value), end = Number($('rangeTo').value);
+  if (start >= end) {
+    setPolicyFeedback('scheduleSaveState', 'Giờ kết thúc phải sau giờ bắt đầu.', 'danger');
+    return;
+  }
+  const day = $('rangeDay').value;
+  editSchedule(day === '' ? [0, 1, 2, 3, 4, 5, 6] : [Number(day)], start, end, control.dataset.range === 'allow');
+};
+function applySchedulePreset(dayIndices, start, end) {
+  for (const day of dayIndices) scheduleDraft.days[day].fill(false).fill(true, start, end);
+  renderSchedule();
+  announceScheduleDraft();
+}
+$('school').onclick = () => applySchedulePreset([0, 1, 2, 3, 4], 14, 34);
+$('weekendPreset').onclick = () => applySchedulePreset([5, 6], 16, 40);
+$('clearSchedule').onclick = () => editSchedule([0, 1, 2, 3, 4, 5, 6], 0, 48, false);
+$('resetSchedule').onclick = () => {
+  scheduleDraft = structuredClone(savedSchedule);
+  renderSchedule();
+  setPolicyFeedback('scheduleSaveState', 'Đã khôi phục lịch đã lưu.');
+};
+$('saveSchedule').onclick = () => saveEditor('scheduleSaveState',
+  draft => { draft.schedule = structuredClone(scheduleDraft); }, () => {
+    savedSchedule = structuredClone(policy.schedule);
+    scheduleDraft = structuredClone(savedSchedule);
+    renderSchedule();
+  });
+
+function appDefaultAction() {
+  return policy.f2?.default_app_action || 'allow';
+}
+
+function ruleIcon(group) {
+  const tile = node('span');
+  tile.className = 'metric-icon rule-icon';
+  if (group) tile.dataset.group = group;
+  const namespace = 'http://www.w3.org/2000/svg';
+  const icon = document.createElementNS(namespace, 'svg');
+  icon.setAttribute('class', 'icon');
+  icon.setAttribute('aria-hidden', 'true');
+  const symbol = document.createElementNS(namespace, 'use');
+  symbol.setAttribute('href', group === 'games' ? '#icon-gamepad' :
+    group === 'education' ? '#icon-blocks' : '#icon-monitor');
+  icon.append(symbol);
+  tile.append(icon);
+  return tile;
+}
+
+function renderApps() {
+  const filter = $('appListFilter').value;
+  const rules = policy.application_rules.filter(rule => !filter || rule.action === filter);
+  $('appEmpty').hidden = rules.length > 0;
+  $('appEmpty').textContent = filter ? 'Danh sách này chưa có quy tắc.' : 'Chưa có quy tắc riêng cho ứng dụng.';
+  $('apps').replaceChildren(...rules.map(rule => {
+    const item = node('li');
+    item.className = 'rule-row';
+    const identity = node('div');
+    identity.className = 'rule-identity';
+    const info = node('div');
+    info.append(node('strong', rule.name));
+    if (rule.sha256) info.append(node('code', 'SHA-256 ' + rule.sha256.slice(0, 8) + '…' + rule.sha256.slice(-6)));
+    identity.append(ruleIcon(rule.group_id), info);
+
+    const details = node('div');
+    const badge = node('span');
+    badge.className = 'status-badge';
+    statusText(badge, actionName(rule.action), rule.action === 'allow' ? 'success' : 'danger');
+    const group = rule.group_id ? groupLabel(rule.group_id) : 'Không có nhóm';
+    const limit = policy.group_budgets.find(row => row.group_id === rule.group_id)?.daily_limit_sec;
+    const schedule = node('div', group + ' · ');
+    schedule.className = 'rule-detail';
+    if (rule.action === 'block') schedule.append('Bị chặn cả ngày');
+    else {
+      const link = node('a', 'Theo lịch chung của hồ sơ');
+      link.href = '#schedulePanel';
+      schedule.append(link);
+    }
+    const quota = node('div', limit == null ? 'Chỉ áp dụng hạn mức chung' : 'Hạn mức nhóm ' + clockDuration(limit) + '/ngày');
+    quota.className = 'rule-detail';
+    details.append(badge, schedule);
+    details.append(quota);
+    if (rule.reason) details.append(node('small', rule.reason));
+
+    const actions = node('div');
+    actions.className = 'rule-actions';
+    const target = rule.action === 'allow' ? 'block' : 'allow';
+    const toggle = button(actionName(target), () => {
+      return saveEditor('appSaveState', draft => {
+        draft.application_rules.find(row => row.id === rule.id).action = target;
+      }, renderApps).then(() => {
+        const row = $('apps').querySelector('[data-rule-id="' + rule.id + '"]');
+        (row?.querySelector('button') || $('addApp')).focus();
+      });
+    });
+    toggle.setAttribute('aria-label', actionName(target) + ' ' + rule.name);
+    const edit = button('Sửa', () => openAppDialog(rule, edit));
+    edit.setAttribute('aria-label', 'Sửa ' + rule.name);
+    const remove = button('Xóa', async () => {
+      if (await confirmAction('Xóa quy tắc ứng dụng?', 'Xóa quy tắc của ' + rule.name + '.', 'Xóa quy tắc', true)) {
+        await saveEditor('appSaveState', draft => {
+          draft.application_rules = draft.application_rules.filter(row => row.id !== rule.id);
+        }, renderApps);
+        $('addApp').focus();
+      }
+    });
+    remove.setAttribute('aria-label', 'Xóa ' + rule.name);
+    actions.append(toggle, edit, remove);
+    item.dataset.ruleId = rule.id;
+    item.append(identity, details, actions);
+    return item;
+  }));
+}
+
+function openAppDialog(rule, opener) {
+  appEditingId = rule?.id || crypto.randomUUID();
+  appDialogOpener = opener;
+  $('appDialogTitle').textContent = rule ? 'Chỉnh quy tắc ứng dụng' : 'Thêm quy tắc ứng dụng';
+  const groups = new Set([...quotaGroups, ...policy.group_budgets.map(row => row.group_id), rule?.group_id].filter(Boolean));
+  $('appGroup').replaceChildren(...options([['', 'Không có nhóm'], ...[...groups].map(group => [group, groupLabel(group)])]));
+  $('appGroup').value = rule?.group_id || '';
+  $('appName').value = rule?.name || '';
+  $('appHash').value = rule?.sha256 || '';
+  $('appReason').value = rule?.reason || '';
+  $('appAction').value = rule?.action || 'allow';
+  $('appName').setCustomValidity('');
+  setPolicyFeedback('appDialogState');
+  $('appDialog').showModal();
+}
+
+$('appListFilter').onchange = renderApps;
+$('addApp').onclick = () => openAppDialog(null, $('addApp'));
+$('cancelApp').onclick = () => $('appDialog').close();
+$('appDialog').addEventListener('cancel', event => { if (policySaving) event.preventDefault(); });
+$('appDialog').addEventListener('close', () => {
+  if (appDialogOpener?.isConnected) appDialogOpener.focus();
+});
+$('appName').oninput = () => $('appName').setCustomValidity('');
+$('appForm').onsubmit = event => {
+  event.preventDefault();
+  const name = $('appName').value.trim().toLowerCase();
+  const nameValid = /^[^\\/:*?"<>|\x00-\x1f]+\.exe$/i.test(name) && name.length <= 64;
+  $('appName').setCustomValidity(nameValid ? '' : 'Nhập tên tệp .exe, không nhập đường dẫn.');
+  if (!$('appForm').reportValidity()) return;
+  const rule = {id:appEditingId, name, sha256:$('appHash').value.toLowerCase() || null,
+    group_id:$('appGroup').value || null, action:$('appAction').value, reason:$('appReason').value.trim() || null};
+  saveEditor('appDialogState', draft => {
+    const existing = draft.application_rules.findIndex(row => row.id === rule.id);
+    const old = draft.application_rules[existing];
+    if (existing < 0 && draft.application_rules.length >= 200) throw Error('Đã đạt giới hạn 200 quy tắc ứng dụng.');
+    if ((!old || old.name !== name || old.sha256 !== rule.sha256) && draft.application_rules.some(row =>
+        row.id !== rule.id && (rule.sha256 ? row.sha256 === rule.sha256 : !row.sha256 && row.name === name))) {
+      throw Error('Tên tệp hoặc SHA-256 đã có quy tắc. Hãy sửa quy tắc hiện có.');
+    }
+    if (existing < 0) draft.application_rules.push(rule);
+    else draft.application_rules[existing] = rule;
+  }, () => {
+    $('appDialog').close();
+    const filter = $('appListFilter');
+    if (filter.value && filter.value !== rule.action) filter.value = rule.action;
+    renderApps();
+  }).then(() => {
+    if (!$('appDialog').open) {
+      const row = $('apps').querySelector('[data-rule-id="' + rule.id + '"]');
+      (row?.querySelector('button') || $('addApp')).focus();
+    }
+  });
+};
+
+$('appDefaultForm').onsubmit = event => {
+  event.preventDefault();
+  saveEditor('appSaveState', draft => {
+    draft.f2 = {...draft.f2, default_app_action:$('defaultAppAction').value};
+  }, () => {
+    $('defaultAppAction').value = appDefaultAction();
+  });
+};
+$('saveFilters').onclick = () => saveEditor('filterSaveState', draft => {
+  if (hasDomainFormInput()) throw Error('Thêm quy tắc đang nhập vào bản nháp hoặc bấm Hủy trước khi lưu.');
+  const lines = id => $(id).value.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+  draft.f2 = {...draft.f2, block_doh:$('blockDoh').checked,
+    doh_endpoints:lines('dohEndpoints'), verified_schools:lines('schools')};
+  draft.domain_rules = structuredClone(domainDraft);
+  draft.default_unknown_domain_action = $('unknownDomain').value;
+  draft.access = {...draft.access, category_filter_enabled:$('categoryFilterEnabled').checked,
+    category_actions:Object.fromEntries(webCategories.map(([key]) => [key, $('category-' + key).value]))};
+  draft.safesearch.providers = Object.keys(providers).filter(key => $(providers[key]).checked);
+  draft.safesearch.enabled = draft.safesearch.providers.length > 0;
+}, renderFilters);
+
+const webCategories = [
+  ['education', 'Học tập', 'layout-dashboard', 'allow'],
+  ['entertainment', 'Giải trí', 'monitor', 'timed'],
+  ['games', 'Trò chơi', 'gamepad', 'timed'],
+  ['social', 'Mạng xã hội', 'users-round', 'block'],
+  ['adult', 'Nội dung người lớn', 'shield', 'block'],
+  ['gambling', 'Cờ bạc', 'shield', 'block'],
+  ['violence', 'Bạo lực', 'shield', 'block'],
+  ['age_inappropriate', 'Nội dung khác không phù hợp lứa tuổi', 'shield', 'block'],
+];
+const presetChoices = [
+  ['strict', 'Chặt chẽ', 'Gợi ý 6–8 tuổi', '60 phút ngày thường, 90 phút cuối tuần. Ưu tiên ứng dụng và web học tập, chặn trò chơi.'],
+  ['balanced', 'Cân bằng', 'Gợi ý 9–11 tuổi', '2 giờ mỗi ngày. Giải trí theo lịch, lọc web theo danh mục và trò chơi vào cuối tuần.'],
+  ['relaxed', 'Nới lỏng', 'Gợi ý 12–14 tuổi', 'Mở lịch cả ngày, giới hạn thời gian theo thỏa thuận. Chặn danh mục độc hại và cùng xem báo cáo.'],
+];
+for (const id of ['newPresetOptions', 'editPresetOptions']) {
+  $(id).append(...presetChoices.map(([value, title, age, description]) => {
+    const label = node('label');
+    label.className = 'preset-option';
+    const choice = node('input');
+    choice.type = 'radio';
+    choice.name = id;
+    choice.value = value;
+    choice.defaultChecked = id === 'newPresetOptions' && value === 'balanced';
+    label.append(choice, node('strong', title), node('small', age), node('p', description));
+    return label;
+  }));
+}
+
+let editingDomainId = null;
+
+function hasDomainFormInput() {
+  return $('domainEditor').open && !!(editingDomainId || $('domainName').value.trim() || $('domainReason').value.trim());
+}
+
+function categoryAction(key) {
+  return policy.access?.category_actions[key] ?? webCategories.find(([id]) => id === key)[3];
+}
+
+function renderWebPolicy() {
+  const rows = [...webCategories, ['uncategorized', 'Chưa phân loại', 'globe']].map(([category, name, icon]) => {
+    const row = node('li');
+    row.className = 'feature-line';
+    const summary = node('div');
+    summary.className = 'feature-item';
+    const select = node('select');
+    const label = node('label', name);
+    if (category === 'uncategorized') {
+      select.id = 'unknownDomain';
+      select.append(new Option('Chặn', 'block_with_review'), new Option('Cho phép', 'allow'));
+      select.value = policy.default_unknown_domain_action;
+    } else {
+      select.id = 'category-' + category;
+      select.append(new Option('Chặn', 'block'), new Option('Theo lịch', 'timed'), new Option('Cho phép', 'allow'));
+      select.value = categoryAction(category);
+    }
+    label.htmlFor = select.id;
+    summary.append(featureIcon(icon, 'info'), label);
+    row.append(summary, select);
+    return row;
+  });
+  $('webPolicyCategories').replaceChildren(...rows);
+}
+
+$('categoryFilterEnabled').onchange = () => {
+  $('categoryRules').disabled = !$('categoryFilterEnabled').checked;
+};
+
+$('domainCategory').append(...webCategories.map(([key, label]) => new Option(label, key)));
+$('domainAction').onchange = () => {
+  $('domainCategoryField').hidden = $('domainAction').value !== 'category';
+};
+
+function resetDomainForm() {
+  editingDomainId = null;
+  $('domainForm').reset();
+  $('domainAction').onchange();
+  $('domainEditor').open = false;
+  $('domainEditorLabel').textContent = 'Thêm quy tắc';
+  $('addDomain').textContent = 'Thêm vào bản nháp';
+}
+
+function renderDomains() {
+  for (const [action, container] of [['allow', 'domainAllowlist'], ['block', 'domainBlocklist'],
+    ['category', 'domainClassifications']]) {
+    const rows = domainDraft.filter(rule => rule.action === action).map(rule => {
+      const row = node('li');
+      const summary = node('div');
+      summary.className = 'feature-line';
+      const status = action === 'category' ? webCategories.find(([key]) => key === rule.category)[1] : actionName(action);
+      summary.append(node('strong', rule.domain), badge(status, {allow:'success', block:'danger', category:'info'}[action]));
+      row.append(summary, node('small', rule.include_subdomains ? 'Gồm tên miền con' : 'Chỉ tên miền này'));
+      if (rule.reason) row.append(node('p', rule.reason));
+      const actions = node('div');
+      actions.className = 'feature-actions';
+      actions.append(button('Sửa', async () => {
+        editingDomainId = rule.id;
+        $('domainName').value = rule.domain;
+        $('domainAction').value = rule.action;
+        $('domainAction').onchange();
+        if (rule.action === 'category') $('domainCategory').value = rule.category;
+        $('domainReason').value = rule.reason || '';
+        $('domainChildren').checked = rule.include_subdomains;
+        $('domainEditorLabel').textContent = 'Sửa quy tắc';
+        $('addDomain').textContent = 'Cập nhật bản nháp';
+        $('domainEditor').open = true;
+        $('domainName').focus();
+      }), button('Xóa', async () => {
+        domainDraft = domainDraft.filter(entry => entry.id !== rule.id);
+        if (editingDomainId === rule.id) resetDomainForm();
+        renderDomains();
+        setPolicyFeedback('filterSaveState', 'Đã bỏ quy tắc khỏi bản nháp. Bấm Lưu bộ lọc để áp dụng.');
+        $('domainEditorLabel').focus();
+      }));
+      row.append(actions);
+      return row;
+    });
+    $(container).replaceChildren(...(rows.length ? rows : [node('li', 'Chưa có tên miền.')]));
+  }
+}
+
+function renderFilters() {
+  const filters = policy.f2 || {};
+  renderWebPolicy();
+  $('categoryFilterEnabled').checked = policy.access?.category_filter_enabled ?? true;
+  $('categoryFilterEnabled').onchange();
+  $('blockDoh').checked = filters.block_doh ?? true;
+  $('dohEndpoints').value = (filters.doh_endpoints || []).join('\n');
+  $('schools').value = (filters.verified_schools || []).join('\n');
+  for (const [provider, id] of Object.entries(providers)) {
+    $(id).checked = policy.safesearch.enabled && policy.safesearch.providers.includes(provider);
+  }
+  const exceptions = policy.permanent_exceptions.filter(rule => rule.kind === 'domain');
+  $('safetyExceptions').replaceChildren(...exceptions.map(rule => node('li', rule.subject + ' · ' + rule.source)));
+  $('safetyExceptions').hidden = !exceptions.length;
+  resetDomainForm();
+  domainDraft = structuredClone(policy.domain_rules);
+  renderDomains();
+}
+
+function normalizedDomain(value) {
+  const invalid = 'Nhập tên miền hợp lệ, ví dụ example.org.';
+  const input = value.trim().replace(/\.$/, '');
+  if (!input || /[\s/:?#@%\\]/.test(input)) throw Error(invalid);
+  let domain;
+  try {
+    domain = new URL('https://' + input).hostname;
+  } catch {
+    throw Error(invalid);
+  }
+  const labels = domain.split('.');
+  if (domain.length > 253 || labels.length < 2 || /^\d+$/.test(labels.at(-1)) ||
+      labels.some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) throw Error(invalid);
+  return domain;
+}
+
+$('cancelDomain').onclick = () => {
+  resetDomainForm();
+  $('domainEditorLabel').focus();
+};
+$('domainForm').onsubmit = event => {
+  event.preventDefault();
+  if (policySaving) return;
+  try {
+    const domain = normalizedDomain($('domainName').value);
+    const existing = domainDraft.find(rule => rule.domain === domain);
+    if (editingDomainId && existing && editingDomainId !== existing.id) throw Error('Tên miền đã có trong bản nháp.');
+    const rule = editingDomainId ? domainDraft.find(row => row.id === editingDomainId) : existing;
+    const values = {
+      domain, action:$('domainAction').value, include_subdomains:$('domainChildren').checked,
+      reason:$('domainReason').value.trim() || null,
+    };
+    values.category = values.action === 'category' ? $('domainCategory').value :
+      rule?.action === 'category' ? 'uncategorized' : rule?.category || 'uncategorized';
+    if (rule) Object.assign(rule, values);
+    else domainDraft.push({id:crypto.randomUUID(), ...values});
+    renderDomains();
+    resetDomainForm();
+    setPolicyFeedback('filterSaveState', 'Đã cập nhật bản nháp. Bấm Lưu bộ lọc để áp dụng.');
+    $('domainEditorLabel').focus();
+  } catch (error) {
+    setPolicyFeedback('filterSaveState', error.message, 'danger');
+    $('domainName').focus();
+  }
+};

@@ -61,8 +61,9 @@ def verify_envelope(envelope, key, *, device_id, child_id, credential_epoch, key
             return False
         validated = PolicyEnvelope.model_validate(envelope)
         normalized = validated.model_dump(mode="json")
-        if "f2" not in payload:
-            normalized["payload"].pop("f2")
+        for field in ("f2", "access"):
+            if field not in payload:
+                normalized["payload"].pop(field)
         if normalized != envelope:
             return False
         return trusted_now is None or validated.payload.effective_at <= utc_text(trusted_now)
@@ -93,10 +94,50 @@ def default_draft(child):
     )
 
 
-def build_payload(draft, child_id, policy_id, version, now, actor, previous=None):
+def apply_preset(draft, preset):
+    """Apply the preset defaults while keeping independently configured rules."""
+    minutes = {"strict": (60, 90), "balanced": (120, 120), "relaxed": (None, None)}
+    weekday, weekend = minutes[preset]
+    draft["quota"] = {"weekday_sec": None if weekday is None else 60 * weekday,
+                      "weekend_sec": None if weekend is None else 60 * weekend}
+    draft["access"] = {
+        "preset": preset,
+        "category_filter_enabled": True,
+        "category_actions": {
+            "education": "allow",
+            "entertainment": {"strict": "block", "balanced": "timed", "relaxed": "allow"}[preset],
+            "games": {"strict": "block", "balanced": "timed", "relaxed": "allow"}[preset],
+            "social": {"strict": "block", "balanced": "timed", "relaxed": "allow"}[preset],
+        },
+    }
+    draft["f2"] = (draft.get("f2") or {}) | {
+        "default_app_action": "block" if preset == "strict" else "allow",
+    }
+    draft["default_unknown_domain_action"] = "allow" if preset == "relaxed" else "block_with_review"
+    if preset == "relaxed":
+        draft["schedule"] = {"days": [[True] * 48 for _ in range(7)]}
+        draft["group_budgets"] = []
+    return PolicyDraft.model_validate(draft)
+
+
+def draft_from_payload(payload):
+    draft = {field: payload[field] for field in PolicyDraft.model_fields if field in payload}
+    for field in ("application_rules", "domain_rules"):
+        draft[field] = [{name: value for name, value in rule.items() if name != "actor"}
+                        for rule in draft[field]]
+    return draft
+
+
+def policy_document(draft):
     payload = draft.model_dump(mode="json")
-    if payload["f2"] is None:
-        del payload["f2"]
+    for field in ("f2", "access"):
+        if payload[field] is None:
+            del payload[field]
+    return payload
+
+
+def build_payload(draft, child_id, policy_id, version, now, actor, previous=None):
+    payload = policy_document(draft)
     for field, keys in (
         ("application_rules", ("id",)),
         ("domain_rules", ("id", "domain")),

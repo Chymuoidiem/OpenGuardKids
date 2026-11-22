@@ -1,5 +1,17 @@
 # Tiến độ OpenGuard Kids
 
+## Task UI-4 · Lọc website, báo cáo, yêu cầu và thưởng giờ (22/11/2026)
+
+- Nâng cấp bốn màn hình phụ huynh trên API hiện hành. Lọc web lưu chính sách F2. Báo cáo dùng sổ quota F1 cho thời lượng, đếm truy vấn DNS theo tên miền và xuất CSV cho tuần đang xem. Duyệt yêu cầu và nhiệm vụ đọc kết quả giao dịch thưởng F1.
+- API còn thiếu xin mở ứng dụng và tín hiệu trạng thái DNS Proxy trực tiếp. Kết quả trình duyệt, hồi quy và hạng mục Windows chưa nghiệm thu được ghi trong tiến độ UI. [Chi tiết UI-4](UI_PROGRESS.md#ui-4--lọc-website-báo-cáo-yêu-cầu-và-thưởng-giờ)
+
+## Task UI-3 · Tổng quan, thời gian, lịch tuần và ứng dụng (22/11/2026)
+
+- Nâng cấp ba màn hình phụ huynh từ design system UI-2. Tổng quan đọc dữ liệu thật theo hồ sơ. Thời gian có quota, giờ thưởng và lịch 7×48. Ứng dụng có quản lý allowlist/blocklist, quy tắc theo tên tệp hoặc SHA-256, quota học tập và trò chơi.
+- Lưu qua API policy hiện có với CSRF, ETag và khóa idempotency. Trạng thái Agent dựa trên dữ liệu máy chủ. Backend, Agent và cơ chế điều phối F1 giữ nguyên.
+- Playwright đạt các luồng dashboard, quyền child-view, ghi policy, lỗi validation, trạng thái tải/lỗi, tranh chấp phiên bản và retry. Ba màn hình đạt kiểm tra responsive ở năm kích thước từ 320 đến 1440 px. Pytest trên Bright đạt **35 ca liên quan** và **5 ca trong lượt smoke riêng**. **Hồi quy F1 đạt 30/30 ca trong 274,54 giây**.
+- Phạm vi tiếp theo là UI-4. Nghiệm thu Windows Agent trên thiết bị thật theo checklist hiện có. [Chi tiết UI-3](UI_PROGRESS.md#ui-3--tổng-quan-thời-gian-lịch-tuần-và-ứng-dụng) · [Checklist Windows](WINDOWS_E2E_CHECKLIST.md)
+
 ## Task 6 — Tổng kiểm tra, sửa lỗi và hoàn thiện (2026-11-14)
 
 **Kết luận: IMPLEMENTATION COMPLETE – WINDOWS E2E BLOCKED.** Không có bài Windows E2E nào được chạy; không có tiêu chí nào cần Windows thật được đánh dấu PASS.
@@ -305,3 +317,9 @@ A dừng ở 42% sau reboot và B dừng ở 23%. Đĩa không có lần ghi m�
 Đã tắt A bằng `shutdown /s /t 0` từ console guest và giữ đĩa cũ trong snapshot `stalled-unattended-preserved`. Lần cài tiếp theo dùng ISO Microsoft gốc, chỉ gắn đĩa mới `OGK-F1-A-manual.vdi` 80 GiB và tạm ngắt NIC ảo A. Đã qua kiểm tra phần cứng, chọn đĩa chưa phân vùng duy nhất và bắt đầu cài thủ công. B giữ nguyên cấu hình và đĩa. SHA-256 ISO khớp bản đã ghi, kích thước 8.225.329.152 byte. Backend host loopback vẫn HTTP 200.
 
 **E2E BLOCKED** trong lúc chờ Windows guest sử dụng được. Chưa có SCM/Tray, log WTS, sai số khóa thực hay bài một giờ. 48 hash mã/test còn khớp và giữ kết quả regression 56 PASS / 0 FAIL / 0 SKIPPED. [Bằng chứng khôi phục](evidence/f1-vm-recovery.json), [điểm tiếp tục](F1_TIME_QUOTA.md#tiếp-tục-từ-lần-cài-thủ-công-vm-a).
+
+## Cập nhật mức kiểm soát và báo cáo (2026-11-22)
+
+Đã cập nhật dashboard, API sửa hồ sơ/chính sách và báo cáo, cùng logic lọc ứng dụng/DNS của Agent. Ba danh mục nhạy cảm có dữ liệu thử bằng tên miền dành riêng. Đã kiểm tra API, chữ ký chính sách, luồng dashboard và bố cục báo cáo trong Chrome với dữ liệu giả. Tiếp tục nghiệm thu trên Windows guest với Agent cùng bản. [Kết quả giao diện](UI_PROGRESS.md#mức-kiểm-soát-danh-mục-và-báo-cáo) · [Quyết định](DECISIONS.md#mức-kiểm-soát-và-báo-cáo-2026-11-22)
+
+Toàn bộ bộ kiểm thử trên Bright đạt **174 ca** trong 347,56 giây. Có 60 cảnh báo định dạng khi xuất JUnit cho các thuộc tính của bộ F2.

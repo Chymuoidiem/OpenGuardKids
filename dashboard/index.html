@@ -1,105 +1,1385 @@
 <!doctype html>
-<html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="icon" href="data:,">
-<title>OpenGuard Kids</title>
-<style>
-:root{font:16px system-ui,sans-serif;color:#18342e;background:#f4f7f4}body{max-width:1100px;margin:auto;padding:24px}h1{font-size:28px}h2{font-size:20px;margin-top:0}section{background:white;padding:22px;border:1px solid #d9e4df;border-radius:12px;margin:18px 0}label{display:inline-flex;flex-direction:column;gap:6px;margin:6px 16px 12px 0}input,select,textarea,button{font:inherit;padding:9px;border:1px solid #9db6ac;border-radius:6px}button{background:#16634f;color:white;cursor:pointer;margin:4px}button.secondary{background:white;color:#184f40}button:disabled{opacity:.5;cursor:wait}small,.hint{color:#4b675c}#status{position:sticky;top:0;background:#e1f1e8;padding:12px;z-index:2;white-space:pre-wrap}.scroll{overflow:auto}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:9px;border-bottom:1px solid #d9e4df}.schedule{min-width:1100px}.schedule td,.schedule th{padding:3px}.schedule input{width:16px;height:22px;accent-color:#16634f;cursor:pointer}.schedule th:first-child{position:sticky;left:0;background:white;min-width:65px}.row{display:flex;flex-wrap:wrap;align-items:end;gap:8px}.task{padding:12px 0;border-top:1px solid #d9e4df}pre{white-space:pre-wrap;font:inherit}.hidden{display:none}@media(max-width:600px){body{padding:12px}section{padding:14px}label{width:100%;margin-right:0}button{min-height:44px}}
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>OpenGuard Kids · Người Bạn Đồng Hành</title>
+  <style>
+:root {
+  color-scheme: light;
+  --canvas: #f8f9fc;
+  --surface: #fff;
+  --ink: #293042;
+  --muted: #606a7d;
+  --primary: #756c9e;
+  --primary-strong: #625781;
+  --primary-light: #eceaf5;
+  --header: #3c344f;
+  --on-header: #f0edf8;
+  --secondary: #e9a675;
+  --peach: #fff0e5;
+  --peach-ink: #754522;
+  --success: #5e9f7d;
+  --success-bg: #e7f4ec;
+  --success-ink: #2d6548;
+  --warning: #d79446;
+  --warning-bg: #fff4dc;
+  --warning-ink: #764514;
+  --danger: #c96f6f;
+  --danger-bg: #fcebec;
+  --danger-ink: #913e47;
+  --border: #e7e9f0;
+  --control-border: #858498;
+  --radius: 16px;
+  --shadow: 0 3px 12px rgb(41 48 66 / 5%);
+  --gutter: clamp(12px, 2.3vw, 32px);
+  --touch: 44px;
+  font: 16px/1.5 "Be Vietnam Pro", Inter, system-ui, "Segoe UI", sans-serif;
+  color: var(--ink);
+  background: var(--canvas);
+}
 
-nav{display:flex;gap:12px;flex-wrap:wrap;padding:10px 0}a{color:#125e49}a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #b76211;outline-offset:3px}
-.numbers,.report-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:14px}.numbers div{padding:12px;background:#eef7f1;border-radius:8px}.numbers dd{margin:4px 0 0;font-size:1.25em;font-weight:650}
-.chart{padding:0;list-style:none}.chart li{display:grid;grid-template-columns:4em minmax(45px,1fr) minmax(75px,auto);gap:8px;align-items:center;margin:8px 0}.chart meter{width:100%;height:18px}
-#childMode{font-size:1.12rem}#childMode h1{font-size:clamp(1.5rem,6vw,2.2rem)}#childMode button{min-height:44px}dialog{max-width:min(360px,85vw);border:1px solid #9db6ac;border-radius:12px;padding:24px}
-details{margin:12px 0}summary{cursor:pointer}pre,li{overflow-wrap:anywhere}#totpQr{display:block;width:min(100%,210px);height:auto}#pairCode{font-weight:650}
-</style>
-<header id="parentTitle"><p>OpenGuard Kids</p><h1>Bảng điều khiển phụ huynh</h1><p>Ngân sách dùng chung trên các thiết bị. Thời gian sử dụng đồng thời được cộng dồn.</p></header>
-<div id="status" role="status" aria-live="polite">Đăng nhập để quản lý thời gian.</div>
-<section id="loginPanel"><h2>Đăng nhập phụ huynh</h2><form id="loginForm"><label>Tài khoản<input id="login" required autocomplete="username"></label><label>Mật khẩu<input id="password" type="password" required autocomplete="current-password"></label><label>Mã TOTP (nếu bật)<input id="otp" inputmode="numeric" maxlength="6"></label><label>Mã khôi phục (thay cho TOTP)<input id="recoveryCode" autocomplete="one-time-code"></label><button>Đăng nhập</button></form></section>
-<main id="main" class="hidden">
-<nav aria-label="Đi tới chức năng"><a href="#profiles">Hồ sơ</a><a href="#devices">Thiết bị</a><a href="#reports">Báo cáo</a><a href="#controls">Thời gian và bộ lọc</a><a href="#requests">Yêu cầu</a><a href="#tasksPanel">Nhiệm vụ</a><a href="#changes">Lịch sử</a><a href="#security">Bảo mật</a><a href="#privacy">Quyền riêng tư</a><button id="logout" class="secondary">Đăng xuất</button></nav>
-<section id="profiles"><h2>Hồ sơ trẻ</h2><form id="createProfile"><label>Biệt danh<input id="newNickname" maxlength="64" required></label><button>Tạo hồ sơ</button></form></section>
-<div id="scopedPanels">
-<section><div class="row"><label>Hồ sơ<select id="child"></select></label><button id="reload" class="secondary">Tải lại dữ liệu</button><button id="startChildView" class="secondary">Mở chế độ xem của trẻ</button></div><div id="balances" class="scroll"></div><div id="reservations" class="hint"></div></section>
-<section id="devices"><h2>Thiết bị và đồng bộ</h2><div id="deviceStatus"></div>
-<form id="pairForm"><label><span><input type="checkbox" required> Tôi đồng ý ghép đôi thiết bị của trẻ và ghi nhận hoạt động theo <a href="/privacy">chính sách quyền riêng tư</a>.</span></label><button>Tạo mã ghép đôi</button></form><p id="pairCode" role="status"></p></section>
-<div id="parentReportSlot"></div>
-<section id="controls"><h2>Hạn mức và khoảng lưu bài</h2><label>Ngày thường (phút, để trống = không giới hạn)<input id="weekday" type="number" min="0" max="1440" step="0.0166666667"></label><label>Cuối tuần (phút)<input id="weekend" type="number" min="0" max="1440" step="0.0166666667"></label><label>Ân hạn<select id="grace"><option value="within_quota">60 giây cuối trong quota · mặc định</option><option value="after_quota">Thêm 60 giây sau quota</option><option value="disabled">Không có ân hạn</option></select></label><p class="hint">Cảnh báo còn 10, 5 và 1 phút. Với mặc định, quota 3 phút có hạn khóa ở giây 180. Hết lịch luôn áp dụng ngay.</p></section>
-<section><h2>Lịch tuần · mỗi ô 30 phút</h2><p class="hint">Ô chọn là được phép. Thứ Hai là hàng đầu tiên. Múi giờ: <span id="timezone"></span>.</p><div class="row"><label>Sao chép từ<select id="copyFrom"></select></label><label>Sang<select id="copyTo"></select></label><button id="copyDay" class="secondary">Sao chép ngày</button><button id="school" class="secondary">Giờ học 07:00–17:00 ngày thường</button><button id="weekendPreset" class="secondary">Cuối tuần 08:00–20:00</button><button id="clearSchedule" class="secondary">Khóa tất cả</button></div><div class="scroll"><table id="schedule" class="schedule"></table></div></section>
-<section><h2>Ngân sách nhóm ứng dụng</h2><p class="hint">Học tập không giới hạn nhóm vẫn trừ quota chung. Hết ngân sách trò chơi chỉ chặn nhóm đó.</p><label>Học tập (phút, để trống = không giới hạn)<input id="education" type="number" min="0" max="1440"></label><label>Trò chơi (phút)<input id="games" type="number" min="0" max="1440"></label><div class="row"><label>Tên ứng dụng<input id="appName" placeholder="game.exe" maxlength="64"></label><label>Nhóm<select id="appGroup"><option value="games">Trò chơi</option><option value="education">Học tập</option><option value="">Không có nhóm</option></select></label><label>Hành động<select id="appAction"><option value="allow">Cho phép</option><option value="block">Chặn</option></select></label><label>SHA-256 (tùy chọn)<input id="appHash" maxlength="64"></label><button id="addApp" class="secondary">Thêm hoặc cập nhật quy tắc</button></div><div id="apps"></div><button id="savePolicy">Lưu quota, lịch và nhóm</button></section>
-<section><h2>Bộ lọc ứng dụng và website</h2>
-<label>Ứng dụng chưa có quy tắc<select id="unknownApp"><option value="allow">Cho phép</option><option value="block">Chặn</option></select></label>
-<label>Website chưa phân loại<select id="unknownDomain"><option value="block_with_review">Chặn và cho phép gửi yêu cầu</option><option value="allow">Cho phép</option></select></label>
-<div class="row"><label><span><input type="checkbox" id="blockDoh"> Chặn điểm cuối DoH phổ biến</span></label>
-<label><span><input type="checkbox" id="safeGoogle"> Google SafeSearch</span></label>
-<label><span><input type="checkbox" id="safeBing"> Bing Strict</span></label>
-<label><span><input type="checkbox" id="safeYouTube"> YouTube Restricted</span></label></div>
-<label>Tên miền DoH bổ sung (mỗi dòng một tên miền)<textarea id="dohEndpoints"></textarea></label>
-<label>Cổng trường học đã xác minh (mỗi dòng một tên miền)<textarea id="schools"></textarea></label>
-<p class="hint">Đối chiếu tên miền cổng trường với thông báo chính thức của trường trước khi nhập. Cổng đã xác minh và tài nguyên khẩn cấp được miễn lọc.</p>
-<div class="row"><label>Tên miền<input id="domainName" placeholder="example.com" maxlength="253"></label>
-<label>Hành động<select id="domainAction"><option value="block">Chặn</option><option value="allow">Cho phép</option></select></label>
-<label>Giải thích cho trẻ<input id="domainReason" maxlength="160"></label>
-<label><span><input type="checkbox" id="domainChildren" checked> Áp dụng cả tên miền con</span></label>
-<button id="addDomain" class="secondary">Thêm hoặc cập nhật quy tắc</button></div><div id="domains"></div>
-<button id="saveFilters">Lưu bộ lọc cùng quy tắc thời gian</button></section>
-<section id="requests"><h2>Yêu cầu của con</h2><div id="childRequests"></div></section>
-<section><h2>Ngân sách offline riêng cho thiết bị</h2><p class="hint">Khoản cấp được giữ chỗ từ quota chung. Mất mạng hoặc lease hết hạn chưa đối soát không tự hoàn khoản này. Có thể chuẩn bị cho hôm nay và hai ngày tiếp theo.</p><form id="offlineForm"><label>Thiết bị<select id="device"></select></label><label>Ngày<input id="offlineDay" type="date" required></label><label>Số phút<input id="offlineMinutes" type="number" min="1" max="1440" required value="10"></label><label>Phạm vi<select id="offlineGroup"><option value="">Ứng dụng không có nhóm</option><option value="education">Học tập + quota chung</option><option value="games">Trò chơi + quota chung</option></select></label><button>Cấp ngân sách offline</button></form></section>
-<section><h2>Tạm dừng giới hạn</h2><p>Áp dụng cho tất cả thiết bị của hồ sơ trong 2 giờ; không trừ quota hay ghi hoạt động. Lệnh Khóa ngay vẫn có ưu tiên.</p><button id="pause">Tạm dừng 2 giờ</button><button id="resume" class="secondary">Hủy tạm dừng</button><p id="pauseResult"></p></section>
-<section id="tasksPanel"><h2>Nhiệm vụ và giờ thưởng</h2><form id="taskForm"><label>Tên nhiệm vụ<input id="taskTitle" maxlength="80" required></label><label>Mô tả<textarea id="taskDescription" maxlength="400"></textarea></label><label>Thưởng (phút)<input id="taskMinutes" type="number" min="1" max="1440" required value="15"></label><label>Hạn hoàn thành<input id="taskDeadline" type="datetime-local" required></label><button>Giao nhiệm vụ</button></form><p class="hint">Trẻ gửi hoàn thành qua Tray. Mỗi nhiệm vụ chỉ được thưởng một lần, vào ngày duyệt; không bỏ qua lịch hay quota trò chơi.</p><div id="tasks"></div></section>
-<section id="changes"><h2>Lịch sử thay đổi</h2><div id="auditLog"></div></section>
+*, *::before, *::after { box-sizing: border-box; }
+[hidden], .hidden { display: none !important; }
+body { margin: 0; overflow-wrap: anywhere; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: clamp(1.65rem, 3vw, 2.15rem); line-height: 1.18; letter-spacing: -.025em; }
+h2 { font-size: 1.18rem; line-height: 1.3; }
+h3 { font-size: 1rem; line-height: 1.4; }
+p + p, h2 + p, h3 + p { margin-block-start: 8px; }
+a { color: var(--primary-strong); text-underline-offset: .18em; }
+:focus-visible { outline: 3px solid var(--primary-strong); outline-offset: 3px; }
+svg.icon { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor;
+  stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.visually-hidden, .skip-link:not(:focus) { position: absolute; width: 1px; height: 1px;
+  padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip-link:focus { position: fixed; inset: 8px auto auto 8px; z-index: 10;
+  padding: 10px 14px; border-radius: 8px; background: var(--surface); }
+
+button, input, select, textarea { font: inherit; color: inherit; max-width: 100%; }
+button, input:not([type=checkbox], [type=radio]), select, textarea {
+  min-height: var(--touch); border: 1px solid var(--control-border); border-radius: 9px;
+  padding: 8px 12px; background: var(--surface);
+}
+button, .action-link { display: inline-flex; align-items: center; justify-content: center;
+  gap: 8px; text-align: center; cursor: pointer; font-weight: 650; }
+button { background: var(--primary-strong); color: var(--surface); border-color: transparent; }
+button:hover { background: var(--header); }
+button.secondary, .action-link { color: var(--primary-strong); background: var(--surface); border-color: var(--control-border); }
+button.secondary:hover, .action-link:hover { background: var(--primary-light); }
+button.danger { background: var(--danger-ink); }
+button.danger:hover { background: #722e36; }
+button:disabled, select:disabled { opacity: .65; cursor: default; }
+.action-link { min-height: var(--touch); padding: 8px 0; }
+label { display: inline-flex; flex-direction: column; gap: 5px; margin: 6px 12px 10px 0; max-width: 100%; }
+input[type=checkbox], input[type=radio] { accent-color: var(--primary-strong); }
+fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+legend { margin-block-end: 4px; }
+textarea { resize: vertical; }
+small, .hint { color: var(--muted); }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.row > label { min-width: 0; }
+section, .card, .sidebar-panel { min-width: 0; padding: clamp(14px, 2vw, 24px);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+main { min-width: 0; }
+main section + section, .data-view > section + section { margin-block-start: 16px; }
+main section > :is(form, .row, .scroll, .hint, .task) { margin-block-start: 10px; }
+main section > button, .task > button { margin: 8px 6px 0 0; }
+
+.app-shell { max-width: 1512px; margin-inline: auto; padding: var(--gutter); }
+.app-header { display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: clamp(14px, 2vw, 24px); background: var(--header); color: var(--surface);
+  border-radius: calc(var(--radius) + 4px); }
+.app-header :focus-visible { outline-color: var(--surface); }
+.brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.brand-mark, .avatar, .metric-icon { display: grid; place-items: center; flex: none;
+  width: 44px; height: 44px; border-radius: 13px; background: var(--primary-light); color: var(--primary-strong); }
+.brand-mark { background: var(--peach); color: var(--peach-ink); }
+.brand-mark .icon { width: 25px; height: 25px; }
+.brand-name { color: #e1daef; font-size: .8125rem; font-weight: 650; }
+.brand-title { font-size: clamp(1.05rem, 2.1vw, 1.5rem); line-height: 1.25; font-weight: 750; }
+.tagline { color: var(--on-header); font-size: .875rem; margin-block-start: 4px; }
+.header-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.header-actions :is(button, summary) { margin: 0; }
+.header-actions .icon-button { display: flex; align-items: center; justify-content: center; gap: 7px;
+  min-width: var(--touch); min-height: var(--touch); padding: 7px 10px; border-radius: 10px;
+  border: 1px solid #8d829e; color: var(--surface); background: #4e455f; }
+.header-actions .icon-button:hover, .header-actions details[open] .icon-button { background: #635872; }
+.header-actions details { position: relative; margin: 0; }
+.header-actions summary, .login-options > summary { list-style: none; }
+#notifications summary { position: relative; }
+summary::-webkit-details-marker { display: none; }
+.header-popover { position: absolute; z-index: 5; inset: calc(100% + 8px) 0 auto auto;
+  width: min(260px, calc(100vw - 32px)); padding: 12px; display: grid; gap: 6px;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--border);
+  border-radius: var(--radius); box-shadow: 0 8px 28px rgb(41 48 66 / 16%); }
+.header-popover :focus-visible { outline-color: var(--primary-strong); }
+.header-popover :is(a, button) { justify-content: flex-start; text-align: start; }
+.notification-count { position: absolute; inset: -6px -5px auto auto; pointer-events: none; }
+.status-badge { display: inline-flex; gap: 6px; align-items: center; width: fit-content;
+  padding: 4px 9px; border-radius: 999px; background: var(--primary-light); color: var(--primary-strong);
+  font-size: .8125rem; font-weight: 700; line-height: 1.35; }
+.status-badge[data-tone=success] { background: var(--success-bg); color: var(--success-ink); }
+.status-badge[data-tone=warning] { background: var(--warning-bg); color: var(--warning-ink); }
+.status-badge[data-tone=danger] { background: var(--danger-bg); color: var(--danger-ink); }
+.status-badge[data-tone=info] { background: var(--primary-light); color: var(--primary-strong); }
+.status-dot { inline-size: 8px; block-size: 8px; border-radius: 50%; flex: none; background: currentColor; }
+
+.parent-layout { display: grid; grid-template-columns: clamp(218px, 18vw, 248px) minmax(0, 1fr);
+  gap: var(--gutter); align-items: start; margin-block-start: var(--gutter); }
+.sidebar-panel { position: sticky; inset-block-start: 12px; max-height: calc(100dvh - 24px);
+  overflow-y: auto; padding: 12px; scrollbar-width: thin; }
+.sidebar-head { display: flex; align-items: center; gap: 10px; margin: 3px 4px 12px; }
+.sidebar-head p { font-weight: 750; }
+.sidebar-head small { font-size: .8125rem; }
+.sidebar-nav { display: grid; gap: 10px; }
+.nav-group { border-block-start: 1px solid var(--border); padding-block-start: 6px; }
+.nav-group-label { padding: 4px 9px; margin: 0; color: var(--muted); font-size: .8125rem; font-weight: 700; }
+.nav-item { display: flex; align-items: center; gap: 10px; min-height: var(--touch); padding: 7px 9px;
+  border-radius: 9px; color: var(--ink); font-size: .875rem; font-weight: 600; text-decoration: none; }
+.nav-item .icon { color: var(--primary-strong); }
+.nav-group:nth-child(2) .icon { color: var(--success-ink); }
+.nav-group:nth-child(3) .icon { color: var(--peach-ink); }
+.nav-item:hover { background: var(--primary-light); }
+.nav-item[aria-current] { color: var(--surface); background: var(--primary-strong); }
+.nav-item[aria-current] .icon { color: inherit; }
+.nav-item .status-badge { margin-inline-start: auto; }
+.mobile-toolbar, .drawer-close { display: none; }
+.sidebar-panel::backdrop { background: rgb(41 34 54 / 56%); }
+
+.profile-bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end;
+  justify-content: space-between; margin-block-end: 16px; }
+.profile-bar label { margin: 0; flex: 0 1 270px; font-size: .875rem; }
+.profile-bar select { width: 100%; font-weight: 650; }
+.page-heading { margin-block-end: 18px; }
+.page-heading > .hint { margin-block-start: 6px; }
+.overview-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.metric-card { display: grid; align-content: start; gap: 9px; }
+.metric-heading { display: flex; align-items: center; gap: 9px; }
+#overview .metric-heading { min-height: 2.6em; }
+#overview .metric-card .action-link { justify-self: start; background: transparent; }
+.metric-icon { width: 36px; height: 36px; border-radius: 10px; }
+#overview .metric-card:nth-child(1) { background: var(--primary-light); }
+#overview .metric-card:nth-child(2) { background: var(--success-bg); }
+#overview .metric-card:nth-child(3) { background: var(--peach); }
+#overview .metric-card:nth-child(4) { background: var(--warning-bg); }
+.metric-card:nth-child(2) .metric-icon, .rule-icon[data-group=education] {
+  background: var(--success-bg); color: var(--success-ink);
+}
+#overview .metric-icon { background: var(--surface); }
+.metric-card:nth-child(3) .metric-icon, .rule-icon[data-group=games] {
+  background: var(--peach); color: var(--peach-ink);
+}
+#overview .metric-card:nth-child(4) .metric-icon { color: var(--warning-ink); }
+.metric-value { font-size: clamp(1.25rem, 2.3vw, 1.85rem); line-height: 1.2; font-weight: 750;
+  letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.metric-note { font-size: .875rem; color: var(--muted); }
+.progress-bar { appearance: none; border: 0; width: 100%; height: 9px;
+  background: var(--primary-light); border-radius: 999px; overflow: hidden; }
+.progress-bar::-webkit-progress-bar { background: var(--primary-light); }
+.progress-bar::-webkit-progress-value { background: var(--primary-strong); border-radius: 999px; }
+.progress-bar::-moz-progress-bar { background: var(--primary-strong); border-radius: 999px; }
+.overview-details { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 12px; margin-block-start: 12px; }
+.overview-details .card { margin: 0; }
+.overview-details .action-link { margin-block-start: 4px; }
+.overview-facts, .policy-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.overview-facts { margin-block-start: 10px; }
+.policy-meta { margin-block-end: 14px; }
+.rule-detail { color: var(--muted); }
+.policy-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr));
+  gap: 10px; margin: 12px 0 0; }
+.policy-stats > div { padding: 10px 12px; border-radius: 10px; background: var(--canvas); }
+.policy-stats dt { color: var(--muted); font-size: .875rem; }
+.policy-stats dd { margin: 3px 0 0; font-weight: 750; }
+.policy-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 8px 14px; align-items: start; }
+.policy-inputs > label { width: 100%; margin-inline-end: 0; }
+#filterEdit > .row { margin-block-start: 10px; }
+#saveFilters { margin-block-start: 8px; }
+.policy-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-block-start: 14px; }
+#applicationPanel > .policy-actions { justify-content: space-between; }
+.policy-state { color: var(--muted); }
+.policy-state[data-tone=danger] { color: var(--danger-ink); }
+.rule-list { list-style: none; padding: 0; margin: 12px 0 0; }
+.rule-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: center; gap: 10px 16px; padding: 13px 0; border-block-start: 1px solid var(--border); }
+.rule-identity { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.rule-identity code, .rule-detail { display: block; font-size: .8125rem; }
+.rule-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+#appDialog { max-height: calc(100dvh - 32px); overflow: auto; }
+#appDialog label { width: 100%; }
+#appDialog .row { align-items: start; }
+@media (max-width: 1240px) {
+  .overview-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rule-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .rule-actions { grid-column: 1 / -1; }
+}
+@media (max-width: 540px) {
+  .rule-row { grid-template-columns: minmax(0, 1fr); }
+}
+.overview-details h2 { margin-block-end: 8px; }
+.overview-list { margin-block: 8px; padding-inline-start: 20px; font-variant-numeric: tabular-nums; }
+.overview-list li + li { margin-block-start: 6px; }
+.device-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.week-chart { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px;
+  margin: 12px 0 0; padding: 0; list-style: none; text-align: center; }
+.week-chart li { display: grid; grid-template-rows: auto 94px auto; gap: 5px; align-items: end;
+  font-variant-numeric: tabular-nums; font-size: .75rem; }
+.week-chart .progress-bar { justify-self: center; width: min(100%, 25px); height: 100%;
+  writing-mode: vertical-lr; direction: rtl; border-radius: 9px; }
+.week-chart .today { font-weight: 750; color: var(--primary-strong); }
+.week-chart .today .progress-bar::-webkit-progress-value { background: var(--secondary); }
+.week-chart .today .progress-bar::-moz-progress-bar { background: var(--secondary); }
+
+.login-card { max-width: 460px; margin: min(8vh, 56px) auto var(--gutter); }
+.login-card form > label, .factor-input { display: flex; width: 100%; margin-inline-end: 0; }
+.login-card form > button { width: 100%; margin-block-start: 10px; }
+#loginStatus { padding: 8px 10px; border-radius: 8px; }
+#loginStatus[data-state=error] { color: var(--danger-ink); background: var(--danger-bg); }
+.login-options { margin-block: 12px; }
+.login-options summary { display: flex; min-height: var(--touch); justify-content: space-between;
+  align-items: center; gap: 8px; color: var(--primary-strong); font-weight: 650; }
+.login-options[open] summary .icon { transform: rotate(180deg); }
+.segmented-control { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px;
+  border-radius: 11px; padding: 4px; background: var(--primary-light); }
+.segmented-control label { display: block; position: relative; margin: 0; width: auto; }
+.segmented-control span { display: grid; place-items: center; text-align: center; min-height: var(--touch);
+  padding: 4px; border: 1px solid transparent; border-radius: 8px; cursor: pointer; }
+.segmented-control input:checked + span { background: var(--surface); color: var(--primary-strong);
+  border-color: var(--control-border); font-weight: 700; }
+.segmented-control input:focus-visible + span { outline: 3px solid var(--primary-strong); }
+.toggle { display: inline-flex; align-items: center; flex-direction: row; position: relative;
+  gap: 9px; width: auto; min-height: var(--touch); margin: 0; cursor: pointer; }
+.toggle-track { flex: none; width: 39px; height: 23px; border: 1px solid var(--control-border);
+  border-radius: 999px; background: var(--border); padding: 3px; }
+.toggle-track::before { display: block; content: ""; width: 15px; height: 15px;
+  border-radius: 50%; background: var(--muted); }
+.toggle input:checked + .toggle-track { background: var(--primary-strong); }
+.toggle input:checked + .toggle-track::before { background: var(--surface); transform: translateX(16px); }
+.toggle input:focus-visible + .toggle-track { outline: 3px solid var(--primary-strong); outline-offset: 3px; }
+
+.state, .offline-banner { display: grid; gap: 8px; justify-items: start; }
+.state p { margin: 0; }
+.state[data-state=error] { border-color: var(--danger); }
+.state[data-state=loading] { background: var(--primary-light); }
+.offline-banner { grid-template-columns: auto minmax(0, 1fr); align-items: center; margin-block-start: 12px;
+  padding: 10px 14px; border-radius: 10px; background: var(--warning-bg); color: var(--warning-ink); }
+.notification-toast { display: flex; align-items: center; gap: 8px; position: fixed; z-index: 6;
+  inset: auto var(--gutter) var(--gutter) auto; width: min(410px, calc(100% - 2 * var(--gutter)));
+  padding: 8px 10px 8px 14px; background: var(--primary-light); border: 1px solid var(--primary);
+  border-radius: 12px; box-shadow: var(--shadow); }
+.notification-toast[data-tone=danger] { background: var(--danger-bg); border-color: var(--danger); }
+.notification-toast button { margin-inline-start: auto; flex: none; min-width: var(--touch); }
+.notification-toast p { white-space: pre-wrap; }
+dialog.confirmation-dialog { width: min(440px, calc(100% - 24px)); max-height: calc(100dvh - 24px);
+  border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; color: var(--ink); box-shadow: var(--shadow); }
+.confirmation-dialog::backdrop { background: rgb(41 34 54 / 56%); }
+.confirmation-dialog .row { margin-block-start: 12px; }
+.confirmation-dialog label { display: flex; margin-inline-end: 0; }
+.confirmation-dialog input { width: 100%; }
+
+.scroll { overflow: auto; max-width: 100%; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 9px; border-bottom: 1px solid var(--border); }
+.schedule-scroll { max-height: min(60vh, 470px); margin-block-start: 12px; border: 1px solid var(--border);
+  border-radius: 10px; scroll-padding-block-start: 56px; }
+.schedule { width: 100%; min-width: max-content; text-align: center; }
+.schedule :is(td, th) { text-align: center; padding: 2px 5px; }
+.schedule thead th { position: sticky; inset-block-start: 0; background: var(--surface); z-index: 1; }
+.schedule tbody th { white-space: nowrap; font-size: .875rem; }
+.schedule label { display: grid; place-items: center; min-width: 52px; min-height: var(--touch);
+  width: 100%; margin: 0; border-radius: 6px; cursor: pointer; background: var(--canvas); }
+.schedule label:has(input:checked) { background: var(--primary-light); }
+.schedule label:has(input:focus-visible) { outline: 2px solid var(--primary-strong); outline-offset: -2px; }
+.schedule input { width: 18px; height: 18px; margin: 0; cursor: pointer; }
+.schedule-tools { margin-block: 10px; }
+.schedule-tools summary { cursor: pointer; width: fit-content; font-weight: 650; color: var(--primary-strong); }
+.schedule-tools .row { align-items: end; }
+.schedule-tools :is(label, button) { margin: 0 0 6px; }
+.schedule-tools fieldset { margin-block-start: 12px; }
+.schedule-tools legend { font-weight: 650; }
+#scheduleEdit > label { margin-block-end: 2px; }
+.task { padding: 12px 0; border-block-start: 1px solid var(--border); }
+pre { white-space: pre-wrap; font: inherit; }
+.numbers, .report-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 14px; }
+.numbers div { padding: 12px; background: var(--primary-light); border-radius: 8px; }
+.numbers dd { margin: 4px 0 0; font-size: 1.2rem; font-weight: 650; }
+.chart { padding: 0; list-style: none; }
+.chart li { display: grid; grid-template-columns: 3em minmax(28px, 1fr) minmax(76px, auto); gap: 6px;
+  align-items: center; margin: 8px 0; }
+.chart .progress-bar { align-self: center; }
+.feature-stack { display: grid; gap: 16px; min-width: 0; }
+.feature-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.feature-header, .feature-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.feature-header { margin-block-end: 10px; }
+.feature-header :is(h2, h3), .feature-line :is(h3, h4, p) { margin: 0; }
+.feature-item { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 12px; }
+.feature-item > div { min-width: 0; overflow-wrap: anywhere; }
+.feature-item p, .feature-item small { display: block; margin-block: 3px 0; }
+.feature-list { list-style: none; margin: 0; padding: 0; }
+.feature-list > li { padding-block: 12px; border-block-end: 1px solid var(--border); }
+.feature-list > li:last-child { border-block-end: 0; }
+.feature-list :is(h3, h4) { margin: 0; }
+.feature-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 8px; }
+.feature-actions a, .report-toolbar a { padding-inline: 12px; }
+.feature-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
+.feature-form label, .report-toolbar label { margin: 0; min-width: 0; }
+.feature-form .full { grid-column: 1 / -1; }
+.feature-form :is(input:not([type=checkbox]), select, textarea) { width: 100%; }
+#requestFeedback { width: 100%; }
+.feature-state { border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+.feature-stack > section + section, .feature-grid > section + section { margin-block-start: 0; }
+.feature-card { padding: clamp(12px, 2vw, 18px); overflow-wrap: anywhere; }
+.feature-card[data-tone=warning] { border-inline-start: 3px solid var(--warning); }
+.feature-card + .feature-card { margin-block-start: 10px; }
+.feature-card > .feature-actions { grid-column: 2; }
+.feature-card > .feature-actions p { flex-basis: 100%; }
+#childRequests, #tasks { margin-block-start: 16px; }
+#childRequests h3, #tasks h3 { margin-block-end: 8px; }
+#filterPanel h2, #parentReportSlot h2, #requests h2, #tasksPanel h2 { font-size: clamp(1.24rem, 2vw, 1.55rem); }
+.feature-feedback { color: var(--muted); white-space: pre-wrap; }
+.feature-item .metric-icon[data-tone=success] { color: var(--success-ink); background: var(--success-bg); }
+.feature-item .metric-icon[data-tone=warning] { color: var(--warning-ink); background: var(--warning-bg); }
+.feature-item .metric-icon[data-tone=danger] { color: var(--danger-ink); background: var(--danger-bg); }
+.management-card { border: 1px solid var(--border); border-radius: 12px; padding: clamp(12px, 2vw, 20px); overflow-wrap: anywhere; }
+.management-card > :first-child { margin-block-start: 0; }
+.management-card > :last-child { margin-block-end: 0; }
+.management-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.management-row h3 { margin: 0; }
+:is(#remotePanel, #devices, #profiles, #changes, #security) .feature-header h2 { font-size: clamp(1.24rem, 2vw, 1.55rem); }
+.profile-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin-block-start: 10px; }
+.profile-form label { margin: 0; flex: 0 1 260px; }
+#pairForm input[type=checkbox] { width: 18px; height: 18px; vertical-align: middle; }
+.management-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 10px; margin-block: 12px; }
+.management-facts dt { font-size: .875rem; color: var(--muted); }
+.management-facts dd { margin: 2px 0 0; font-weight: 650; }
+.pair-code { display: block; font: 750 1.75rem/1.5 ui-monospace, monospace; letter-spacing: .16em; }
+.audit-values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.audit-values > div { background: var(--primary-light); border-radius: 10px; padding: 12px; }
+.audit-values ul { padding-inline-start: 20px; margin-block: 6px 0; }
+#totpQr { display: block; width: min(100%, 220px); height: auto; }
+#recoveryList { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 8px 18px; padding-inline-start: 20px; font-family: ui-monospace, monospace; }
+@media (max-width: 560px) {
+  .management-row, .audit-values { grid-template-columns: minmax(0, 1fr); }
+  .management-row > button { justify-self: start; margin-inline: 52px 0; }
+}
+.filter-categories .feature-line > :first-child { flex: 1 1 260px; }
+.filter-options { display: grid; gap: 8px; }
+.filter-options label { width: fit-content; }
+.filter-options textarea { margin-block-start: 4px; }
+#domainEditor summary, #taskEditor summary { color: var(--primary-strong); font-weight: 650; }
+#domainEditor form, #taskEditor form { margin-block-start: 12px; }
+.preset-form { margin-block-start: 16px; }
+.preset-form > label { max-width: 360px; }
+.preset-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: 12px; }
+.preset-options legend { margin-block-end: 8px; font-weight: 700; }
+.preset-option { margin: 0; padding: 14px; border: 1px solid var(--border); border-radius: 12px;
+  background: var(--surface); cursor: pointer; font-weight: 400; }
+.preset-option:has(input:checked) { border-color: var(--primary); background: var(--primary-light); box-shadow: 0 0 0 1px var(--primary); }
+.preset-option:focus-within { outline: 2px solid var(--primary-strong); outline-offset: 2px; }
+.preset-option strong { display: block; margin-block-end: 4px; }
+.preset-option small { display: block; color: var(--muted); }
+.preset-option input { float: inline-end; margin: 4px 0 0 8px; accent-color: var(--primary-strong); }
+#categoryRules { margin-block-start: 10px; }
+#categoryRules:disabled { opacity: .72; }
+#overviewCategories { margin-block-end: 12px; }
+#overviewCategories p { margin: 2px 0 0; }
+.time-ring { --ring-size: 104px; position: relative; display: flex; flex-direction: column; justify-content: center;
+  align-items: center; gap: 3px; isolation: isolate; width: var(--ring-size); aspect-ratio: 1; border-radius: 50%;
+  background: conic-gradient(var(--primary) var(--remaining, 0%), #e4dfee 0); text-align: center; }
+.time-ring::before { content: ''; position: absolute; z-index: -1; inset: 8px; border-radius: inherit; background: var(--surface); }
+.time-ring strong { max-width: 74%; font-size: 1.45rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.time-ring[data-unlimited] strong { font-size: .81rem; }
+.time-ring small { max-width: 78%; color: var(--muted); line-height: 1.2; font-size: .7rem; }
+.metric-card .time-ring { margin: 8px auto; }
+.time-summary { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: center; margin-block: 14px; }
+.time-summary .policy-stats { flex: 1; min-width: min(100%, 180px); }
+.report-heading { padding-block-end: 14px; border-block-end: 1px solid var(--border); margin-block-end: 14px; }
+.report-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.report-toolbar .action-link { background: var(--primary-light); color: var(--primary-strong); }
+#reports .report-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#reports .report-grid > div { min-width: 0; border: 1px solid var(--border); border-radius: 12px;
+  padding: clamp(12px, 2vw, 18px); background: var(--surface); }
+#reports .report-grid :is(li, h3) { overflow-wrap: anywhere; }
+#reportRankings h3 { margin-block-end: 8px; }
+.report-plot { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px;
+  list-style: none; margin: 12px 0 0; padding: 0; font-size: .75rem; text-align: center; }
+.report-plot li { display: grid; grid-template-rows: auto 92px auto; align-items: end; gap: 4px; min-width: 0; }
+.report-plot-track { display: flex; height: 100%; align-items: end; justify-content: center; border-bottom: 1px solid var(--control-border); }
+.report-plot-bar { width: min(76%, 36px); background: #7969a7; border-radius: 5px 5px 0 0; }
+.report-plot li:nth-child(even) .report-plot-bar { background: #ad633c; }
+.report-plot strong { font-variant-numeric: tabular-nums; font-size: clamp(.65rem, 1.7vw, .84rem); }
+.report-bars { --bar: #7969a7; padding: 0; }
+.report-bars .progress-bar { width: 100%; height: 8px; margin-block-start: 5px; }
+.report-bars li:nth-child(even) { --bar: #ad633c; }
+.report-bars li:nth-child(3n) { --bar: #4c886d; }
+.report-bars .progress-bar::-webkit-progress-value { background: var(--bar); }
+.report-bars .progress-bar::-moz-progress-bar { background: var(--bar); }
+.report-bars .feature-line strong { overflow-wrap: anywhere; }
+.report-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-block: 0; }
+.report-metrics div { padding: 12px; border-radius: 10px; background: var(--primary-light); }
+.report-metrics div:nth-child(2) { background: var(--peach); }
+.report-metrics div:nth-child(3) { background: var(--danger-bg); }
+.report-metrics dd { margin: 2px 0 0; font-size: 1.3rem; font-weight: 750; }
+#parentReportSlot .report-today, #parentReportSlot #weekBlockCounts,
+#childReportSlot .parent-report-only { display: none; }
+.report-today { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; background: var(--primary-light);
+  padding: clamp(12px, 2vw, 18px); border-radius: 12px; }
+.report-today .report-metrics { flex: 1; grid-template-columns: repeat(auto-fit, minmax(min(100%, 110px), 1fr)); }
+.report-today .report-metrics div { background: var(--surface); }
+.report-recent-blocks { grid-column: 1 / -1; }
+.report-empty { color: var(--muted); }
+.report-bars .feature-line > span { flex-shrink: 0; font-variant-numeric: tabular-nums; }
+@media (max-width: 720px) {
+  .feature-grid, .feature-form, #reports .report-grid { grid-template-columns: minmax(0, 1fr); }
+  .report-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); }
+}
+@media (min-width: 721px) {
+  .feature-card:has(> .feature-actions) { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .feature-card > .feature-actions { grid-column: 3; align-self: center; margin: 0; }
+}
+@media (forced-colors: active) {
+  .report-plot-bar { background: Highlight !important; forced-color-adjust: none; }
+}
+.child-view .app-shell { max-width: 1100px; }
+.child-view .header-actions { justify-content: flex-start; }
+.child-view .brand { flex: 1 1 320px; }
+.child-view .app-header { flex-wrap: wrap; }
+#childPrivacyLink { padding-inline: 12px; text-decoration: none; border-radius: 9px; }
+#childMode { margin-block-start: var(--gutter); font-size: 1.0625rem; }
+.child-home { padding: clamp(16px, 4vw, 36px); }
+.child-home .page-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 10px; }
+.child-home h1 { font-size: clamp(1.8rem, 4.5vw, 2.65rem); }
+#childMode h2 { font-size: clamp(1.22rem, 2.6vw, 1.55rem); }
+.child-date { color: var(--muted); margin-block-start: 6px; }
+.child-quota { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: clamp(18px, 4vw, 40px);
+  align-items: center; background: var(--primary-light); border-radius: var(--radius);
+  padding: clamp(16px, 3.4vw, 32px); margin-block: 22px; }
+.child-ring { display: grid; place-items: center; position: relative; width: clamp(150px, 20vw, 198px);
+  aspect-ratio: 1; border-radius: 50%; background: conic-gradient(var(--primary) var(--used, 0%), #d7cfe6 0); }
+.child-ring::before { content: ''; position: absolute; inset: 11px; border-radius: inherit; background: var(--surface); }
+.child-ring > div { position: relative; text-align: center; max-width: 78%; }
+.child-ring strong { display: block; font-size: clamp(1.25rem, 4vw, 2rem); line-height: 1.1; }
+.child-ring small { display: block; margin-block-start: 6px; }
+.child-quota .child-stats { margin-block: 14px 0; display: flex; flex-wrap: wrap; column-gap: 24px; row-gap: 8px; }
+.child-stats dt { color: var(--muted); font-size: .9rem; }
+.child-stats dd { margin: 0; font-weight: 750; }
+.child-quota .hint { font-size: .9rem; }
+.child-quick { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 18px; }
+.child-quick a { border: 1px solid var(--control-border); border-radius: 9px; padding-inline: 12px; text-decoration: none; }
+.child-quick .icon { width: 18px; height: 18px; }
+.child-apps, .child-notices { list-style: none; padding: 0; margin: 12px 0 0; }
+.child-apps li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 12px;
+  align-items: start; padding: 13px 0; border-block-end: 1px solid var(--border); }
+.child-apps li:last-child { border-block-end: 0; }
+.child-apps p { margin: 2px 0 0; }
+.child-apps .hint { font-size: .94rem; }
+.child-apps .metric-icon[data-tone=success] { color: var(--success-ink); background: var(--success-bg); }
+.child-apps .metric-icon[data-tone=warning] { color: var(--warning-ink); background: var(--warning-bg); }
+.child-apps .metric-icon[data-tone=danger] { color: var(--danger-ink); background: var(--danger-bg); }
+#childNoticePanel { margin-block-start: 20px; }
+.child-notices li { border-radius: 10px; padding: 10px 14px; margin-block: 6px; background: var(--warning-bg); }
+.child-notices li[data-tone=success] { background: var(--success-bg); }
+.child-notices li[data-tone=info] { background: var(--primary-light); }
+.child-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 14px; }
+.child-columns > div { padding: 14px; border-radius: 12px; background: var(--success-bg); }
+.child-columns > div + div { background: var(--peach); }
+.child-columns ul { margin-block-end: 0; padding-inline-start: 24px; }
+#childAppNote, #childSchedule, #childRequestResult, #childAuditStatus { margin-block-start: 8px; }
+#childRequestsPanel .feature-form { align-items: end; }
+#childMode #reports { margin-block: 16px; }
+@media (max-width: 560px) {
+  .child-quota { grid-template-columns: minmax(0, 1fr); }
+  .child-ring { margin-inline: auto; }
+  .child-apps li { grid-template-columns: auto minmax(0, 1fr); }
+  .child-apps li .status-badge { grid-column: 2; justify-self: start; }
+}
+details { margin-block: 12px; }
+summary { cursor: pointer; }
+#totpQr { display: block; width: min(100%, 210px); height: auto; }
+#pairCode { font-weight: 650; }
+
+@media (max-width: 1023px) {
+  .parent-layout { display: block; margin-block-start: 12px; }
+  #main :is([id], h1, h2), #main { scroll-margin-block-start: 68px; }
+  .mobile-toolbar { display: flex; align-items: center; gap: 10px; position: sticky; inset-block-start: 0;
+    z-index: 3; padding: 8px 0; margin-block-start: 4px; background: var(--canvas); }
+  .mobile-toolbar span { font-weight: 650; color: var(--muted); }
+  .sidebar-panel { position: fixed; inset: 0 auto 0 0; margin: 0; width: min(320px, 87vw);
+    height: 100dvh; max-height: none; max-width: none; border-radius: 0 var(--radius) var(--radius) 0; }
+  .drawer-close { display: inline-flex; margin-inline-start: auto; min-width: var(--touch); }
+}
+@media (max-width: 640px) {
+  .app-header { display: grid; }
+  .header-actions { justify-content: flex-start; }
+  .header-actions details { position: static; }
+  .header-actions { position: relative; }
+  .overview-metrics, .overview-details { grid-template-columns: minmax(0, 1fr); }
+  #overview .metric-heading { min-height: 0; }
+  main section label { width: 100%; margin-inline-end: 0; }
+  main section :is(input:not([type=checkbox], [type=radio]), select, textarea) { width: 100%; }
+  .profile-bar label { flex: 1 1 140px; }
+}
+@media (max-width: 480px) {
+  #accountRole, #accountMenu summary .icon:last-child { display: none; }
+}
+@media (forced-colors: active) {
+  .nav-item[aria-current], .segmented-control input:checked + span { border: 2px solid Highlight; }
+  .progress-bar, .toggle-track { forced-color-adjust: none; }
+}
+  </style>
+</head>
+<body>
+<!-- Lucide v0.468.0
+ISC License
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+-->
+<svg width="0" height="0" style="position: absolute" aria-hidden="true">
+  <symbol id="icon-arrow-right" viewBox="0 0 24 24">
+  <path d="M5 12h14" />
+  <path d="m12 5 7 7-7 7" />
+  </symbol>
+  <symbol id="icon-bell" viewBox="0 0 24 24">
+  <path d="M10.268 21a2 2 0 0 0 3.464 0" />
+  <path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" />
+  </symbol>
+  <symbol id="icon-blocks" viewBox="0 0 24 24">
+  <rect width="7" height="7" x="14" y="3" rx="1" />
+  <path d="M10 21V8a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H3" />
+  </symbol>
+  <symbol id="icon-calendar-clock" viewBox="0 0 24 24">
+  <path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5" />
+  <path d="M16 2v4" />
+  <path d="M8 2v4" />
+  <path d="M3 10h5" />
+  <path d="M17.5 17.5 16 16.3V14" />
+  <circle cx="16" cy="16" r="6" />
+  </symbol>
+  <symbol id="icon-chart-no-axes-column" viewBox="0 0 24 24">
+  <line x1="18" x2="18" y1="20" y2="10" />
+  <line x1="12" x2="12" y1="20" y2="4" />
+  <line x1="6" x2="6" y1="20" y2="14" />
+  </symbol>
+  <symbol id="icon-chevron-down" viewBox="0 0 24 24">
+  <path d="m6 9 6 6 6-6" />
+  </symbol>
+  <symbol id="icon-clock-3" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="10" />
+  <polyline points="12 6 12 12 16.5 12" />
+  </symbol>
+  <symbol id="icon-gamepad" viewBox="0 0 24 24">
+    <path d="M6 12h4m-2-2v4m7-1h.01m3-2h.01M17.3 6H6.7a4 4 0 0 0-3.9 3.2l-1 5.8a2.6 2.6 0 0 0 4.4 2.4L9 15h6l2.8 2.4a2.6 2.6 0 0 0 4.4-2.4l-1-5.8A4 4 0 0 0 17.3 6Z"/>
+  </symbol>
+  <symbol id="icon-gift" viewBox="0 0 24 24">
+  <rect x="3" y="8" width="18" height="4" rx="1" />
+  <path d="M12 8v13" />
+  <path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" />
+  <path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5" />
+  </symbol>
+  <symbol id="icon-globe" viewBox="0 0 24 24">
+  <circle cx="12" cy="12" r="10" />
+  <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
+  <path d="M2 12h20" />
+  </symbol>
+  <symbol id="icon-history" viewBox="0 0 24 24">
+  <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+  <path d="M3 3v5h5" />
+  <path d="M12 7v5l4 2" />
+  </symbol>
+  <symbol id="icon-hourglass" viewBox="0 0 24 24">
+  <path d="M5 22h14" />
+  <path d="M5 2h14" />
+  <path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22" />
+  <path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2" />
+  </symbol>
+  <symbol id="icon-layout-dashboard" viewBox="0 0 24 24">
+  <rect width="7" height="9" x="3" y="3" rx="1" />
+  <rect width="7" height="5" x="14" y="3" rx="1" />
+  <rect width="7" height="9" x="14" y="12" rx="1" />
+  <rect width="7" height="5" x="3" y="16" rx="1" />
+  </symbol>
+  <symbol id="icon-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></symbol>
+  <symbol id="icon-lock-open" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 9.7-1.7"></path></symbol>
+  <symbol id="icon-menu" viewBox="0 0 24 24">
+  <line x1="4" x2="20" y1="12" y2="12" />
+  <line x1="4" x2="20" y1="6" y2="6" />
+  <line x1="4" x2="20" y1="18" y2="18" />
+  </symbol>
+  <symbol id="icon-messages-square" viewBox="0 0 24 24">
+  <path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z" />
+  <path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1" />
+  </symbol>
+  <symbol id="icon-monitor" viewBox="0 0 24 24">
+  <rect width="20" height="14" x="2" y="3" rx="2" />
+  <line x1="8" x2="16" y1="21" y2="21" />
+  <line x1="12" x2="12" y1="17" y2="21" />
+  </symbol>
+  <symbol id="icon-radio-tower" viewBox="0 0 24 24">
+  <path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9" />
+  <path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5" />
+  <circle cx="12" cy="9" r="2" />
+  <path d="M16.2 4.8c2 2 2.26 5.11.8 7.47" />
+  <path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1" />
+  <path d="M9.5 18h5" />
+  <path d="m8 22 4-11 4 11" />
+  </symbol>
+  <symbol id="icon-refresh-cw" viewBox="0 0 24 24">
+  <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+  <path d="M21 3v5h-5" />
+  <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+  <path d="M8 16H3v5" />
+  </symbol>
+  <symbol id="icon-shield" viewBox="0 0 24 24">
+  <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+  </symbol>
+  <symbol id="icon-shield-check" viewBox="0 0 24 24">
+  <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+  <path d="m9 12 2 2 4-4" />
+  </symbol>
+  <symbol id="icon-users-round" viewBox="0 0 24 24">
+  <path d="M18 21a8 8 0 0 0-16 0" />
+  <circle cx="10" cy="8" r="5" />
+  <path d="M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3" />
+  </symbol>
+  <symbol id="icon-wifi-off" viewBox="0 0 24 24">
+  <path d="M12 20h.01" />
+  <path d="M8.5 16.429a5 5 0 0 1 7 0" />
+  <path d="M5 12.859a10 10 0 0 1 5.17-2.69" />
+  <path d="M19 12.859a10 10 0 0 0-2.007-1.523" />
+  <path d="M2 8.82a15 15 0 0 1 4.177-2.643" />
+  <path d="M22 8.82a15 15 0 0 0-11.288-3.764" />
+  <path d="m2 2 20 20" />
+  </symbol>
+  <symbol id="icon-x" viewBox="0 0 24 24">
+  <path d="M18 6 6 18" />
+  <path d="m6 6 12 12" />
+  </symbol>
+</svg>
+<a id="skipLink" class="skip-link" href="#loginPanel" hidden>Đến nội dung chính</a>
+<div class="app-shell">
+  <header id="appHeader" class="app-header">
+    <div class="brand">
+      <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#icon-shield-check"></use></svg></span>
+      <div>
+        <p class="brand-name" id="regularBrand">OpenGuard Kids</p>
+        <p class="brand-title" id="regularBrandTitle">Người Bạn Đồng Hành</p>
+        <p class="tagline" id="regularTagline">Đồng hành cùng trẻ sử dụng máy tính an toàn, minh bạch.</p>
+        <p class="brand-title" id="childBrand" hidden>OpenGuard Kids – Người Bạn Đồng Hành</p>
+        <p class="tagline" id="childPublic" hidden><span aria-hidden="true">●</span> Ứng dụng đang chạy công khai</p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <span id="connectionBadge" class="status-badge" data-tone="warning" role="status"><span class="status-dot" aria-hidden="true"></span><span id="connectionText">Đang kết nối</span></span>
+      <a id="childPrivacyLink" class="action-link" href="#childPrivacy" hidden>Ứng dụng này ghi nhận gì về em?</a>
+      <button id="childLogout" type="button" class="icon-button" hidden>Thoát chế độ xem</button>
+      <details id="notifications" hidden>
+        <summary class="icon-button" aria-label="Thông báo"><svg class="icon" aria-hidden="true"><use href="#icon-bell"></use></svg><span id="notificationCount" class="status-badge notification-count" data-tone="warning" hidden></span></summary>
+        <div class="header-popover">
+          <h2>Thông báo</h2>
+          <p id="notificationSummary" class="hint"></p>
+          <a id="notificationLink" class="action-link" href="#requests" hidden>Xem yêu cầu của trẻ <svg class="icon" aria-hidden="true"><use href="#icon-arrow-right"></use></svg></a>
+        </div>
+      </details>
+      <details id="accountMenu" hidden>
+        <summary class="icon-button" aria-label="Tài khoản"><svg class="icon" aria-hidden="true"><use href="#icon-users-round"></use></svg><span id="accountRole"></span><svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"></use></svg></summary>
+        <div class="header-popover">
+          <button id="startChildView" type="button" class="secondary" hidden>Mở chế độ xem của trẻ</button>
+          <a id="parentSecurityLink" class="action-link" href="#security" hidden>Bảo mật tài khoản</a>
+          <button id="logout" type="button" class="secondary" hidden>Đăng xuất</button>
+        </div>
+      </details>
+    </div>
+  </header>
+
+  <div id="offlineBanner" class="offline-banner" role="status" hidden><svg class="icon" aria-hidden="true"><use href="#icon-wifi-off"></use></svg><span id="offlineText"></span></div>
+  <div id="sessionState" class="card state login-card" data-state="loading">
+    <p id="sessionStatus" role="status">Đang kiểm tra phiên đăng nhập…</p>
+    <button id="retrySession" type="button" class="secondary" hidden>Thử lại</button>
+  </div>
+  <main id="loginPanel" class="card login-card" tabindex="-1" hidden>
+    <h1>Đăng nhập phụ huynh</h1>
+    <form id="loginForm">
+      <label>Tài khoản<input id="login" required autocomplete="username"></label>
+      <label>Mật khẩu<input id="password" type="password" required autocomplete="current-password"></label>
+      <label class="toggle"><input id="showPassword" class="visually-hidden" type="checkbox" role="switch"><span class="toggle-track" aria-hidden="true"></span>Hiện mật khẩu</label>
+      <details class="login-options">
+        <summary>Xác thực hai bước <svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"></use></svg></summary>
+        <fieldset>
+          <legend class="visually-hidden">Phương thức xác thực</legend>
+          <div id="loginFactors" class="segmented-control">
+            <label><input class="visually-hidden" type="radio" name="loginFactor" value="otp" checked><span>Mã TOTP</span></label>
+            <label><input class="visually-hidden" type="radio" name="loginFactor" value="recoveryCode"><span>Mã khôi phục</span></label>
+          </div>
+          <label class="factor-input">Mã từ ứng dụng xác thực<input id="otp" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>
+          <label class="factor-input" hidden>Mã khôi phục dùng một lần<input id="recoveryCode" autocomplete="one-time-code" disabled></label>
+        </fieldset>
+      </details>
+      <p id="loginStatus" class="state" role="status" hidden></p>
+      <button id="signIn" type="submit">Đăng nhập</button>
+    </form>
+  </main>
+
+  <div id="mobileToolbar" class="mobile-toolbar" hidden>
+    <button id="openSidebar" type="button" class="secondary" aria-controls="sidebarDrawer" aria-expanded="false" aria-haspopup="dialog"><svg class="icon" aria-hidden="true"><use href="#icon-menu"></use></svg> Menu</button>
+    <span id="mobilePageName"></span>
+  </div>
+  <div id="parentLayout" class="parent-layout" hidden>
+    <aside id="sidebarDesktop" class="sidebar-panel">
+      <div id="sidebarContent">
+        <div class="sidebar-head"><span class="avatar" aria-hidden="true">PH</span><div><p>Phụ huynh</p><small id="sidebarTotp" hidden></small></div>
+          <button id="closeSidebar" class="drawer-close secondary" type="button" aria-label="Đóng menu"><svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg></button>
+        </div>
+        <nav id="parentNavigation" class="sidebar-nav" aria-label="Đi tới chức năng">
+            <a class="nav-item" data-destination="overview" href="#overview"><svg class="icon" aria-hidden="true"><use href="#icon-layout-dashboard"></use></svg><span class="nav-label">Tổng quan</span></a>
+          <div class="nav-group"><p class="nav-group-label">Hoạt động</p>
+            <a class="nav-item" data-destination="time" href="#controls"><svg class="icon" aria-hidden="true"><use href="#icon-calendar-clock"></use></svg><span class="nav-label">Thời gian &amp; Lịch tuần</span></a>
+            <a class="nav-item" data-destination="applications" href="#applicationPanel"><svg class="icon" aria-hidden="true"><use href="#icon-blocks"></use></svg><span class="nav-label">Ứng dụng</span></a>
+            <a class="nav-item" data-destination="filtering" href="#filterPanel"><svg class="icon" aria-hidden="true"><use href="#icon-globe"></use></svg><span class="nav-label">Lọc website</span></a>
+            <a class="nav-item" data-destination="reports" href="#reports"><svg class="icon" aria-hidden="true"><use href="#icon-chart-no-axes-column"></use></svg><span class="nav-label">Báo cáo</span></a>
+            <a class="nav-item" data-destination="requests" href="#requests"><svg class="icon" aria-hidden="true"><use href="#icon-messages-square"></use></svg><span class="nav-label">Yêu cầu của trẻ</span><span id="navRequestCount" class="status-badge" data-tone="warning" hidden></span></a>
+            <a class="nav-item" data-destination="tasks" href="#tasksPanel"><svg class="icon" aria-hidden="true"><use href="#icon-gift"></use></svg><span class="nav-label">Nhiệm vụ &amp; Thưởng giờ</span></a>
+          </div>
+          <div class="nav-group"><p class="nav-group-label">Quản lý</p>
+            <a class="nav-item" data-destination="remote" href="#remotePanel"><svg class="icon" aria-hidden="true"><use href="#icon-radio-tower"></use></svg><span class="nav-label">Điều khiển từ xa</span></a>
+            <a class="nav-item" data-destination="devices" href="#devices"><svg class="icon" aria-hidden="true"><use href="#icon-monitor"></use></svg><span class="nav-label">Thiết bị</span></a>
+            <a class="nav-item" data-destination="profiles" href="#profiles"><svg class="icon" aria-hidden="true"><use href="#icon-users-round"></use></svg><span class="nav-label">Hồ sơ &amp; Quy tắc</span></a>
+            <a class="nav-item" data-destination="audit" href="#changes"><svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg><span class="nav-label">Nhật ký thay đổi</span></a>
+            <a class="nav-item" data-destination="security" href="#security"><svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg><span class="nav-label">Bảo mật &amp; Quyền riêng tư</span></a>
+          </div>
+        </nav>
+      </div>
+    </aside>
+    <main id="main" tabindex="-1">
+      <div id="profileBar" class="profile-bar" hidden>
+        <label>Hồ sơ đang xem<select id="child"></select></label>
+        <button id="reload" type="button" class="secondary"><svg class="icon" aria-hidden="true"><use href="#icon-refresh-cw"></use></svg> Tải lại dữ liệu</button>
+      </div>
+      <div id="overview" data-page="overview">
+        <div class="page-heading">
+          <h1 tabindex="-1">Tổng quan<span id="overviewProfile"></span></h1>
+          <p id="overviewDate" class="hint" hidden></p>
+          <div id="overviewFacts" class="overview-facts" hidden>
+            <span id="overviewPresence" class="status-badge"></span>
+            <span id="overviewLastSync" class="hint"></span>
+            <span id="overviewVersion" class="status-badge"></span>
+          </div>
+        </div>
+        <div id="overviewData" hidden>
+          <div class="overview-metrics">
+            <article class="card metric-card">
+              <h2 class="metric-heading"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-clock-3"></use></svg></span>Thời gian dùng máy hôm nay</h2>
+              <p id="usedToday" class="metric-value"></p>
+              <p id="quotaLimit" class="metric-note"></p>
+              <progress id="quotaProgress" class="progress-bar" aria-label="Thời lượng đã dùng so với hạn mức cơ bản" hidden></progress>
+            </article>
+            <article class="card metric-card">
+              <h2 class="metric-heading"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-hourglass"></use></svg></span>Thời gian còn lại</h2>
+              <div id="remainingRing" class="time-ring"><strong id="remainingToday"></strong></div>
+              <p id="remainingNote" class="metric-note"></p>
+            </article>
+            <article class="card metric-card">
+              <h2 class="metric-heading"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-gamepad"></use></svg></span>Thời gian chơi còn lại</h2>
+              <div id="gamesRing" class="time-ring" hidden><strong id="gamesRemaining"></strong></div>
+              <p id="gamesRemainingNote" class="metric-note"></p>
+            </article>
+            <article class="card metric-card">
+              <h2 class="metric-heading"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-messages-square"></use></svg></span>Yêu cầu đang chờ</h2>
+              <p id="pendingToday" class="metric-value"></p>
+              <a class="action-link" href="#requests">Xem yêu cầu <svg class="icon" aria-hidden="true"><use href="#icon-arrow-right"></use></svg></a>
+            </article>
+          </div>
+          <div class="overview-details">
+            <section class="card">
+              <h2>Thời gian dùng máy trong 7 ngày</h2>
+              <p id="weekEmpty" class="hint" hidden>Chưa ghi nhận thời gian dùng máy trong 7 ngày này.</p>
+              <ol id="overviewWeek" class="week-chart" aria-label="Thời gian dùng máy theo ngày"></ol>
+              <a class="action-link" href="#reports">Xem báo cáo <svg class="icon" aria-hidden="true"><use href="#icon-arrow-right"></use></svg></a>
+            </section>
+            <section class="card">
+              <h2>Khung giờ theo lịch hôm nay</h2>
+              <p id="scheduleEmpty" class="hint" hidden>Hôm nay không có khung giờ được phép theo lịch.</p>
+              <ul id="overviewSchedule" class="overview-list"></ul>
+              <a class="action-link" href="#schedulePanel">Xem lịch tuần <svg class="icon" aria-hidden="true"><use href="#icon-arrow-right"></use></svg></a>
+            </section>
+          </div>
+          <div class="overview-details">
+            <section class="card">
+              <h2>Danh mục được phép hôm nay</h2>
+              <ul id="overviewCategories" class="feature-list"></ul>
+              <a class="action-link" href="#filterPanel">Xem quy tắc lọc web <svg class="icon" aria-hidden="true"><use href="#icon-arrow-right"></use></svg></a>
+            </section>
+            <section class="card">
+              <h2>Thiết bị của trẻ</h2>
+              <p id="devicesEmpty" class="hint" hidden>Hồ sơ này chưa có thiết bị đang ghép đôi.</p>
+              <ul id="overviewDevices" class="overview-list"></ul>
+              <a class="action-link" href="#devices">Quản lý thiết bị <svg class="icon" aria-hidden="true"><use href="#icon-arrow-right"></use></svg></a>
+            </section>
+            <section class="card">
+              <h2>Trạng thái policy</h2>
+              <p id="overviewPolicyBadge" class="status-badge"></p>
+              <p id="overviewPolicyNote" class="hint"></p>
+            </section>
+          </div>
+          <div class="overview-details">
+            <section class="card">
+              <h2>Yêu cầu gần đây</h2>
+              <ul id="recentRequests" class="overview-list"></ul>
+              <a class="action-link" href="#requests">Xem tất cả yêu cầu <svg class="icon" aria-hidden="true"><use href="#icon-arrow-right"></use></svg></a>
+            </section>
+            <section class="card">
+              <h2>Lượt chặn hôm nay</h2>
+              <dl id="overviewBlocks" class="policy-stats"></dl>
+            </section>
+          </div>
+        </div>
+      </div>
+      <div id="scopeState" class="card state" data-state="loading" hidden>
+        <h2 id="scopeTitle" tabindex="-1"></h2>
+        <p id="scopeStatus" role="status"></p>
+        <a id="createProfileLink" class="action-link" href="#profiles" hidden>Tạo hồ sơ <svg class="icon" aria-hidden="true"><use href="#icon-arrow-right"></use></svg></a>
+        <button id="retryScope" type="button" class="secondary" hidden>Thử lại</button>
+      </div>
+      <div class="data-view" data-page="time" data-scoped hidden>
+        <div id="controls" class="page-heading">
+          <h1 tabindex="-1">Thời gian &amp; Lịch tuần</h1>
+          <p class="hint">Quản lý hạn mức và khung giờ dùng máy của hồ sơ đang chọn.</p>
+        </div>
+        <div class="policy-meta">
+          <span class="status-badge" data-policy-version></span>
+          <span class="status-badge" data-policy-sync></span>
+        </div>
+        <section id="timeQuota">
+          <h2>Hạn mức mỗi ngày</h2>
+          <div class="time-summary">
+            <div class="time-ring" id="timePageRing"><strong id="timePageRemaining"></strong><small>Còn lại hôm nay</small></div>
+            <dl id="quotaToday" class="policy-stats"></dl>
+          </div>
+          <form id="quotaForm">
+            <fieldset id="quotaEdit">
+              <p class="hint" id="quotaHelp">Nhập số phút từ 0 đến 1440. Để trống nếu không giới hạn.</p>
+              <div class="policy-inputs">
+                <label>Ngày thường (phút)<input id="weekday" aria-describedby="quotaHelp" type="number" min="0" max="1440" step="any"></label>
+                <label>Cuối tuần (phút)<input id="weekend" aria-describedby="quotaHelp" type="number" min="0" max="1440" step="any"></label>
+                <label>Ân hạn<select id="grace"><option value="within_quota">60 giây cuối trong hạn mức</option><option value="after_quota">Thêm 60 giây sau hạn mức</option><option value="disabled">Không có ân hạn</option></select></label>
+              </div>
+              <p class="hint">Hết khung giờ vẫn áp dụng ngay. Ân hạn trong hạn mức không kéo dài hạn mức.</p>
+              <div class="policy-actions"><button type="submit">Lưu hạn mức</button></div>
+            </fieldset>
+            <p id="quotaSaveState" class="policy-state" role="status"></p>
+          </form>
+        </section>
+        <section id="schedulePanel">
+          <h2>Lịch tuần</h2>
+          <p class="hint" id="scheduleHelp">Mỗi ô là 30 phút. Ô được chọn là giờ được phép. Múi giờ <span id="timezone"></span>.</p>
+          <fieldset id="scheduleEdit">
+            <label>Ngày hiển thị<select id="scheduleView"></select></label>
+            <details class="schedule-tools">
+              <summary>Sao chép lịch hoặc chọn nhiều ô</summary>
+              <fieldset>
+                <legend>Sao chép ngày</legend>
+                <div class="row">
+                  <label>Từ ngày<select id="copyFrom"></select></label>
+                  <label>Sang ngày<select id="copyTo"></select></label>
+                  <button id="copyDay" type="button" class="secondary">Sao chép</button>
+                </div>
+              </fieldset>
+              <fieldset>
+                <legend>Sửa nhiều khung giờ</legend>
+                <div class="row">
+                  <label>Áp dụng cho<select id="rangeDay"></select></label>
+                  <label>Bắt đầu<select id="rangeFrom"></select></label>
+                  <label>Kết thúc<select id="rangeTo"></select></label>
+                  <button type="button" class="secondary" data-range="allow">Cho phép các ô</button>
+                  <button type="button" class="secondary" data-range="block">Chặn các ô</button>
+                </div>
+              </fieldset>
+              <fieldset>
+                <legend>Mẫu lịch</legend>
+                <div class="row">
+                  <button id="school" type="button" class="secondary">Ngày thường 07:00–17:00</button>
+                  <button id="weekendPreset" type="button" class="secondary">Cuối tuần 08:00–20:00</button>
+                  <button id="clearSchedule" type="button" class="secondary">Khóa tất cả</button>
+                </div>
+              </fieldset>
+            </details>
+            <div class="scroll schedule-scroll" tabindex="0" role="region" aria-label="Cuộn để xem 48 khung giờ">
+              <table id="schedule" class="schedule" aria-describedby="scheduleHelp"></table>
+            </div>
+            <div class="policy-actions">
+              <button id="saveSchedule" type="button">Lưu lịch tuần</button>
+              <button id="resetSchedule" class="secondary" type="button">Hoàn tác lịch chưa lưu</button>
+            </div>
+          </fieldset>
+          <p id="scheduleSaveState" class="policy-state" role="status"></p>
+        </section>
+        <section id="timeGroups">
+          <h2>Hạn mức theo nhóm ứng dụng</h2>
+          <dl id="timeGroupSummary" class="policy-stats"></dl>
+          <a class="action-link" href="#groupQuotas">Chỉnh hạn mức nhóm</a>
+        </section>
+        <section id="quotaBalances"><h2>Số dư và thời gian đã giữ chỗ</h2><div id="balances" class="scroll"></div><div id="reservations" class="hint"></div></section>
+        <section><h2>Ngân sách offline riêng cho thiết bị</h2><p class="hint">Khoản cấp được giữ chỗ từ hạn mức chung. Mất mạng hoặc lease hết hạn chưa đối soát không tự hoàn khoản này. Có thể chuẩn bị cho hôm nay và hai ngày tiếp theo.</p><form id="offlineForm"><label>Thiết bị<select id="device"></select></label><label>Ngày<input id="offlineDay" type="date" required></label><label>Số phút<input id="offlineMinutes" type="number" min="1" max="1440" required value="10"></label><label>Phạm vi<select id="offlineGroup"><option value="">Ứng dụng không có nhóm</option><option value="education">Học tập + hạn mức chung</option><option value="games">Trò chơi + hạn mức chung</option></select></label><button>Cấp ngân sách offline</button></form></section>
+      </div>
+      <div class="data-view" data-page="applications" data-scoped hidden>
+        <div id="applicationPanel" class="page-heading">
+          <h1 tabindex="-1">Ứng dụng</h1>
+          <p class="hint">Chọn ứng dụng được phép dùng và quản lý ngân sách học tập, trò chơi.</p>
+        </div>
+        <div class="policy-meta">
+          <span class="status-badge" data-policy-version></span>
+          <span class="status-badge" data-policy-sync></span>
+        </div>
+        <section aria-labelledby="appRulesTitle">
+          <h2 id="appRulesTitle">Quy tắc ứng dụng</h2>
+          <fieldset id="appRulesEdit">
+            <div class="policy-actions">
+              <button id="addApp" type="button">Thêm quy tắc</button>
+              <label>Danh sách<select id="appListFilter">
+                <option value="">Tất cả</option><option value="allow">Cho phép · Allowlist</option><option value="block">Chặn · Blocklist</option>
+              </select></label>
+            </div>
+            <form id="appDefaultForm">
+              <div class="policy-actions">
+                <label>Ứng dụng chưa có quy tắc<select id="defaultAppAction">
+                  <option value="allow">Cho phép</option><option value="block">Chặn</option>
+                </select></label>
+                <button type="submit" class="secondary">Lưu chế độ mặc định</button>
+              </div>
+            </form>
+            <p id="appEmpty" class="hint" hidden></p>
+            <ul id="apps" class="rule-list"></ul>
+          </fieldset>
+          <p id="appSaveState" class="policy-state" role="status"></p>
+        </section>
+        <section id="groupQuotas">
+          <h2>Hạn mức học tập và trò chơi</h2>
+          <p class="hint" id="groupQuotaHelp">Các nhóm vẫn tính vào hạn mức chung. Để trống nếu không giới hạn theo nhóm.</p>
+          <form id="groupQuotaForm">
+            <fieldset id="groupQuotaEdit">
+              <div class="policy-inputs">
+                <label>Học tập (phút mỗi ngày)<input id="education" aria-describedby="groupQuotaHelp" type="number" min="0" max="1440" step="any"></label>
+                <label>Trò chơi (phút mỗi ngày)<input id="games" aria-describedby="groupQuotaHelp" type="number" min="0" max="1440" step="any"></label>
+              </div>
+              <dl id="appGroupSummary" class="policy-stats"></dl>
+              <div class="policy-actions"><button type="submit">Lưu hạn mức nhóm</button></div>
+            </fieldset>
+            <p id="groupSaveState" class="policy-state" role="status"></p>
+          </form>
+        </section>
+      </div>
+      <div class="data-view" data-page="filtering" data-scoped hidden>
+        <section id="filterPanel">
+          <div class="feature-header"><h2>Lọc web theo danh mục</h2><span class="status-badge" data-policy-version></span></div>
+          <p class="hint">Quy tắc áp dụng khi thiết bị phân giải tên miền qua DNS Proxy. Quy tắc theo tên miền được xét trước danh mục mặc định.</p>
+          <fieldset id="filterEdit" class="feature-stack">
+            <div class="card filter-categories">
+              <div class="feature-line">
+                <h3>Danh mục nội dung</h3>
+                <label class="toggle"><input id="categoryFilterEnabled" class="visually-hidden" type="checkbox" role="switch"><span class="toggle-track" aria-hidden="true"></span>Bật lọc theo danh mục</label>
+              </div>
+              <p class="hint">Mục “Theo lịch” áp dụng khung giờ và thời gian còn lại. Khi tắt, quy tắc riêng theo tên miền và SafeSearch vẫn hoạt động.</p>
+              <fieldset id="categoryRules">
+                <legend class="visually-hidden">Quy tắc danh mục</legend>
+                <ul id="webPolicyCategories" class="feature-list"></ul>
+              </fieldset>
+            </div>
+            <div class="feature-grid">
+              <div class="card filter-options">
+                <h3>Tìm kiếm và video an toàn</h3>
+                <label class="toggle"><input id="safeGoogle" class="visually-hidden" type="checkbox" role="switch"><span class="toggle-track" aria-hidden="true"></span>Google SafeSearch</label>
+                <label class="toggle"><input id="safeBing" class="visually-hidden" type="checkbox" role="switch"><span class="toggle-track" aria-hidden="true"></span>Bing SafeSearch (Strict)</label>
+                <label class="toggle"><input id="safeYouTube" class="visually-hidden" type="checkbox" role="switch"><span class="toggle-track" aria-hidden="true"></span>YouTube Restricted Mode</label>
+              </div>
+              <div class="card filter-options">
+                <div class="feature-line"><h3>DNS Proxy</h3><span id="dnsStatus" class="status-badge" data-tone="neutral">Chưa xác minh</span></div>
+                <p id="dnsDetails" class="hint">Kiểm tra trạng thái DNS Proxy trên thiết bị.</p>
+                <label class="toggle"><input id="blockDoh" class="visually-hidden" type="checkbox" role="switch"><span class="toggle-track" aria-hidden="true"></span>Chặn điểm cuối DoH phổ biến</label>
+                <details>
+                  <summary>Điểm cuối DoH bổ sung</summary>
+                  <label for="dohEndpoints">Mỗi dòng một tên miền</label>
+                  <textarea id="dohEndpoints" rows="3"></textarea>
+                </details>
+              </div>
+            </div>
+            <div class="card">
+              <h3>Quy tắc theo tên miền</h3>
+              <details id="domainEditor">
+                <summary id="domainEditorLabel">Thêm quy tắc</summary>
+                <form id="domainForm" class="feature-form">
+                  <label>Tên miền<input id="domainName" placeholder="example.org" maxlength="253" required></label>
+                  <label>Hành động<select id="domainAction"><option value="block">Chặn</option><option value="allow">Cho phép</option><option value="category">Lọc theo danh mục</option></select></label>
+                  <label id="domainCategoryField" class="full" hidden>Danh mục<select id="domainCategory"></select></label>
+                  <label class="full">Giải thích cho trẻ<input id="domainReason" maxlength="160"></label>
+                  <label class="toggle full"><input type="checkbox" class="visually-hidden" id="domainChildren" role="switch" checked><span class="toggle-track" aria-hidden="true"></span>Áp dụng cả tên miền con</label>
+                  <div class="feature-actions full"><button id="addDomain" type="submit">Thêm vào bản nháp</button><button id="cancelDomain" type="button" class="secondary">Hủy</button></div>
+                </form>
+              </details>
+              <div id="domains" class="feature-grid">
+                <div><h4>Danh sách cho phép</h4><ul id="domainAllowlist" class="feature-list"></ul></div>
+                <div><h4>Danh sách chặn</h4><ul id="domainBlocklist" class="feature-list"></ul></div>
+                <div><h4>Tên miền được gán danh mục</h4><ul id="domainClassifications" class="feature-list"></ul></div>
+              </div>
+            </div>
+            <div class="card">
+              <h3>Ngoại lệ an toàn</h3>
+              <p class="hint">Tổng đài 111, Cổng Cảnh sát PCCC/CNCH, máy chủ OpenGuard Kids và cổng trường đã xác minh được ưu tiên khi lọc DNS.</p>
+              <ul id="safetyExceptions" class="feature-list" hidden></ul>
+              <label for="schools">Cổng trường học đã xác minh (mỗi dòng một tên miền)</label>
+              <textarea id="schools" rows="3"></textarea>
+            </div>
+            <div class="feature-actions"><button id="saveFilters" type="button">Lưu bộ lọc</button></div>
+          </fieldset>
+          <p id="filterSaveState" class="policy-state" role="status"></p>
+        </section>
+        <section aria-labelledby="falseBlockTitle">
+          <div class="feature-header"><h3 id="falseBlockTitle">Báo website chặn nhầm</h3><a class="action-link" href="#requests">Mở yêu cầu của trẻ</a></div>
+          <ul id="falseBlockRequests" class="feature-list"></ul>
+        </section>
+      </div>
+      <div class="data-view" data-page="reports" data-scoped hidden>
+        <div id="parentReportSlot"></div>
+      </div>
+      <div class="data-view" data-page="requests" data-scoped hidden>
+        <section id="requests">
+          <h2>Yêu cầu từ con</h2>
+          <p class="hint">Duyệt hoặc từ chối yêu cầu của hồ sơ đang chọn và gửi phản hồi cho con.</p>
+          <div id="requestLoadState" class="state feature-state" hidden><p id="requestStatusText" role="status"></p><button id="retryRequests" class="secondary" type="button" hidden>Thử tải lại</button></div>
+          <div id="childRequests" class="feature-stack" hidden>
+            <div><h3 id="pendingRequestTitle" tabindex="-1">Đang chờ</h3><div id="pendingRequestCards"></div></div>
+            <div><h3 id="requestHistoryTitle" tabindex="-1">Lịch sử xử lý</h3><div id="requestHistoryCards"></div></div>
+          </div>
+        </section>
+      </div>
+      <div class="data-view" data-page="tasks" data-scoped hidden>
+        <section id="tasksPanel">
+          <h2>Nhiệm vụ &amp; Thưởng giờ</h2>
+          <p class="hint">Trẻ gửi kết quả qua Tray. Khi duyệt, phút thưởng được ghi vào hạn mức chung của ngày duyệt.</p>
+          <details id="taskEditor" class="card">
+            <summary>Tạo nhiệm vụ</summary>
+            <form id="taskForm">
+              <fieldset id="taskFields" class="feature-form">
+                <label class="full">Tên nhiệm vụ<input id="taskTitle" maxlength="80" required></label>
+                <label class="full">Mô tả<textarea id="taskDescription" maxlength="400" rows="2"></textarea></label>
+                <label>Thưởng (phút)<input id="taskMinutes" type="number" min="1" max="1440" required value="15"></label>
+                <label>Hạn hoàn thành<input id="taskDeadline" type="datetime-local" aria-describedby="taskTimezone" required></label>
+                <p id="taskTimezone" class="hint full"></p>
+                <div class="feature-actions full"><button type="submit">Giao nhiệm vụ</button></div>
+              </fieldset>
+              <p id="taskCreateStatus" class="policy-state" role="status"></p>
+            </form>
+          </details>
+          <div id="taskLoadState" class="state feature-state" hidden><p id="taskStatusText" role="status"></p><button id="retryTasks" class="secondary" type="button" hidden>Thử tải lại</button></div>
+          <div id="tasks" class="feature-stack" hidden>
+            <div><h3 id="submittedTaskTitle" tabindex="-1">Chờ duyệt</h3><div id="submittedTaskCards"></div></div>
+            <div><h3 id="taskListTitle" tabindex="-1">Danh sách nhiệm vụ</h3><div id="activeTaskCards"></div></div>
+            <div><h3 id="rewardHistoryTitle" tabindex="-1">Lịch sử thưởng</h3><div id="rewardHistoryCards"></div></div>
+          </div>
+        </section>
+      </div>
+      <div class="data-view" data-page="remote" data-scoped hidden>
+        <section id="remotePanel" class="feature-stack">
+          <div class="feature-header"><div><h2>Điều khiển từ xa</h2><p class="hint">Chọn thiết bị nhận lệnh. Kết quả chỉ được xác nhận khi Agent phản hồi.</p></div><a class="action-link" href="#devices">Quản lý thiết bị</a></div>
+          <div class="management-card">
+            <label>Thiết bị nhận lệnh<select id="remoteDevice" aria-describedby="remoteDeviceStatus" disabled></select></label>
+            <p class="hint" id="remoteDeviceStatus" role="status">Đang tải thiết bị…</p>
+          </div>
+          <ul class="feature-list" id="remoteActions"></ul>
+          <p id="pauseResult" class="state feature-state" role="status"></p>
+          <div>
+            <div class="feature-line"><h3>Lệnh trong phiên này</h3><button id="refreshCommands" type="button" class="secondary" hidden>Cập nhật trạng thái</button></div>
+            <p id="commandNotice" class="hint" role="status"></p><ul id="commandHistory" class="feature-list" aria-live="polite"></ul>
+          </div>
+        </section>
+      </div>
+      <div class="data-view" data-page="devices" data-scoped hidden>
+        <section id="devices" class="feature-stack">
+          <div class="feature-header"><div><h2>Thiết bị và đồng bộ</h2><p class="hint">Theo dõi liên lạc của Agent và phiên bản chính sách trên từng máy.</p></div><button id="refreshDevices" type="button" class="secondary">Cập nhật thiết bị</button></div>
+          <div id="deviceStatus" class="feature-stack" aria-live="polite"></div>
+          <div class="management-card" id="enrollmentPanel">
+            <h3>Ghép đôi thiết bị</h3><p class="hint">Nhập mã 8 ký tự trên ứng dụng OpenGuard Kids của thiết bị trong vòng 10 phút.</p>
+            <form id="pairForm"><label><span><input type="checkbox" required> Tôi đồng ý ghép đôi thiết bị của trẻ và ghi nhận hoạt động theo <a href="/privacy">chính sách quyền riêng tư</a>.</span></label><button id="createPairCode">Tạo mã ghép đôi</button></form>
+            <div id="pairCode" aria-live="polite" hidden><strong class="pair-code" id="pairCodeValue"></strong><p id="pairExpiry" class="hint"></p><button type="button" id="hidePairCode" class="secondary">Ẩn mã</button></div>
+          </div>
+        </section>
+      </div>
+      <div class="data-view" data-page="profiles" hidden>
+        <section id="profiles" class="feature-stack">
+          <div class="feature-header"><div><h2>Hồ sơ &amp; Quy tắc</h2><p class="hint">Chọn mức kiểm soát phù hợp và điều chỉnh khi con lớn lên.</p></div></div>
+          <div id="profileDetails" class="management-card" hidden>
+            <h3 id="profileName"></h3><dl id="profileFacts" class="management-facts"></dl>
+            <p id="profileDevices"></p><p id="profileConsent" class="state feature-state" role="status"></p>
+            <div class="feature-actions"><a class="action-link" href="#timeQuota">Chỉnh thời gian và lịch</a><a class="action-link" href="#devices">Xem thiết bị</a></div>
+            <form id="editProfile" class="profile-form"><label>Biệt danh của hồ sơ<input id="editNickname" maxlength="64" required></label><button id="saveNickname" class="secondary">Lưu biệt danh</button></form>
+            <form id="editPreset" class="feature-stack preset-form">
+              <fieldset id="editPresetOptions" class="preset-options"><legend>Mức kiểm soát</legend></fieldset>
+              <div class="feature-actions"><button id="savePreset" type="submit">Áp dụng mức kiểm soát</button></div>
+              <p id="presetSaveState" class="policy-state" role="status"></p>
+            </form>
+          </div>
+          <details id="profileCreator" class="management-card">
+            <summary>Thêm hồ sơ trẻ</summary>
+            <form id="createProfile" class="feature-stack preset-form">
+              <label>Biệt danh mới<input id="newNickname" maxlength="64" required></label>
+              <fieldset id="newPresetOptions" class="preset-options"><legend>Mức kiểm soát</legend></fieldset>
+              <div class="feature-actions"><button id="submitProfile">Tạo hồ sơ</button></div>
+            </form>
+          </details>
+        </section>
+      </div>
+      <div class="data-view" data-page="audit" data-scoped hidden>
+        <section id="changes" class="feature-stack"><div class="feature-header"><div><h2>Nhật ký thay đổi</h2><p id="auditProfile" class="hint"></p></div><button id="refreshAudit" type="button" class="secondary">Cập nhật nhật ký</button></div><p id="auditStatus" class="hint" role="status"></p><div id="auditLog"></div><button id="moreAudit" type="button" class="secondary" hidden>Xem thay đổi cũ hơn</button></section>
+      </div>
+      <div class="data-view" data-page="security" hidden>
+        <section id="security" class="feature-stack">
+          <div class="feature-header"><div><h2>Bảo mật &amp; Quyền riêng tư</h2><p class="hint">Quản lý xác thực, phiên hiện tại, thiết bị và dữ liệu của trẻ.</p></div></div>
+          <div class="management-card">
+            <div class="feature-line"><h3>Xác thực hai bước</h3><span id="totpStatus" class="status-badge" role="status">Đang kiểm tra…</span></div>
+            <div class="feature-actions"><button type="button" id="startTotp" hidden>Thiết lập TOTP</button><button type="button" class="secondary" id="stopTotp" hidden>Tắt TOTP</button></div>
+            <form id="totpVerify" hidden><p>Quét mã QR bằng ứng dụng xác thực rồi nhập mã 6 chữ số. Phiên thiết lập có hiệu lực trong 5 phút.</p>
+              <img id="totpQr" alt="Mã QR thiết lập TOTP"><p id="totpQrStatus" class="hint" role="status"></p>
+              <label>Mã xác thực<input id="verifyOtp" required inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code"></label>
+              <div class="feature-actions"><button id="verifyTotp">Bật xác thực hai bước</button><button type="button" id="cancelTotp" class="secondary">Hủy thiết lập</button></div>
+            </form>
+            <div id="recoveryPanel" hidden><h4>Mã khôi phục dùng một lần</h4><p>Hãy lưu các mã này ở nơi an toàn. Các mã chỉ xuất hiện tại bước này.</p><ul id="recoveryList"></ul><button type="button" id="clearRecovery" class="secondary">Đã lưu mã</button></div>
+          </div>
+          <div class="feature-grid">
+            <div class="management-card"><h3>Phiên hiện tại</h3><p id="currentSession"></p><button type="button" class="secondary" id="endCurrentSession">Đăng xuất phiên này</button></div>
+            <div class="management-card"><h3>Thiết bị đã ghép</h3><p id="securityDevices"></p><a id="securityDevicesLink" class="action-link" href="#devices">Quản lý thiết bị của hồ sơ</a></div>
+          </div>
+        </section>
+        <section id="privacy" class="feature-stack">
+          <div class="management-card"><h3>Lưu trữ dữ liệu</h3><p>Dữ liệu hoạt động và nhật ký được lưu tối đa 90 ngày theo chính sách lưu trữ.</p><a href="/privacy">Đọc chính sách quyền riêng tư</a></div>
+          <div class="management-card"><h3>Xóa toàn bộ dữ liệu của trẻ</h3><p id="deletionScope" class="hint"></p><button type="button" id="deleteProfile" class="danger" disabled>Xóa dữ liệu hồ sơ này</button></div>
+          <div class="management-card"><div class="feature-line"><h3>Tiến độ xóa</h3><button type="button" id="refreshPrivacy" class="secondary">Cập nhật tiến độ</button></div><p id="deletionStatus" class="hint" role="status"></p><ul id="deletionJobs" class="feature-list"></ul></div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <dialog id="sidebarDrawer" class="sidebar-panel" aria-label="Menu phụ huynh"></dialog>
+<main id="childMode" class="hidden" tabindex="-1">
+  <section class="child-home" aria-labelledby="childGreeting">
+    <header class="page-heading">
+      <div><h1 id="childGreeting">Xin chào, em! 👋</h1><p class="child-date"><time id="childDate"></time></p></div>
+      <button id="childRefresh" type="button" class="secondary">Cập nhật số liệu</button>
+    </header>
+    <div class="child-quota">
+      <div class="child-ring" id="childRing"><div><strong id="childRemaining">—</strong><small>Còn lại hôm nay</small></div></div>
+      <div>
+        <h2>Thời gian dùng máy hôm nay</h2>
+        <p id="childQuotaNote" class="hint"></p>
+        <dl class="child-stats" id="childStats"></dl>
+        <p id="childSchedule"></p>
+        <p class="hint">Số liệu từ lần đồng bộ gần nhất. Em có thể xem thời gian trên máy ở khay OpenGuard Kids.</p>
+      </div>
+    </div>
+    <div class="child-quick" aria-label="Em có thể làm gì?">
+      <button id="moreTime" type="button"><svg class="icon" aria-hidden="true"><use href="#icon-clock-3"></use></svg>Xin thêm giờ</button>
+      <a class="action-link" href="#childRequestsPanel">Báo trang bị chặn nhầm</a>
+      <a class="action-link" href="#reports"><svg class="icon" aria-hidden="true"><use href="#icon-chart-no-axes-column"></use></svg>Báo cáo của em</a>
+    </div>
+    <p id="childRequestResult" role="status"></p>
+    <h2>Hôm nay em được dùng</h2>
+    <p id="childAppNote" class="hint"></p>
+    <ul id="childApps" class="child-apps"></ul>
+    <div class="child-quick">
+      <a class="action-link" href="#childRulesPanel">Xem quy tắc</a>
+      <a class="action-link" href="#childResponses">Xem phản hồi của bố mẹ</a>
+      <a class="action-link" href="#childAuditPanel">Xem thay đổi quy tắc</a>
+    </div>
+    <div id="childNoticePanel" hidden><h2>Nhắc em</h2><ul id="childNotices" class="child-notices" aria-live="polite"></ul></div>
+  </section>
+  <section id="childRequestsPanel" tabindex="-1" aria-labelledby="childRequestsTitle">
+    <h2 id="childRequestsTitle">Báo trang bị chặn nhầm</h2>
+    <form id="falseBlock" class="feature-form">
+      <label>Tên miền website<input id="reportedDomain" maxlength="253" required placeholder="school.example" aria-describedby="childDomainHelp" autocapitalize="none" spellcheck="false"></label>
+      <div><button id="sendFalseBlock" type="submit">Gửi cho bố mẹ</button></div>
+      <p id="childDomainHelp" class="hint full">Em chỉ cần nhập tên miền, ví dụ school.example.</p>
+    </form>
+    <p id="falseBlockResult" role="status"></p>
+    <h3 id="childResponses" tabindex="-1">Yêu cầu và phản hồi của bố mẹ</h3>
+    <ul id="childHistory" class="feature-list"></ul>
+  </section>
+  <div id="childReportSlot"></div>
+  <section id="childRulesPanel" tabindex="-1" aria-labelledby="childRulesTitle">
+    <h2 id="childRulesTitle">Quy tắc dùng máy của em</h2>
+    <ul id="childRules"></ul>
+    <p>Thời gian được tính chung cho các máy của em. Dùng hai máy cùng lúc trong 10 phút sẽ tính 20 phút.</p>
+    <p>Khi máy chặn một ứng dụng hoặc website, thông báo ở khay OpenGuard Kids cho em biết vì sao và ai đặt quy tắc.</p>
+  </section>
+  <section id="childAuditPanel" tabindex="-1" aria-labelledby="childAuditTitle">
+    <h2 id="childAuditTitle">Quy tắc nào đã thay đổi?</h2>
+    <p id="childAuditStatus" role="status"></p><div id="childAudit"></div>
+    <button id="childMoreAudit" type="button" class="secondary" hidden>Xem thay đổi cũ hơn</button>
+  </section>
+  <section id="childPrivacy" tabindex="-1" aria-labelledby="childPrivacyTitle">
+    <h2 id="childPrivacyTitle">Ứng dụng này ghi nhận gì về em?</h2>
+    <p>OpenGuard Kids giúp em và bố mẹ cùng xem thời gian dùng máy.</p>
+    <div class="child-columns">
+      <div><h3>Ứng dụng ghi nhận</h3><ul><li>Tên phần mềm em dùng.</li><li>Tên miền website, ví dụ school.example.</li><li>Em dùng máy vào lúc nào.</li><li>Em dùng máy trong bao lâu.</li></ul></div>
+      <div><h3>Ứng dụng không làm</h3><ul><li>Đọc tin nhắn, email hay tài liệu.</li><li>Chụp màn hình hoặc ghi phím em gõ.</li><li>Theo dõi em bí mật.</li></ul></div>
+    </div>
+    <p>Em có thể <a href="#childRequestsPanel">gửi yêu cầu cho bố mẹ</a> và <a href="#reports">xem báo cáo của mình</a>.</p>
+    <p>Nếu cần giúp đỡ, em có thể gọi Tổng đài bảo vệ trẻ em <a href="tel:111">111</a>.</p>
+    <p><a href="/privacy/child">Đọc thêm về quyền riêng tư của em</a></p>
+  </section>
+</main>
+  <div id="toast" class="notification-toast" hidden>
+    <p id="status" role="status" aria-live="polite" aria-atomic="true"></p>
+    <button id="dismissToast" class="secondary" type="button" aria-label="Đóng thông báo"><svg class="icon" aria-hidden="true"><use href="#icon-x"></use></svg></button>
+  </div>
 </div>
-<section id="security"><h2>Bảo mật tài khoản</h2><p id="totpStatus"></p><button id="startTotp">Thiết lập TOTP</button><button id="stopTotp" hidden>Tắt TOTP</button>
-<form id="totpVerify" hidden><p>Quét mã bằng ứng dụng xác thực hoặc nhập khóa thủ công.</p><img id="totpQr" alt="Mã QR thiết lập TOTP"><p id="totpSecret"></p>
-<label>Mã xác thực<input id="verifyOtp" required inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code"></label><button>Bật xác thực hai bước</button></form>
-<div id="recoveryPanel" hidden><h3>Mã khôi phục dùng một lần</h3><p>Hãy lưu các mã này ở nơi an toàn.</p><ul id="recoveryList"></ul><button id="clearRecovery">Đã lưu mã</button></div></section>
-<section id="privacy"><h2>Quyền riêng tư</h2><p><a href="/privacy">Dữ liệu OpenGuard Kids lưu và cách xóa</a></p><button id="deleteProfile">Xóa toàn bộ dữ liệu của con tôi</button>
-<button id="refreshPrivacy" class="secondary">Kiểm tra trạng thái xóa</button><ul id="deletionJobs"></ul></section>
-</main>
-<main id="childMode" class="hidden">
-<header><h1 id="childGreeting">Chào em!</h1><button id="childRefresh" class="secondary">Cập nhật số liệu</button><button id="childLogout" class="secondary">Thoát chế độ xem</button></header><div id="childReportSlot"></div>
-<section><h2>Quy tắc dùng máy của em</h2><ul id="childRules"></ul><p>Thời gian của em được tính chung cho mọi máy của em. Nếu em dùng hai máy cùng lúc trong 10 phút, thời gian còn lại giảm 20 phút.</p><p>Khi máy chặn một ứng dụng hoặc trang, biểu tượng OpenGuard Kids cho em biết lý do và ai đặt quy tắc.</p></section>
-<section><h2>Gửi lời nhắn cho phụ huynh</h2><button id="moreTime">Xin thêm giờ</button>
-<form id="falseBlock"><label>Tên website<input id="reportedDomain" maxlength="253" required placeholder="example.org"></label><button>Em nghĩ trang này bị chặn nhầm</button></form><ul id="childHistory"></ul></section>
-<section><h2>Quy tắc nào đã thay đổi?</h2><div id="childAudit"></div></section>
-<section><h2>Ứng dụng ghi nhận gì về em?</h2><p>Ứng dụng đếm thời gian dùng máy, tên ứng dụng và tên website mà máy hỏi địa chỉ. Em có thể xem các số liệu ngay ở đây.</p><p>Mỗi 20 phút, hãy nhìn xa khoảng 6 mét trong 20 giây để mắt được nghỉ.</p><a href="/privacy/child">Xem cách bảo vệ thông tin của em</a></section>
-</main>
-<section id="reports" hidden><h2>Hôm nay em đã dùng gì?</h2><p id="reportZone"></p><dl id="reportNumbers" class="numbers"></dl>
-<div class="row"><label>Ngày trong tuần báo cáo<input id="week" type="date"></label><a id="downloadCsv" download>Tải báo cáo tuần CSV</a></div><p id="weekBlockCounts"></p>
-<div class="report-grid"><div><h3>Thời lượng theo ngày</h3><ul id="dailyChart" class="chart"></ul></div><div><h3>Thời lượng theo tuần</h3><ul id="weeklyChart" class="chart"></ul></div>
-<div><h3 id="appRankingTitle">Ứng dụng dùng nhiều</h3><ol id="appRanking"></ol></div><div><h3>10 tên miền theo số lượt truy vấn DNS</h3><ol id="domainRanking"></ol><p class="hint">Số lượt máy hỏi địa chỉ website.</p></div>
-<div><h3>Nhóm website hôm nay</h3><ul id="webCategories"></ul></div><div><h3>Các lần chặn gần đây hôm nay</h3><ul id="recentBlocks"></ul></div></div></section>
-<dialog id="reauthDialog"><h2>Xác thực phụ huynh</h2><form id="reauthForm">
+
+<section id="reports" hidden>
+  <div class="feature-header report-heading">
+    <div><h2 id="reportTitle">Hôm nay em đã dùng gì?</h2><p id="reportZone" class="hint"></p></div>
+    <div class="report-toolbar"><label>Ngày trong tuần báo cáo<input id="week" type="date"></label><a id="downloadCsv" class="action-link" download hidden>Xuất CSV</a></div>
+  </div>
+  <div id="reportLoadState" class="state feature-state" hidden><p id="reportStatusText" role="status"></p><button id="retryReport" class="secondary" type="button" hidden>Thử tải lại</button></div>
+  <div id="reportData" class="feature-stack" hidden>
+    <div class="report-today">
+      <div id="childReportRing" class="time-ring"><strong id="childReportRemaining"></strong><small>Còn lại hôm nay</small></div>
+      <dl id="reportNumbers" class="report-metrics"></dl>
+    </div>
+    <p id="weekBlockCounts" class="hint"></p>
+    <dl id="reportPeriodMetrics" class="report-metrics parent-report-only"></dl>
+    <div id="reportCharts" class="report-grid">
+      <div><h3>Thời lượng theo ngày</h3><p class="hint parent-report-only">Trong tuần đã chọn · giờ:phút</p><ul id="dailyChart" class="chart"></ul></div>
+      <div><h3>Thời lượng theo tuần</h3><p class="hint parent-report-only">Bốn tuần kết thúc ở tuần đã chọn</p><ul id="weeklyChart" class="chart"></ul></div>
+    </div>
+    <div id="reportRankings" class="report-grid">
+      <div><h3 id="appRankingTitle">Ứng dụng dùng nhiều</h3><ol id="appRanking"></ol></div>
+      <div class="parent-report-only">
+        <h3>Phân bố thời lượng theo nhóm</h3>
+        <p id="groupDurationNote" class="hint"></p>
+        <ul id="groupDuration" class="feature-list report-bars"></ul>
+      </div>
+      <div>
+        <h3 id="domainRankingTitle">Top 10 tên miền theo lượt truy vấn DNS</h3>
+        <p class="hint">Số lượt thiết bị hỏi địa chỉ tên miền trong tuần đã chọn.</p>
+        <ol id="domainRanking"></ol>
+      </div>
+      <div><h3>Truy vấn DNS theo nhóm hôm nay</h3><ul id="webCategories"></ul></div>
+      <div class="report-recent-blocks"><h3>Các lần chặn gần đây hôm nay</h3><ul id="recentBlocks" class="feature-list"></ul></div>
+    </div>
+  </div>
+</section>
+<dialog id="requestDialog" class="confirmation-dialog" aria-labelledby="requestDecisionTitle" aria-describedby="requestDecisionDescription">
+  <h2 id="requestDecisionTitle"></h2>
+  <p id="requestDecisionDescription"></p>
+  <form id="requestDecisionForm">
+    <fieldset id="requestDecisionFields">
+      <label>Phản hồi cho con<textarea id="requestFeedback" maxlength="240" rows="3" required></textarea></label>
+      <div class="row">
+        <button id="cancelRequestDecision" class="secondary" type="button">Hủy</button>
+        <button id="submitRequestDecision" type="submit"></button>
+      </div>
+    </fieldset>
+    <p id="requestDecisionStatus" class="policy-state" role="status"></p>
+  </form>
+</dialog>
+<dialog id="confirmationDialog" class="confirmation-dialog" aria-labelledby="confirmationTitle" aria-describedby="confirmationText">
+  <h2 id="confirmationTitle"></h2>
+  <p id="confirmationText"></p>
+  <form method="dialog" class="row">
+    <button id="cancelConfirmation" type="submit" value="cancel" class="secondary">Hủy</button>
+    <button id="acceptConfirmation" type="submit" value="ok">Tiếp tục</button>
+  </form>
+</dialog>
+<dialog id="appDialog" class="confirmation-dialog" aria-labelledby="appDialogTitle">
+  <h2 id="appDialogTitle">Quy tắc ứng dụng</h2>
+  <form id="appForm">
+    <fieldset id="appFormFields">
+      <label>Tên ứng dụng (.exe)<input id="appName" placeholder="vidu.exe" maxlength="64" required></label>
+      <div class="policy-inputs">
+        <label>Nhóm<select id="appGroup"></select></label>
+        <label>Hành động<select id="appAction"><option value="allow">Cho phép</option><option value="block">Chặn</option></select></label>
+      </div>
+      <label>SHA-256 (tùy chọn)<input id="appHash" maxlength="64" pattern="[A-Fa-f0-9]{64}" spellcheck="false" autocapitalize="off"></label>
+      <label>Giải thích cho trẻ (tùy chọn)<input id="appReason" maxlength="160"></label>
+      <div class="policy-actions">
+        <button type="submit">Lưu quy tắc</button>
+        <button id="cancelApp" class="secondary" type="button">Hủy</button>
+      </div>
+    </fieldset>
+    <p id="appDialogState" class="policy-state" role="status"></p>
+  </form>
+</dialog>
+<dialog id="reauthDialog" class="confirmation-dialog" aria-labelledby="reauthTitle"><h2 id="reauthTitle">Xác thực phụ huynh</h2><form id="reauthForm">
 <label>Mật khẩu<input type="password" id="confirmPassword" required autocomplete="current-password"></label>
 <label>Mã TOTP nếu đã bật<input id="confirmOtp" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code"></label>
 <button>Xác thực</button><button id="closeReauth" type="button" class="secondary">Hủy</button></form></dialog>
 <script>
 'use strict';
 const $=id=>document.getElementById(id), days=['Thứ Hai','Thứ Ba','Thứ Tư','Thứ Năm','Thứ Sáu','Thứ Bảy','Chủ Nhật'];
-let csrf='', policy=null, etag='', pending=new Map();
-const fields=['timezone','quota','schedule','application_rules','domain_rules','group_budgets','safesearch','warnings','default_unknown_domain_action','f2'];
-function message(text){$('status').textContent=text}
+let csrf='', policy=null, etag='', pending=new Map(), currentActor=null;
+const fields=['timezone','quota','schedule','application_rules','domain_rules','group_budgets','safesearch','warnings','default_unknown_domain_action','f2','access'];
+function message(text) { showToast(text); }
 function operation(key,body){let serialized=JSON.stringify(body), old=pending.get(key);if(!old||old.serialized!==serialized){old={serialized,id:crypto.randomUUID()};pending.set(key,old)}return old.id}
-async function api(path,method='GET',body,headers={}){const response=await fetch('/api/v1'+path,{method,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf,...headers},body:body===undefined?undefined:JSON.stringify(body)});let data=await response.json().catch(()=>null);if(!response.ok){let error=Error(data?.message_vi||'Chưa kết nối được máy chủ.');error.status=response.status;throw error;}return {data,etag:response.headers.get('ETag')}}
-async function run(action){try{await action()}catch(error){message(childScope ? "Chưa thực hiện được. Em hãy kiểm tra thông tin hoặc thử lại sau." : error instanceof TypeError ? "Chưa kết nối được máy chủ. Hãy thử lại." : error.message)}}
+async function api(path, method = 'GET', body, headers = {}) {
+  let response;
+  try {
+    response = await fetch('/api/v1' + path, {method,
+      headers:{'Content-Type':'application/json', 'X-CSRF-Token':csrf, ...headers},
+      body:body === undefined ? undefined : JSON.stringify(body)});
+  } catch (error) {
+    updateConnection('unavailable');
+    throw error;
+  }
+  if (connectionState !== 'connected') updateConnection('connected');
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = Error(data?.message_vi || 'Máy chủ chưa xử lý được yêu cầu.');
+    error.status = response.status;
+    throw error;
+  }
+  const dateHeader = Date.parse(response.headers.get('Date'));
+  return {data, etag:response.headers.get('ETag'), serverTime:Number.isFinite(dateHeader) ? new Date(dateHeader) : null};
+}
+async function run(action) {
+  try { await action(); }
+  catch (error) {
+    if (error.status === 401 && ['parent', 'child-view'].includes(sessionRole) && await hasExpiredSession()) {
+      location.reload();
+      return;
+    }
+    showToast(errorText(error), 'danger');
+  }
+}
 const minutes=n=>n===null?'':n/60, seconds=id=>$(id).value===''?null:Math.round(Number($(id).value)*60);
 function node(tag,text){let e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e}
 function button(text,action){let b=node('button',text);b.type='button';b.className='secondary';b.onclick=()=>run(action);return b}
 async function init(selected) {
-  message('Đang tải dữ liệu…');
-  csrf=(await api('/auth/csrf')).data.csrf_token;
+  csrf = (await api('/auth/csrf')).data.csrf_token;
   const {data:actor} = await api('/auth/me');
-  childScope = actor.child_scope_id;
-  if (!['parent','child-view'].includes(actor.role)) throw Error('Phiên hiện tại không có quyền xem hồ sơ.');
-  $('loginPanel').classList.add('hidden');
-  if (childScope) {
-    $('parentTitle').hidden = true;
-    $('childMode').classList.remove('hidden');
+  currentActor = actor;
+  if (actor.role === 'child-view' && actor.child_scope_id) {
+    childScope = actor.child_scope_id;
     $('childReportSlot').append($('reports'));
     $('reports').hidden = false;
+    $('reportTitle').textContent = 'Báo cáo của em';
+    $('reports').tabIndex = -1;
     $('downloadCsv').hidden = true;
-    await loadChild();
-    message('Dữ liệu đã cập nhật.');
+    setSessionView(actor.role);
+    await refreshChild();
     return;
   }
+  if (actor.role !== 'parent' || actor.child_scope_id) throw Error('Phiên hiện tại không có quyền xem hồ sơ.');
+  childScope = null;
   const children = [];
   let cursor;
   do {
@@ -111,95 +1391,119 @@ async function init(selected) {
   $('child').replaceChildren(...children.map(child => {
     const option = node('option', child.nickname);
     option.value = child.id;
+    option.dataset.ageBand = child.age_band;
+    option.dataset.timezone = child.timezone;
     return option;
   }));
   if (children.some(child => child.id === previous)) $('child').value = previous;
-  $('main').classList.remove('hidden');
   $('parentReportSlot').append($('reports'));
   $('reports').hidden = false;
-  $('scopedPanels').hidden = children.length === 0;
-  $('deleteProfile').disabled = children.length === 0;
-  await Promise.all([updateTotp(), updateDeletionList()]);
-  if (children.length) await load();
-  else message('Chưa có hồ sơ. Tạo hồ sơ để ghép đôi thiết bị.');
+  $('reportTitle').textContent = 'Báo cáo';
+  $('profileBar').hidden = children.length === 0;
+  $('currentSession').textContent = 'Phụ huynh · Hết hạn ' +
+    new Date(actor.expires_at).toLocaleString('vi-VN');
+  setSessionView(actor.role);
+  if (!children.length) {
+    scopeVersion++;
+    policy = null;
+    $('overviewProfile').textContent = '';
+    resetManagement();
+    setScopeState('empty');
+  }
+  await Promise.all([loadTotpStatus(), updateDeletionList(), children.length ? load() : null]);
 }
-async function load(){let id=$('child').value;message('Đang đồng bộ dữ liệu…');let p=await api('/policy/'+id);if(id!==$('child').value)return;policy=p.data.payload;etag=p.etag;$('weekday').value=minutes(policy.quota.weekday_sec);$('weekend').value=minutes(policy.quota.weekend_sec);$('grace').value=policy.warnings.grace_mode;$('timezone').textContent=policy.timezone;for(let group of ['education','games'])$(''+group).value=minutes(policy.group_budgets.find(g=>g.group_id===group)?.daily_limit_sec??null);renderSchedule();renderApps();renderFilters();await Promise.all([refresh(),refreshRequests(),loadReport(),showAudit(id,false)]);message('Đã tải quy tắc phiên bản '+policy.version+'.');}
-async function refresh(){let id=$('child').value;let [q,d,t]=await Promise.all([api('/quota/'+id),api('/devices?child_id='+id),api('/children/'+id+'/tasks')]);if(id!==$('child').value)return;let table=node('table'), head=node('tr');for(let title of ['Ngân sách','Hạn mức','Thưởng','Đã dùng','Giữ chỗ','Còn có thể cấp'])head.append(node('th',title));table.append(head);for(let [pool,row]of Object.entries(q.data.pools)){let tr=node('tr');for(let value of [({'common':'Quota chung','group:education':'Học tập','group:games':'Trò chơi'}[pool]||pool),...['base','reward','consumed','reserved','available'].map(k=>row[k]===null?'Không giới hạn':row[k]+' giây')])tr.append(node('td',value));table.append(tr)}$('balances').replaceChildren(table);$('pauseResult').textContent=q.data.pause_until?'Tạm dừng đến '+new Date(q.data.pause_until*1000).toLocaleString('vi-VN'):'Giới hạn đang áp dụng.';$('reservations').textContent=q.data.reservations.map(r=>`${r.device_id.slice(0,8)} · ${r.mode}${r.expired_unsettled?' · hết hạn, chờ đối soát':''}`).join(' | ');$('offlineDay').value=q.data.day;$('device').replaceChildren(...d.data.items.filter(x=>x.status==='active').map(x=>{let o=node('option',x.id);o.value=x.id;return o}));$('tasks').replaceChildren(...t.data.items.map(task=>{let box=node('div');box.className='task';box.append(node('strong',task.title+' · '+task.reward_sec/60+' phút · '+({open:'Chưa gửi',submitted:'Chờ duyệt',approved:'Đã thưởng',rejected:'Từ chối',expired:'Hết hạn'}[task.state])),node('p',task.description));if(task.state==='submitted')for(let approve of [true,false])box.append(button(approve?'Duyệt và thưởng':'Từ chối',async()=>{await api('/tasks/'+task.id+'/decision','POST',{approve});await refresh();message('Đã xử lý nhiệm vụ.')}));return box}));}
-function renderSchedule(){let table=$('schedule');table.replaceChildren();let header=node('tr');header.append(node('th','Ngày'));for(let s=0;s<48;s++)header.append(node('th',`${Math.floor(s/2)}:${s%2?'30':'00'}`));table.append(header);days.forEach((day,d)=>{let tr=node('tr');tr.append(node('th',day));for(let s=0;s<48;s++){let td=node('td'),input=node('input');input.type='checkbox';input.checked=policy.schedule.days[d][s];input.setAttribute('aria-label',`${day} ${Math.floor(s/2)}:${s%2?'30':'00'}`);input.onchange=()=>policy.schedule.days[d][s]=input.checked;td.append(input);tr.append(td)}table.append(tr)})}
-function renderRuleList(container, rules, describe) {
-  $(container).replaceChildren(...rules.map(rule=>{
-    const row=node('p',describe(rule)+' ');
-    row.append(button('Xóa',async()=>{rules.splice(rules.indexOf(rule),1);renderApps();renderDomains()}));
-    return row;
-  }));
+
+async function load() {
+  const id = $('child').value;
+  const version = ++scopeVersion;
+  $('overviewProfile').textContent = ' — ' + $('child').selectedOptions[0].textContent;
+  policy = null;
+  setScopeState('loading');
+  resetParentActivity();
+  resetManagement();
+  try {
+    const current = await api('/policy/' + id);
+    if (version !== scopeVersion) return;
+    policy = current.data.payload;
+    etag = current.etag;
+    initializePolicyEditors();
+    renderProfile();
+    const currentReport = api('/reports/' + id);
+    await Promise.all([refresh(), refreshRequests(), refreshTasks(), loadReport(undefined, currentReport),
+      loadDevices(currentReport), showAudit(id, false)]);
+    if (version === scopeVersion) setScopeState('ready');
+  } catch (error) {
+    if (version !== scopeVersion) return;
+    if (error.status === 401 && await hasExpiredSession()) {
+      location.reload();
+      return;
+    }
+    if (version !== scopeVersion) return;
+    scopeVersion++;
+    policy = null;
+    setScopeState('error', error);
+  }
+}
+async function refresh() {
+  const version = scopeVersion;
+  const id = $('child').value;
+  const quota = await api('/quota/' + id);
+  if (version !== scopeVersion || id !== $('child').value) return;
+  renderQuotaPools(quota.data.pools);
+  renderGroupDuration(quota.data);
+  const table = node('table'), head = node('tr');
+  for (const title of ['Ngân sách','Hạn mức','Thưởng','Đã dùng','Giữ chỗ','Còn có thể cấp']) head.append(node('th', title));
+  table.append(head);
+  for (const [pool, row] of Object.entries(quota.data.pools)) {
+    const line = node('tr');
+    const name = pool === 'common' ? 'Hạn mức chung' : groupLabel(pool.slice(6));
+    for (const value of [name, ...['base','reward','consumed','reserved','available'].map(key => duration(row[key]))]) {
+      line.append(node('td', value));
+    }
+    table.append(line);
+  }
+  $('balances').replaceChildren(table);
+  renderPause(quota.data.pause_until);
+  $('reservations').textContent = quota.data.reservations.map(row =>
+    row.device_id.slice(0,8) + ' · ' + row.mode + (row.expired_unsettled ? ' · hết hạn, chờ đối soát' : '')).join(' | ');
+  $('offlineDay').value = quota.data.day;
 }
 const actionName=action=>action==='block'?'Chặn':'Cho phép';
-function renderApps(){renderRuleList('apps',policy.application_rules,r=>actionName(r.action)+' · '+r.name+(r.sha256?' · SHA-256 '+r.sha256:'')+(r.group_id?' · '+r.group_id:''))}
-function renderDomains(){renderRuleList('domains',policy.domain_rules,r=>actionName(r.action)+' · '+r.domain+(r.include_subdomains?' và tên miền con':'')+(r.reason?' · '+r.reason:''))}
 const providers={google:'safeGoogle',bing:'safeBing',youtube:'safeYouTube'};
-function renderFilters(){
-  const filters=policy.f2||{};
-  $('unknownApp').value=filters.default_app_action||'allow';
-  $('unknownDomain').value=policy.default_unknown_domain_action;
-  $('blockDoh').checked=filters.block_doh??true;
-  $('dohEndpoints').value=(filters.doh_endpoints||[]).join('\n');
-  $('schools').value=(filters.verified_schools||[]).join('\n');
-  for(const [provider,id] of Object.entries(providers))$(id).checked=policy.safesearch.enabled&&policy.safesearch.providers.includes(provider);
-  renderDomains();
-}
-async function refreshRequests(){
-  const childId=$('child').value;
-  const {data}=await api('/children/'+childId+'/agent-requests');
-  if(childId!==$('child').value)return;
-  if(!data.items.length){$('childRequests').replaceChildren(node('p','Chưa có yêu cầu.'));return;}
-  $('childRequests').replaceChildren(...data.items.map(request=>{
-    const row=node('div');row.className='task';
-    row.append(node('p',(request.domain?'Báo chặn nhầm · '+request.domain:'Xin thêm giờ')+' · '+requestStatus[request.status]));
-    if(request.status==='pending'){
-      const feedback=node('input');feedback.maxLength=240;feedback.setAttribute('aria-label','Phản hồi cho con');row.append(feedback);
-      for(const [title,status] of [[request.kind==='more_time'?'Đồng ý và cộng 15 phút':'Đồng ý xem lại quy tắc','approved'],['Từ chối','rejected']]){
-        row.append(button(title,async()=>{
-          if(!feedback.value.trim())throw Error('Nhập phản hồi cho con.');
-          await api('/agent/requests/'+request.id,'PATCH',{status,feedback:feedback.value.trim()});
-          await Promise.all([refreshRequests(),loadReport($('week').value)]);
-        }));
-      }
-    }else if(request.feedback)row.append(node('p',request.feedback));
-    return row;
-  }));
-}
-$('addDomain').onclick=()=>run(async()=>{
-  const domain=$('domainName').value.trim().toLowerCase().replace(/\.$/,'');
-  if(!domain.includes('.')||/[\s/:?#]/.test(domain))throw Error('Nhập tên miền của website.');
-  let rule=policy.domain_rules.find(r=>r.domain===domain);
-  if(!rule){rule={id:crypto.randomUUID(),domain,category:'uncategorized'};policy.domain_rules.push(rule)}
-  Object.assign(rule,{action:$('domainAction').value,include_subdomains:$('domainChildren').checked,reason:$('domainReason').value.trim()||null});
-  renderDomains();
+$('loginForm').onsubmit = async event => {
+  event.preventDefault();
+  $('signIn').disabled = true;
+  $('loginStatus').hidden = false;
+  $('loginStatus').dataset.state = 'loading';
+  $('loginStatus').textContent = 'Đang đăng nhập…';
+  try {
+    csrf = (await api('/auth/csrf')).data.csrf_token;
+    const body = {login:$('login').value, password:$('password').value};
+    if ($('otp').value) body.otp = $('otp').value;
+    else if ($('recoveryCode').value) body.recovery_code = $('recoveryCode').value.trim();
+    $('recoveryCode').value = '';
+    csrf = (await api('/auth/login', 'POST', body)).data.csrf_token;
+    $('loginForm').reset();
+    $('password').type = 'password';
+    $('loginFactors').dispatchEvent(new Event('change'));
+    $('loginStatus').hidden = true;
+    await bootstrap();
+    if (sessionRole === 'parent' && !location.hash) $('main').focus();
+  } catch (error) {
+    $('loginStatus').dataset.state = 'error';
+    $('loginStatus').textContent = errorText(error);
+  } finally {
+    $('signIn').disabled = false;
+  }
+};
+// Logout always invalidates the real server session.
+$('logout').onclick = () => run(async () => {
+  await api('/auth/logout', 'POST');
+  location.reload();
 });
-for(let id of ['copyFrom','copyTo'])$(id).replaceChildren(...days.map((name,i)=>{let o=node('option',name);o.value=i;return o}));
-$('copyTo').value=1;
-$('loginForm').onsubmit=e=>{e.preventDefault();run(async()=>{csrf=(await api('/auth/csrf')).data.csrf_token;let body={login:$('login').value,password:$('password').value};if($('otp').value)body.otp=$('otp').value;else if($('recoveryCode').value)body.recovery_code=$('recoveryCode').value.trim();$('recoveryCode').value='';csrf=(await api('/auth/login','POST',body)).data.csrf_token;$('password').value='';$('otp').value='';await init()})};
-$('logout').onclick=()=>run(async()=>{await api('/auth/logout','POST');location.reload()});
-$('child').onchange=()=>{ $('pairCode').textContent=''; run(load); };$('reload').onclick=()=>run(load);
-$('copyDay').onclick=()=>{policy.schedule.days[Number($('copyTo').value)]=[...policy.schedule.days[Number($('copyFrom').value)]];renderSchedule()};
-$('school').onclick=()=>{for(let d=0;d<5;d++)policy.schedule.days[d]=Array.from({length:48},(_,s)=>s>=14&&s<34);renderSchedule()};
-$('weekendPreset').onclick=()=>{for(let d=5;d<7;d++)policy.schedule.days[d]=Array.from({length:48},(_,s)=>s>=16&&s<40);renderSchedule()};
-$('clearSchedule').onclick=()=>{policy.schedule.days=Array.from({length:7},()=>Array(48).fill(false));renderSchedule()};
-$('addApp').onclick=()=>run(async()=>{let name=$('appName').value.trim().toLowerCase(),sha=$('appHash').value.trim().toLowerCase();if(!/^[^\\/:*?"<>|]+\.exe$/.test(name)||sha&&!/^[a-f0-9]{64}$/.test(sha))throw Error('Kiểm tra tên .exe và SHA-256.');let rule=policy.application_rules.find(r=>sha?r.sha256===sha:!r.sha256&&r.name===name);if(!rule){rule={id:crypto.randomUUID(),name,action:'allow',sha256:null};policy.application_rules.push(rule)}rule.name=name;rule.action=$('appAction').value;rule.group_id=$('appGroup').value||null;rule.sha256=sha||null;renderApps()});
-$('savePolicy').onclick=()=>run(async()=>{let draft=Object.fromEntries(fields.map(k=>[k,structuredClone(policy[k])]));const lines=id=>$(id).value.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);draft.f2={default_app_action:$('unknownApp').value,block_doh:$('blockDoh').checked,doh_endpoints:lines('dohEndpoints'),verified_schools:lines('schools')};draft.default_unknown_domain_action=$('unknownDomain').value;draft.safesearch.providers=Object.keys(providers).filter(key=>$(providers[key]).checked);draft.safesearch.enabled=draft.safesearch.providers.length>0;draft.quota={weekday_sec:seconds('weekday'),weekend_sec:seconds('weekend')};draft.warnings={thresholds_sec:[600,300,60],grace_mode:$('grace').value,grace_duration_sec:$('grace').value==='disabled'?0:60};for(let key of ['education','games']){let row=draft.group_budgets.find(g=>g.group_id===key);if(row)row.daily_limit_sec=seconds(key);else draft.group_budgets.push({group_id:key,daily_limit_sec:seconds(key)})}for(let type of ['application_rules','domain_rules'])for(let r of draft[type])delete r.actor;await api('/policy/'+$('child').value,'PUT',draft,{'If-Match':etag,'Idempotency-Key':operation('policy',{etag,draft})});pending.delete('policy');await load();message('Đã lưu. Thiết bị sẽ nhận quy tắc mới qua kênh điều khiển.');});
-$('saveFilters').onclick=$('savePolicy').onclick;
-$('offlineForm').onsubmit=e=>{e.preventDefault();run(async()=>{let body={device_id:$('device').value,day:$('offlineDay').value,group_id:$('offlineGroup').value||null,requested_sec:seconds('offlineMinutes')};body.operation_id=operation('offline',body);let result=(await api('/quota/offline-grants','POST',body)).data;pending.delete('offline');await refresh();message('Đã giữ chỗ '+result.payload.seconds+' giây cho thiết bị.');})};
-$('pause').onclick=()=>run(async()=>{let body={operation_id:operation('pause/'+$('child').value,{})};let result=(await api('/children/'+$('child').value+'/pause','POST',body)).data;$('pauseResult').textContent='Tạm dừng đến '+new Date(result.ends_at*1000).toLocaleString('vi-VN');pending.delete('pause/'+$('child').value);message('Đã gửi tạm dừng 2 giờ.');});
-$('resume').onclick=()=>run(async()=>{await api('/children/'+$('child').value+'/pause','DELETE');pending.delete('pause/'+$('child').value);$('pauseResult').textContent='Đã hủy tạm dừng.';message('Giới hạn được áp dụng lại khi thiết bị nhận cập nhật.');});
-$('taskForm').onsubmit=e=>{e.preventDefault();run(async()=>{let body={title:$('taskTitle').value,description:$('taskDescription').value,reward_sec:seconds('taskMinutes'),deadline:Math.floor(new Date($('taskDeadline').value).getTime()/1000)};body.operation_id=operation('task',body);await api('/children/'+$('child').value+'/tasks','POST',body);pending.delete('task');$('taskForm').reset();await refresh();message('Đã giao nhiệm vụ.');})};
+$('offlineForm').onsubmit=e=>{e.preventDefault();run(async()=>{let body={device_id:$('device').value,day:$('offlineDay').value,group_id:$('offlineGroup').value||null,requested_sec:seconds('offlineMinutes')};body.operation_id=operation('offline',body);let result=(await api('/quota/offline-grants','POST',body)).data;pending.delete('offline');await refresh();message('Đã giữ chỗ '+clockDuration(result.payload.seconds)+' cho thiết bị.');})};
 </script>
 <script src="/dashboard.js"></script>
-<script>
-run(async()=>{
-  try{await init()}
-  catch(error){
-    if(error.status===401)message('Đăng nhập để quản lý thời gian.');
-    else throw error;
-  }
-});
-</script></html>
+<script>bootstrap();</script>
+</body>
+</html>

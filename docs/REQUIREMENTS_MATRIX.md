@@ -323,6 +323,7 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | F203 | B | DNS 127.0.0.1:53 UDP/TCP, tên miền con | agent/dns_proxy.py | test_f2.py (UDP/TCP, nhãn) | PASS | BLOCKED (W-F2-DNS) | — |
 | F204 | B | ≥ 95% bộ 50, 0 FP giáo dục | domain_catalog.csv, DomainFilter | test_f2.py::test_domain_case (60 ca) | PASS: chính 50/50 (37 allow, 13 block), FP giáo dục 0/20, bổ sung 10/10 | BLOCKED (browser) | — |
 | F205 | B | Sáu nhóm, ≥ 200 mục | agent/domain_catalog.csv (226 mục) | test_f2.py::test_catalog_safety_and_metadata | PASS | PASS | — |
+| F205 (mở rộng UI) | Theo yêu cầu | Ba danh mục bổ sung, công tắc và gán danh mục theo tên miền | agent/filter_policy.py, server/app/schemas.py, dashboard | test_profile_presets.py, test_f2.py | PASS (API và ra quyết định) | Chrome qua HTTPS loopback | DNS Proxy trên Windows guest còn chờ |
 | F206 | B | SafeSearch bằng DNS | filter_policy.SAFE_SEARCH, DNSProxy.rewrite | test_f2.py::test_dns_safesearch_warm_cache | PASS | BLOCKED (W-F2-SAFE) | Chỉ Google/Bing/YouTube |
 | F207 | N | DoH: endpoint, canary, chính sách browser | filter_policy.DOH_*, Set-F2LabNetwork.ps1 | test_f2.py | PASS | BLOCKED (W-F2-DOH) | DoH tùy chỉnh/VPN |
 | F208 | N | Chặn đổi DNS thủ công | Set-F2LabNetwork.ps1, Standard User | — | NOT TESTED | BLOCKED (W-F2-MANUAL) | Chưa có firewall rule cổng 53: truy vấn trực tiếp tới resolver ngoài vẫn đi được |
