@@ -10,14 +10,67 @@ Write-Host "====================================================" -ForegroundCol
 Write-Host "       KHỞI CHẠY HỆ THỐNG OPENGUARD KIDS            " -ForegroundColor Cyan
 Write-Host "====================================================" -ForegroundColor Cyan
 
-# 1. Kiểm tra uv và đồng bộ môi trường .venv
+# 1. Kiểm tra uv (tự cài bằng pip nếu thiếu) và đồng bộ môi trường .venv
 Write-Host "[1/6] Kiểm tra môi trường & đồng bộ thư viện..." -ForegroundColor Yellow
-if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
-    Write-Host "LỖI: Chưa tìm thấy 'uv' trong PATH. Hãy cài bằng: python -m pip install uv" -ForegroundColor Red
-    exit 1
+
+$UvExe = $null
+$UvPrefixArgs = @()
+
+if (Get-Command uv -ErrorAction SilentlyContinue) {
+    $UvExe = "uv"
+} else {
+    Write-Host " -> Chưa tìm thấy 'uv'. Đang tìm Python 3.11+ để tự động cài đặt..." -ForegroundColor DarkYellow
+
+    $PyExe = $null
+    $PyPrefixArgs = @()
+    $FoundOldVersion = $null
+
+    foreach ($Candidate in @(
+        @{ Exe = "python"; Args = @() },
+        @{ Exe = "py"; Args = @("-3") }
+    )) {
+        if (Get-Command $Candidate.Exe -ErrorAction SilentlyContinue) {
+            try {
+                $CheckArgs = $Candidate.Args + @("-c", "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}'); sys.exit(0 if sys.version_info >= (3, 11) else 2)")
+                $VerOut = & $Candidate.Exe @CheckArgs 2>$null
+                if ($LASTEXITCODE -eq 0) {
+                    $PyExe = $Candidate.Exe
+                    $PyPrefixArgs = $Candidate.Args
+                    break
+                } elseif ($LASTEXITCODE -eq 2) {
+                    $FoundOldVersion = ($VerOut | Out-String).Trim()
+                }
+            } catch {
+                # Bỏ qua alias Windows Store nếu Python chưa cài thật
+            }
+        }
+    }
+
+    if (-not $PyExe) {
+        if ($FoundOldVersion) {
+            Write-Host "LỖI: Phát hiện Python $FoundOldVersion, nhưng dự án yêu cầu Python 3.11 trở lên." -ForegroundColor Red
+        } else {
+            Write-Host "LỖI: Không tìm thấy Python 3.11+ trên máy. Hãy cài Python (tích chọn 'Add python.exe to PATH') rồi chạy lại." -ForegroundColor Red
+        }
+        exit 1
+    }
+
+    Write-Host " -> Đang cài đặt 'uv' qua pip..." -ForegroundColor Gray
+    $PipArgs = $PyPrefixArgs + @("-m", "pip", "install", "uv")
+    & $PyExe @PipArgs
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "LỖI: Không cài được 'uv' bằng pip. Hãy kiểm tra kết nối Internet rồi thử lại." -ForegroundColor Red
+        exit $LASTEXITCODE
+    }
+
+    # Gọi trực tiếp qua 'python -m uv' để chạy tiếp ngay không cần mở lại PowerShell
+    $UvExe = $PyExe
+    $UvPrefixArgs = $PyPrefixArgs + @("-m", "uv")
+    Write-Host " -> Đã cài xong 'uv'." -ForegroundColor Green
 }
 
-uv sync --locked --no-install-project
+$SyncArgs = $UvPrefixArgs + @("sync", "--locked", "--no-install-project")
+& $UvExe @SyncArgs
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $VenvPython = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
@@ -74,15 +127,6 @@ Start-Job -ScriptBlock {
     Start-Process "https://localhost:8443"
 } | Out-Null
 
-# 6. Khởi động Web Server
-Write-Host "[6/6] Khởi động OpenGuard Kids Server tại https://localhost:8443..." -ForegroundColor Green
-Write-Host "----------------------------------------------------" -ForegroundColor Gray
-Write-Host "Tài khoản demo : demo.parent" -ForegroundColor White
-Write-Host "Mật khẩu mẫu   : DemoPassword123! (hoặc mật khẩu bạn vừa nhập)" -ForegroundColor White
-Write-Host "(Nhấn Ctrl+C để dừng server)" -ForegroundColor Gray
-Write-Host "----------------------------------------------------" -ForegroundColor Gray
-
-& $VenvPython .\serve_quiet.py --cert lab-cert.pem --key lab.key
 # Kiểm tra và giải phóng cổng 8443 nếu còn tiến trình python cũ
 $PortOwners = Get-NetTCPConnection -LocalPort 8443 -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique
 foreach ($OwnerPid in $PortOwners) {
@@ -95,5 +139,20 @@ foreach ($OwnerPid in $PortOwners) {
         Write-Host "LỖI: Cổng 8443 đang bị chiếm bởi '$($Proc.ProcessName)' (PID $OwnerPid). Hãy tắt ứng dụng này trước." -ForegroundColor Red
         exit 1
     }
+}
+
+# 6. Khởi động Web Server
+Write-Host "[6/6] Khởi động OpenGuard Kids Server tại https://localhost:8443..." -ForegroundColor Green
+Write-Host "----------------------------------------------------" -ForegroundColor Gray
+Write-Host "Tài khoản demo : demo.parent" -ForegroundColor White
+Write-Host "Mật khẩu mẫu   : DemoPassword123! (hoặc mật khẩu bạn vừa nhập)" -ForegroundColor White
+Write-Host "(Nhấn Ctrl+C để dừng server)" -ForegroundColor Gray
+Write-Host "----------------------------------------------------" -ForegroundColor Gray
+
+$QuietServe = Join-Path $ProjectRoot "serve_quiet.py"
+if (Test-Path -LiteralPath $QuietServe) {
+    & $VenvPython $QuietServe --cert lab-cert.pem --key lab.key
+} else {
+    & $VenvPython -m server.app.serve --cert lab-cert.pem --key lab.key
 }
 exit $LASTEXITCODE

@@ -1,9 +1,18 @@
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
 PS1_FILE = BASE_DIR / "run_app.ps1"
+
+
+def get_venv_python():
+    """Trả về đường dẫn Python trong môi trường ảo .venv."""
+    if os.name == "nt":
+        return BASE_DIR / ".venv" / "Scripts" / "python.exe"
+    return BASE_DIR / ".venv" / "bin" / "python"
 
 
 def find_launcher_bat():
@@ -29,8 +38,42 @@ def check_required_files():
         sys.exit(1)
 
 
+def ensure_uv_command():
+    """Trả về lệnh gọi uv; tự động cài uv bằng pip nếu máy chưa có."""
+    if shutil.which("uv") is not None:
+        return ["uv"]
+
+    # Kiểm tra xem module uv đã có trong trình thông dịch hiện tại chưa
+    check_mod = subprocess.run(
+        [sys.executable, "-m", "uv", "--version"],
+        cwd=BASE_DIR,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if check_mod.returncode == 0:
+        return [sys.executable, "-m", "uv"]
+
+    # Kiểm tra yêu cầu Python 3.11 trở lên trước khi cài
+    if sys.version_info < (3, 11):
+        ver = f"{sys.version_info.major}.{sys.version_info.minor}"
+        print(f"[LỖI] Đang dùng Python {ver}, nhưng dự án yêu cầu Python 3.11 trở lên.")
+        return None
+
+    print("\n>>> Chưa tìm thấy 'uv'. Đang tự động cài đặt 'uv' bằng pip...")
+    install_res = subprocess.run(
+        [sys.executable, "-m", "pip", "install", "uv"],
+        cwd=BASE_DIR,
+    )
+    if install_res.returncode != 0:
+        print("[LỖI] Không thể cài 'uv' bằng pip. Hãy kiểm tra kết nối Internet rồi thử lại.")
+        return None
+
+    print("[OK] Đã cài xong 'uv'.")
+    return [sys.executable, "-m", "uv"]
+
+
 def launch_via_scripts():
-    """Tận dụng file .bat (hoặc fallback trực tiếp sang run_app.ps1) để chạy hệ thống và mở web."""
+    """Tận dụng file .bat (hoặc chạy trực tiếp run_app.ps1) để khởi động Server và mở web."""
     bat_file = find_launcher_bat()
 
     if bat_file is not None:
@@ -56,18 +99,34 @@ def launch_via_scripts():
 
 
 def run_pytest_suite():
-    """Chạy toàn bộ bộ test tự động ở chế độ hiển thị tiến độ chi tiết (-v)."""
-    venv_python = BASE_DIR / ".venv" / "Scripts" / "python.exe"
+    """Đồng bộ thư viện (tự cài uv nếu thiếu) và chạy toàn bộ bộ test pytest -v."""
+    venv_python = get_venv_python()
+
     if not venv_python.exists():
+        uv_cmd = ensure_uv_command()
+        if uv_cmd is None:
+            return
+
         print("\n>>> Chưa có .venv, đang đồng bộ thư viện bằng uv sync...")
-        sync_res = subprocess.run(["uv", "sync", "--locked", "--no-install-project"], cwd=BASE_DIR)
+        sync_res = subprocess.run(
+            uv_cmd + ["sync", "--locked", "--no-install-project"],
+            cwd=BASE_DIR,
+        )
         if sync_res.returncode != 0:
-            print("[LỖI] Không thể đồng bộ thư viện.")
+            print("[LỖI] Không thể đồng bộ thư viện vào .venv.")
+            return
+
+        if not venv_python.exists():
+            print(f"[LỖI] Không tìm thấy Python tại {venv_python} sau khi đồng bộ.")
             return
 
     print("\n>>> Đang chạy toàn bộ bộ kiểm thử pytest (-v để hiện từng bài test)...")
     try:
-        subprocess.run([str(venv_python), "-m", "pytest", "-v"], cwd=BASE_DIR)
+        result = subprocess.run([str(venv_python), "-m", "pytest", "-v"], cwd=BASE_DIR)
+        if result.returncode == 0:
+            print("\n[OK] Toàn bộ bộ kiểm thử pytest đã đạt.")
+        else:
+            print(f"\n[CẢNH BÁO] pytest kết thúc với mã {result.returncode}. Xem chi tiết lỗi phía trên.")
     except KeyboardInterrupt:
         print("\n[OK] Đã dừng chạy kiểm thử.")
 
