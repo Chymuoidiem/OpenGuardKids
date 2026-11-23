@@ -94,14 +94,21 @@ def default_draft(child):
     )
 
 
+def study_setting(policy):
+    return (policy.get("access") or {}).get("study")
+
+
 def apply_preset(draft, preset):
     """Apply the preset defaults while keeping independently configured rules."""
     minutes = {"strict": (60, 90), "balanced": (120, 120), "relaxed": (None, None)}
     weekday, weekend = minutes[preset]
     draft["quota"] = {"weekday_sec": None if weekday is None else 60 * weekday,
                       "weekend_sec": None if weekend is None else 60 * weekend}
+    access = draft.get("access") or {}
     draft["access"] = {
         "preset": preset,
+        "category_windows": access.get("category_windows", {}),
+        "study": access.get("study"),
         "category_filter_enabled": True,
         "category_actions": {
             "education": "allow",
@@ -116,7 +123,8 @@ def apply_preset(draft, preset):
     draft["default_unknown_domain_action"] = "allow" if preset == "relaxed" else "block_with_review"
     if preset == "relaxed":
         draft["schedule"] = {"days": [[True] * 48 for _ in range(7)]}
-        draft["group_budgets"] = []
+        draft["group_budgets"] = [row for row in draft["group_budgets"]
+                                  if row["group_id"] == "education" and study_setting(draft) is not None]
     return PolicyDraft.model_validate(draft)
 
 

@@ -154,7 +154,7 @@ summary::-webkit-details-marker { display: none; }
 .profile-bar select { width: 100%; font-weight: 650; }
 .page-heading { margin-block-end: 18px; }
 .page-heading > .hint { margin-block-start: 6px; }
-.overview-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.overview-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .metric-card { display: grid; align-content: start; gap: 9px; }
 .metric-heading { display: flex; align-items: center; gap: 9px; }
 #overview .metric-heading { min-height: 2.6em; }
@@ -162,16 +162,16 @@ summary::-webkit-details-marker { display: none; }
 .metric-icon { width: 36px; height: 36px; border-radius: 10px; }
 #overview .metric-card:nth-child(1) { background: var(--primary-light); }
 #overview .metric-card:nth-child(2) { background: var(--success-bg); }
-#overview .metric-card:nth-child(3) { background: var(--peach); }
-#overview .metric-card:nth-child(4) { background: var(--warning-bg); }
+#overview .metric-card:nth-child(3) { background: var(--warning-bg); }
 .metric-card:nth-child(2) .metric-icon, .rule-icon[data-group=education] {
   background: var(--success-bg); color: var(--success-ink);
 }
 #overview .metric-icon { background: var(--surface); }
-.metric-card:nth-child(3) .metric-icon, .rule-icon[data-group=games] {
+.rule-icon[data-group=games] {
   background: var(--peach); color: var(--peach-ink);
 }
-#overview .metric-card:nth-child(4) .metric-icon { color: var(--warning-ink); }
+#overview .metric-card:nth-child(3) .metric-icon { color: var(--warning-ink); }
+.study-note { margin-block: 10px 0; color: var(--success-ink); font-weight: 650; }
 .metric-value { font-size: clamp(1.25rem, 2.3vw, 1.85rem); line-height: 1.2; font-weight: 750;
   letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .metric-note { font-size: .875rem; color: var(--muted); }
@@ -384,8 +384,32 @@ pre { white-space: pre-wrap; font: inherit; }
 .preset-option input { float: inline-end; margin: 4px 0 0 8px; accent-color: var(--primary-strong); }
 #categoryRules { margin-block-start: 10px; }
 #categoryRules:disabled { opacity: .72; }
-#overviewCategories { margin-block-end: 12px; }
-#overviewCategories p { margin: 2px 0 0; }
+.overview-details > #overviewCategories { grid-column: 1 / -1; }
+.category-panel { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+.category-panel > footer { flex-basis: 100%; }
+.category-panel > .category-group {
+  flex: 1 1 246px; margin: 0; padding: 12px 14px; box-shadow: none; border-radius: 12px;
+  background: #f1f6f4; border-color: #dbe7e1; color: #35574b;
+}
+.category-panel > .category-group[data-access=blocked] {
+  background: #f3f4f7; border-color: #e0e3ea; color: #475569;
+}
+.category-panel .category-group h2, #childMode .category-group h2 { margin-block-end: 6px; font-size: 1.05rem; }
+.category-statuses { list-style: none; margin: 0; padding: 0; }
+.category-statuses > li {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start;
+  gap: 2px 8px; padding: 7px 0; border-block-start: 1px solid rgb(71 85 105 / 14%);
+}
+.category-statuses .metric-icon { grid-row: span 2; width: 26px; height: 26px; background: transparent; color: inherit; }
+.category-statuses .icon { width: 17px; height: 17px; }
+.category-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; font-size: .95rem; color: var(--ink); }
+.category-time, .category-empty { color: var(--muted); font-size: .85rem; }
+.category-time { grid-column: 2; margin: 0; font-variant-numeric: tabular-nums; }
+#childCategories { margin-block: 10px 16px; padding: 0; border: 0; box-shadow: none; }
+.category-window { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  gap: 8px 12px; margin-block: 8px 2px; }
+.category-window label { margin: 0; min-width: 0; }
+.category-window select { width: 100%; }
 .time-ring { --ring-size: 104px; position: relative; display: flex; flex-direction: column; justify-content: center;
   align-items: center; gap: 3px; isolation: isolate; width: var(--ring-size); aspect-ratio: 1; border-radius: 50%;
   background: conic-gradient(var(--primary) var(--remaining, 0%), #e4dfee 0); text-align: center; }
@@ -791,11 +815,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
               <h2 class="metric-heading"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-hourglass"></use></svg></span>Thời gian còn lại</h2>
               <div id="remainingRing" class="time-ring"><strong id="remainingToday"></strong></div>
               <p id="remainingNote" class="metric-note"></p>
-            </article>
-            <article class="card metric-card">
-              <h2 class="metric-heading"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-gamepad"></use></svg></span>Thời gian chơi còn lại</h2>
-              <div id="gamesRing" class="time-ring" hidden><strong id="gamesRemaining"></strong></div>
-              <p id="gamesRemainingNote" class="metric-note"></p>
+              <p id="studyRemainingNote" class="study-note" hidden>Ứng dụng học đã duyệt và tab web học tập được tiện ích xác nhận dùng hạn mức học riêng.</p>
             </article>
             <article class="card metric-card">
               <h2 class="metric-heading"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-messages-square"></use></svg></span>Yêu cầu đang chờ</h2>
@@ -818,10 +838,20 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
             </section>
           </div>
           <div class="overview-details">
-            <section class="card">
-              <h2>Danh mục được phép hôm nay</h2>
-              <ul id="overviewCategories" class="feature-list"></ul>
-              <a class="action-link" href="#filterPanel">Xem quy tắc lọc web <svg class="icon" aria-hidden="true"><use href="#icon-arrow-right"></use></svg></a>
+            <section id="overviewCategories" class="card category-panel" aria-label="Danh mục website hôm nay">
+              <section class="category-group" data-access="allowed" aria-labelledby="overviewAllowedTitle">
+                <h2 id="overviewAllowedTitle">Danh mục web được phép hôm nay</h2>
+                <ul class="category-statuses" role="list"></ul>
+                <p class="category-empty" hidden>Không có danh mục nào được phép.</p>
+              </section>
+              <section class="category-group" data-access="blocked" aria-labelledby="overviewBlockedTitle">
+                <h2 id="overviewBlockedTitle">Danh mục web không được phép hôm nay</h2>
+                <ul class="category-statuses" role="list"></ul>
+                <p class="category-empty" hidden>Không có danh mục nào bị hạn chế.</p>
+              </section>
+              <footer>
+                <a class="action-link" href="#filterPanel">Xem quy tắc lọc web <svg class="icon" aria-hidden="true"><use href="#icon-arrow-right"></use></svg></a>
+              </footer>
             </section>
             <section class="card">
               <h2>Thiết bị của trẻ</h2>
@@ -933,7 +963,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
           <a class="action-link" href="#groupQuotas">Chỉnh hạn mức nhóm</a>
         </section>
         <section id="quotaBalances"><h2>Số dư và thời gian đã giữ chỗ</h2><div id="balances" class="scroll"></div><div id="reservations" class="hint"></div></section>
-        <section><h2>Ngân sách offline riêng cho thiết bị</h2><p class="hint">Khoản cấp được giữ chỗ từ hạn mức chung. Mất mạng hoặc lease hết hạn chưa đối soát không tự hoàn khoản này. Có thể chuẩn bị cho hôm nay và hai ngày tiếp theo.</p><form id="offlineForm"><label>Thiết bị<select id="device"></select></label><label>Ngày<input id="offlineDay" type="date" required></label><label>Số phút<input id="offlineMinutes" type="number" min="1" max="1440" required value="10"></label><label>Phạm vi<select id="offlineGroup"><option value="">Ứng dụng không có nhóm</option><option value="education">Học tập + hạn mức chung</option><option value="games">Trò chơi + hạn mức chung</option></select></label><button>Cấp ngân sách offline</button></form></section>
+        <section><h2>Ngân sách offline riêng cho thiết bị</h2><p class="hint">Khoản cấp được giữ chỗ theo phạm vi đã chọn. Mất mạng hoặc lease hết hạn chưa đối soát không tự hoàn khoản này. Có thể chuẩn bị cho hôm nay và hai ngày tiếp theo.</p><form id="offlineForm"><label>Thiết bị<select id="device"></select></label><label>Ngày<input id="offlineDay" type="date" required></label><label>Số phút<input id="offlineMinutes" type="number" min="1" max="1440" required value="10"></label><label>Phạm vi<select id="offlineGroup"><option value="">Ứng dụng không có nhóm</option><option id="offlineEducation" value="education">Học tập + hạn mức chung</option><option value="games">Trò chơi + hạn mức chung</option></select></label><button>Cấp ngân sách offline</button></form></section>
       </div>
       <div class="data-view" data-page="applications" data-scoped hidden>
         <div id="applicationPanel" class="page-heading">
@@ -968,12 +998,22 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         </section>
         <section id="groupQuotas">
           <h2>Hạn mức học tập và trò chơi</h2>
-          <p class="hint" id="groupQuotaHelp">Các nhóm vẫn tính vào hạn mức chung. Để trống nếu không giới hạn theo nhóm.</p>
+          <p class="hint" id="groupQuotaHelp">Để trống số phút nếu nhóm ứng dụng chỉ cần dùng hạn mức chung. Quy tắc website được đặt trong mục Lọc web.</p>
           <form id="groupQuotaForm">
             <fieldset id="groupQuotaEdit">
+              <label class="toggle"><input id="studySeparate" type="checkbox" class="visually-hidden" role="switch"><span class="toggle-track" aria-hidden="true"></span>Học tập dùng hạn mức riêng</label>
               <div class="policy-inputs">
                 <label>Học tập (phút mỗi ngày)<input id="education" aria-describedby="groupQuotaHelp" type="number" min="0" max="1440" step="any"></label>
                 <label>Trò chơi (phút mỗi ngày)<input id="games" aria-describedby="groupQuotaHelp" type="number" min="0" max="1440" step="any"></label>
+              </div>
+              <div id="studyWindow" hidden>
+                <p class="hint">Đặt số phút học mỗi ngày. Khung giờ học vẫn nằm trong lịch dùng máy. Để trống hai mốc để dùng lịch chung.</p>
+                <div class="policy-inputs">
+                  <label>Giờ học từ<select id="studyStart"></select></label>
+                  <label>Giờ học đến<select id="studyEnd"></select></label>
+                </div>
+                <p class="hint">Giờ học riêng áp dụng cho ứng dụng học đã duyệt bằng SHA-256 và website học tập đang được xem trong Chrome hoặc Edge có tiện ích OpenGuard Kids · Giờ học. Khi chuyển sang tab hay ứng dụng khác, máy tính theo hạn mức chung.</p>
+                <a class="action-link" href="#applicationPanel">Chỉnh quy tắc ứng dụng</a>
               </div>
               <dl id="appGroupSummary" class="policy-stats"></dl>
               <div class="policy-actions"><button type="submit">Lưu hạn mức nhóm</button></div>
@@ -992,7 +1032,8 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
                 <h3>Danh mục nội dung</h3>
                 <label class="toggle"><input id="categoryFilterEnabled" class="visually-hidden" type="checkbox" role="switch"><span class="toggle-track" aria-hidden="true"></span>Bật lọc theo danh mục</label>
               </div>
-              <p class="hint">Mục “Theo lịch” áp dụng khung giờ và thời gian còn lại. Khi tắt, quy tắc riêng theo tên miền và SafeSearch vẫn hoạt động.</p>
+              <p class="hint">Chọn “Theo lịch” để đặt giờ bắt đầu và kết thúc mỗi ngày. Để trống cả hai để dùng lịch chung. Khung giờ riêng vẫn áp dụng trong lịch và hạn mức dùng máy chung. Khi tắt bộ lọc, quy tắc tên miền và SafeSearch vẫn hoạt động.</p>
+              <a class="action-link" href="#groupQuotas">Chỉnh hạn mức nhóm ứng dụng</a>
               <fieldset id="categoryRules">
                 <legend class="visually-hidden">Quy tắc danh mục</legend>
                 <ul id="webPolicyCategories" class="feature-list"></ul>
@@ -1182,6 +1223,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       <div>
         <h2>Thời gian dùng máy hôm nay</h2>
         <p id="childQuotaNote" class="hint"></p>
+        <p id="childStudyNote" class="study-note" hidden>Ứng dụng học đã duyệt và tab web học tập được tiện ích xác nhận dùng giờ học riêng.</p>
         <dl class="child-stats" id="childStats"></dl>
         <p id="childSchedule"></p>
         <p class="hint">Số liệu từ lần đồng bộ gần nhất. Em có thể xem thời gian trên máy ở khay OpenGuard Kids.</p>
@@ -1193,9 +1235,24 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       <a class="action-link" href="#reports"><svg class="icon" aria-hidden="true"><use href="#icon-chart-no-axes-column"></use></svg>Báo cáo của em</a>
     </div>
     <p id="childRequestResult" role="status"></p>
-    <h2>Hôm nay em được dùng</h2>
-    <p id="childAppNote" class="hint"></p>
-    <ul id="childApps" class="child-apps"></ul>
+    <p id="childCategoryNote" class="hint" role="status"></p>
+    <section id="childCategories" class="category-panel" aria-label="Danh mục website hôm nay" hidden>
+      <section class="category-group" data-access="allowed" aria-labelledby="childAllowedTitle">
+        <h2 id="childAllowedTitle">Danh mục web được phép hôm nay</h2>
+        <ul class="category-statuses" role="list"></ul>
+        <p class="category-empty" hidden>Không có danh mục nào được phép.</p>
+      </section>
+      <section class="category-group" data-access="blocked" aria-labelledby="childBlockedTitle">
+        <h2 id="childBlockedTitle">Danh mục web không được phép hôm nay</h2>
+        <ul class="category-statuses" role="list"></ul>
+        <p class="category-empty" hidden>Không có danh mục nào bị hạn chế.</p>
+      </section>
+    </section>
+    <details>
+      <summary>Ứng dụng trên máy và hạn mức nhóm</summary>
+      <p id="childAppNote" class="hint"></p>
+      <ul id="childApps" class="child-apps"></ul>
+    </details>
     <div class="child-quick">
       <a class="action-link" href="#childRulesPanel">Xem quy tắc</a>
       <a class="action-link" href="#childResponses">Xem phản hồi của bố mẹ</a>
@@ -1456,7 +1513,7 @@ async function refresh() {
   table.append(head);
   for (const [pool, row] of Object.entries(quota.data.pools)) {
     const line = node('tr');
-    const name = pool === 'common' ? 'Hạn mức chung' : groupLabel(pool.slice(6));
+    const name = pool === 'common' ? 'Hạn mức chung' : pool === 'study' ? 'Học tập riêng' : groupLabel(pool.slice(6));
     for (const value of [name, ...['base','reward','consumed','reserved','available'].map(key => duration(row[key]))]) {
       line.append(node('td', value));
     }

@@ -20,7 +20,9 @@ def test_parent_policy_editors_and_overview_are_served_at_both_routes(client):
         assert markup.ids["schedule"][0] == "table"
         assert markup.ids["scheduleView"][0] == "select"
         assert markup.ids["appDialog"][0] == "dialog"
-        assert {"overviewWeek", "gamesRemaining", "overviewBlocks", "recentRequests"} <= markup.ids.keys()
+        assert {"overviewWeek", "studyRemainingNote", "overviewBlocks", "recentRequests",
+                "studySeparate", "studyStart", "studyEnd"} <= markup.ids.keys()
+        assert "gamesRemaining" not in markup.ids
 
 
 def test_ui3_policy_round_trip_and_write_scope(client, app):

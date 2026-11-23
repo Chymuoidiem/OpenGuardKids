@@ -14,7 +14,7 @@ from .db import transaction
 from .devices import current_key, key_bytes
 from .http import active_device, audit, browser, engine, missing, now, owned_child, owned_device, rate, settings, ApiError
 from .models import Device, Outbox, Receipt
-from .policy import canonical, current_revision
+from .policy import canonical, current_revision, study_setting
 from .quota_models import (QuotaAccount, QuotaLedger, QuotaLease, LeaseAllocation, LeaseReceipt,
                            ParentPause, ParentTask, QuotaWarning)
 from .schemas import Closed, ShortText
@@ -22,6 +22,7 @@ from .security import digest, encode, new_id, encrypt, decrypt
 
 router = APIRouter(tags=["quota"])
 Positive = Annotated[int, Field(strict=True, ge=1, le=86400)]
+STUDY_POOL = "study"
 
 
 class LeaseDraft(Closed):
@@ -100,12 +101,20 @@ def day_bounds(day, policy):
     return tuple(int(datetime.combine(day + timedelta(days=n), time.min, zone).timestamp()) for n in (0, 1))
 
 
+def lease_pools(policy, group):
+    if group == "education" and study_setting(policy) is not None:
+        return [STUDY_POOL]
+    return ["common", f"group:{group}"] if group else ["common"]
+
+
 def limit(policy, day, pool):
     if pool == "common":
         amount = policy["quota"]["weekend_sec" if day.weekday() >= 5 else "weekday_sec"]
         warnings = policy["warnings"]
         return (amount + warnings["grace_duration_sec"] if amount is not None and
                 warnings["grace_mode"] == "after_quota" else amount)
+    if pool == STUDY_POOL:
+        pool = "group:education"
     groups = {"group:" + row["group_id"]: row["daily_limit_sec"] for row in policy["group_budgets"]}
     if pool not in groups:
         raise ApiError(422, "group", "Nhóm ứng dụng chưa có trong chính sách.")
@@ -180,12 +189,14 @@ def reserve(db, device, draft, mode, stamp, sign):
     if (mode == "online" and (draft.day != today or draft.version != revision.version)
             or mode == "offline" and not today <= draft.day <= today + timedelta(days=2)):
         raise ApiError(409, "quota_day_version", "Cần đồng bộ ngày và chính sách hiện tại.")
+    pools = lease_pools(revision.payload, draft.group_id)
     if mode == "online":
-        unsettled = db.scalar(select(func.count()).select_from(QuotaLease).where(
-            QuotaLease.device_id == device.id, QuotaLease.mode == "online", QuotaLease.state == "open"))
+        unsettled = db.scalar(select(func.count()).select_from(QuotaLease)
+            .join(LeaseAllocation, LeaseAllocation.lease_id == QuotaLease.id).where(
+                QuotaLease.device_id == device.id, QuotaLease.mode == "online", QuotaLease.state == "open",
+                LeaseAllocation.pool == pools[0]))
         if unsettled >= 2:
             raise ApiError(409, "reconcile_first", "Đối soát các lease trước khi nhận thêm.")
-    pools = ["common"] + (["group:" + draft.group_id] if draft.group_id else [])
     rows = [account(db, device.child_id, draft.day, pool, revision, stamp) for pool in pools]
     seconds = min([draft.requested_sec] + [available(row) for row in rows if available(row) is not None])
     if seconds <= 0:
@@ -231,7 +242,7 @@ def settle(db, device, lease_id, body, stamp):
     last = db.scalar(select(func.max(LeaseReceipt.sequence)).where(LeaseReceipt.lease_id == lease.id)) or 0
     allocations = list(db.scalars(select(LeaseAllocation).where(LeaseAllocation.lease_id == lease.id)))
     def total(item):
-        return body.cumulative if item.pool == "common" or body.group_cumulative is None else body.group_cumulative
+        return body.cumulative if item.pool in {"common", STUDY_POOL} or body.group_cumulative is None else body.group_cumulative
     if (lease.state == "closed" or body.sequence <= last or
             any(not item.consumed <= total(item) <= item.granted for item in allocations)):
         raise ApiError(409, "usage_conflict", "Số liệu đã chốt hoặc không tăng đơn điệu.")
@@ -312,7 +323,8 @@ def balances(child_id: UUID, request: Request, day: date | None = None):
         # Reading balances materializes ledger rows; keep it to days a grant can address.
         if not today - timedelta(days=7) <= chosen <= today + timedelta(days=2):
             raise ApiError(422, "quota_day", "Ngày nằm ngoài phạm vi ngân sách.")
-        pools = ["common"] + ["group:" + row["group_id"] for row in revision.payload["group_budgets"]]
+        pools = ["common"] + [lease_pools(revision.payload, row["group_id"])[-1]
+                              for row in revision.payload["group_budgets"]]
         rows = [account(db, child.id, chosen, pool, revision, now(request)) for pool in pools]
         return {"day": chosen.isoformat(), "pause_until": pause_until(db, child.id, now(request)),
                 "pools": {row.pool: dict(base=row.base_sec, reward=row.reward_sec,

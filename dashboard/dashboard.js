@@ -23,6 +23,7 @@ function updateConnection(state) {
     unavailable ? 'Chưa nhận được phản hồi từ máy chủ. Hãy thử lại.' : '';
   if (sessionRole === 'child-view' && (offline || unavailable)) {
     $('childApps').replaceChildren();
+    clearChildCategories();
     $('childNoticePanel').hidden = true;
     $('childAppNote').textContent = 'Chưa kiểm tra được quy tắc mới nhất.';
   }
@@ -328,6 +329,74 @@ function timestampLabel(seconds, zone) {
   return new Date(seconds * 1000).toLocaleString('vi-VN', {timeZone:zone, dateStyle:'short', timeStyle:'short'});
 }
 
+function clockLabel(seconds, zone) {
+  return new Intl.DateTimeFormat('vi-VN', {
+    timeZone:zone, hourCycle:'h23', hour:'2-digit', minute:'2-digit',
+  }).format(new Date(seconds * 1000));
+}
+
+function renderCategoryStatuses(id, {allowed_categories_today:rows, timezone:zone}) {
+  const labels = {
+    outside_schedule:'Ngoài khung giờ', exhausted:'Hết thời gian', paused:'Tạm dừng giới hạn',
+  };
+  const timeSources = {
+    schedule:'trong khung giờ', common:'theo hạn mức dùng máy chung', group:'theo hạn mức nhóm',
+    study:'theo hạn mức học tập riêng',
+  };
+  const byCategory = new Map(rows.map(row => [row.category, row]));
+  const groups = {allowed:[], blocked:[]};
+  for (const [key, name, icon] of categoryOptions) {
+    const entry = byCategory.get(key);
+    if (!entry) continue;
+
+    const item = node('li');
+    const title = node('p');
+    title.className = 'category-name';
+    title.append(node('strong', entry.uses_study ? name + ' (có tiện ích xác nhận)' : name));
+    if (labels[entry.state]) title.append(badge(labels[entry.state]));
+    item.append(featureIcon(icon, 'neutral'), title);
+
+    const details = [];
+    if (entry.allowed && entry.state !== 'paused') {
+      const source = timeSources[entry.remaining_basis] || 'theo lịch và hạn mức áp dụng';
+      details.push(entry.remaining_sec === null ? 'Không có giới hạn riêng theo danh mục web' :
+        'Còn ' + clockDuration(entry.remaining_sec, true) + ' ' + source);
+    }
+    const closesBySchedule = entry.remaining_basis === 'schedule' && entry.closes_at;
+    if (closesBySchedule) {
+      const day = entry.closes_at === entry.reset_at ? ' ngày mai' : ' hôm nay';
+      details.push('Đến ' + clockLabel(entry.closes_at, zone) + day);
+    }
+    if (entry.opens_at) details.push('Mở lại lúc ' + clockLabel(entry.opens_at, zone) + ' hôm nay');
+    else if (entry.state === 'outside_schedule' && entry.reason) details.push(entry.reason);
+    if (entry.reset_at && !(closesBySchedule && entry.closes_at === entry.reset_at)) {
+      details.push('Đặt lại lúc ' + clockLabel(entry.reset_at, zone) + ' ngày mai');
+    }
+    if (details.length) {
+      const facts = node('p', details.join(' · '));
+      facts.className = 'category-time';
+      item.append(facts);
+    }
+    groups[entry.allowed ? 'allowed' : 'blocked'].push(item);
+  }
+  const panel = $(id);
+  for (const group of panel.querySelectorAll('[data-access]')) {
+    const items = groups[group.dataset.access];
+    const list = group.querySelector('.category-statuses');
+    list.replaceChildren(...items);
+    list.hidden = !items.length;
+    group.querySelector('.category-empty').hidden = !!items.length;
+  }
+  panel.hidden = false;
+}
+
+function clearChildCategories() {
+  const panel = $('childCategories');
+  panel.hidden = true;
+  for (const list of panel.querySelectorAll('.category-statuses')) list.replaceChildren();
+  $('childCategoryNote').textContent = 'Chưa cập nhật được các danh mục website.';
+}
+
 function renderStats(container, items) {
   $(container).replaceChildren(...items.map(([title, value]) => {
     const item = node('div');
@@ -376,38 +445,26 @@ function renderOverview(data, recentDays) {
   const limit = today.quota_sec;
   $('usedToday').textContent = clockDuration(today.used_sec);
   const base = limit === null ? 'Không giới hạn thời lượng' : 'Hạn mức cơ bản ' + clockDuration(limit);
-  $('quotaLimit').textContent = base + (today.reward_sec ? ' · Thưởng ' + clockDuration(today.reward_sec) : '');
+  $('quotaLimit').textContent = base + (today.study_used_sec ? ' · Học riêng ' + clockDuration(today.study_used_sec) : '') +
+    (today.reward_sec ? ' · Thưởng ' + clockDuration(today.reward_sec) : '');
   const quota = $('quotaProgress');
   quota.hidden = !(limit > 0);
   if (!quota.hidden) {
     quota.max = limit;
-    quota.value = Math.min(limit, today.used_sec);
-    quota.setAttribute('aria-valuetext', duration(today.used_sec) + ' đã dùng · Hạn mức cơ bản ' + duration(limit));
+    quota.value = Math.min(limit, today.common_used_sec);
+    quota.setAttribute('aria-valuetext', duration(today.common_used_sec) + ' đã dùng từ hạn mức chung · Hạn mức cơ bản ' + duration(limit));
   }
   const total = limit === null ? null : limit + today.reward_sec;
   renderTimeRing('remainingRing', 'remainingToday', today.remaining_sec, total);
   renderTimeRing('timePageRing', 'timePageRemaining', today.remaining_sec, total);
   $('remainingNote').textContent = today.remaining_sec === null ? 'Lịch hôm nay vẫn áp dụng.' :
     today.reserved_sec ? 'Còn có thể cấp ' + clockDuration(today.available_sec) + ' sau khi trừ giờ đã giữ chỗ.' :
-      today.remaining_sec === 0 ? 'Đã hết thời gian theo hạn mức hôm nay.' : 'Số dư theo dữ liệu đã đồng bộ.';
+      today.remaining_sec === 0 ? 'Đã hết hạn mức dùng máy chung hôm nay.' : 'Số dư theo dữ liệu đã đồng bộ.';
+  $('studyRemainingNote').hidden = !data.separate_study;
   renderStats('quotaToday', [
     ['Đã dùng hôm nay', clockDuration(today.used_sec)], ['Giờ thưởng', clockDuration(today.reward_sec)],
   ]);
-  $('overviewCategories').replaceChildren(...data.allowed_categories_today.map(({category, allowed, reason}) => {
-    const [, name, icon] = webCategories.find(([key]) => key === category);
-    const tone = allowed ? 'success' : 'danger';
-    const row = node('li');
-    row.className = 'feature-line';
-    const label = node('div');
-    label.className = 'feature-item';
-    const copy = node('div');
-    const description = node('p', reason);
-    description.className = 'hint';
-    copy.append(node('strong', name), description);
-    label.append(featureIcon(icon, tone), copy);
-    row.append(label, badge(allowed ? 'Cho phép' : 'Không cho phép', tone));
-    return row;
-  }));
+  renderCategoryStatuses('overviewCategories', data);
   renderStats('overviewBlocks', [['Ứng dụng', today.blocked_apps], ['Website', today.blocked_domains]]);
 
   if (recentDays) renderOverviewWeek(recentDays, today.day);
@@ -1289,8 +1346,8 @@ function horizontalBars(container, values, measure, label, {distribution = false
 }
 
 function renderGroupDuration({day, pools}) {
-  const groups = Object.entries(pools).filter(([key]) => key.startsWith('group:'))
-    .map(([key, row]) => ({name:groupLabel(key.slice(6)), seconds:row.consumed}))
+  const groups = Object.entries(pools).filter(([key]) => key === 'study' || key.startsWith('group:'))
+    .map(([key, row]) => ({name:key === 'study' ? 'Học tập riêng' : groupLabel(key.slice(6)), seconds:row.consumed}))
     .sort((left, right) => right.seconds - left.seconds);
   const total = groups.reduce((sum, row) => sum + row.seconds, 0);
   $('groupDurationNote').textContent = 'Ngày ' + civilDate(day) +
@@ -1446,6 +1503,15 @@ function auditValues(action, data) {
       const presetLabel = presetChoices.find(([key]) => key === filter.access.preset)?.[1];
       if (presetLabel) values.push('Mức kiểm soát · ' + presetLabel);
       values.push('Lọc theo danh mục · ' + (filter.access.category_filter_enabled ? 'Bật' : 'Tắt'));
+      if (filter.access.study) {
+        const window = filter.access.study;
+        values.push('Học tập dùng hạn mức riêng · ' + (window === 'shared_schedule' ? 'Theo lịch dùng máy' :
+          slotClock(window.start_slot) + '–' + slotClock(window.end_slot)));
+      }
+      for (const [key, window] of Object.entries(filter.access.category_windows || {})) {
+        const name = categoryOptions.find(([category]) => category === key)[1];
+        values.push(name + ' · ' + slotClock(window.start_slot) + '–' + slotClock(window.end_slot));
+      }
     }
     if (Array.isArray(filter.group_budgets)) values.push(...filter.group_budgets.map(group =>
       groupLabel(group.group_id) + ' · ' + duration(group.daily_limit_sec)));
@@ -1598,10 +1664,10 @@ function childTimeBadge(remaining, hours, paused, threshold) {
     ['Ngoài lịch', 'warning', 'Bố mẹ chưa đặt thêm khung giờ nào cho hôm nay.'];
   if (remaining === 0) return ['Đã hết giờ', 'warning', 'Đã dùng hết thời gian bố mẹ đặt theo số liệu đã đồng bộ.'];
   if (remaining != null && remaining <= threshold) return ['Sắp hết giờ', 'warning', 'Em hãy lưu việc đang làm nhé.'];
-  return ['Đang mở', 'success', 'Bây giờ nằm trong giờ bố mẹ cho dùng.'];
+  return ['Trong khung giờ', 'success', 'Bây giờ nằm trong giờ bố mẹ cho dùng.'];
 }
 
-function renderChildApps(payload, pools, today, hours, paused, threshold) {
+function renderChildApps(payload, pools, today, hours, now, paused, threshold) {
   const exceptions = new Set(payload.permanent_exceptions.filter(rule => rule.kind === 'application').map(rule => rule.subject));
   const byName = new Map();
   for (const rule of payload.application_rules) {
@@ -1610,16 +1676,21 @@ function renderChildApps(payload, pools, today, hours, paused, threshold) {
     byName.get(rule.name).push(rule);
   }
   const rows = [];
+  const study = payload.access?.study;
+  const studyHours = study && study !== 'shared_schedule' ? childSchedule({
+    ...payload, schedule:{days:payload.schedule.days.map(day =>
+      day.map((allowed, slot) => allowed && slot >= study.start_slot && slot < study.end_slot))},
+  }, today.day, now) : hours;
   const preset = payload.access?.preset;
   const weekday = new Date(today.day + 'T00:00:00Z').getUTCDay();
   const gamesClosed = !paused && (preset === 'strict' || (preset === 'balanced' && weekday >= 1 && weekday <= 5));
   const gameStatus = ['Bị chặn', 'danger', preset === 'strict' ? 'Bố mẹ đang chặn trò chơi.' : 'Bố mẹ cho chơi vào cuối tuần.'];
-  function addRow(name, icon, status, group, remaining, ruleReason) {
+  function addRow(name, icon, status, budget, ruleReason, availability = hours) {
     const [label, tone, explanation] = status;
     const row = node('li');
     const copy = node('div');
-    const time = [remaining == null ? (group === null ? 'Không giới hạn thời lượng' : 'Theo giờ dùng máy chung') :
-      'Còn ' + clockDuration(remaining, true), 'Lịch dùng máy · ' + hours.periods];
+    const time = [budget.remaining === null ? 'Không giới hạn thời lượng' :
+      'Còn ' + clockDuration(budget.remaining, true) + ' theo ' + budget.scope, 'Theo lịch · ' + availability.periods];
     if (label === 'Bị chặn') time[0] = 'Không có thời gian được phép';
     const meta = node('p', time.join(' · '));
     meta.className = 'hint';
@@ -1627,39 +1698,47 @@ function renderChildApps(payload, pools, today, hours, paused, threshold) {
     row.append(featureIcon(icon, tone), copy, badge(label, tone));
     rows.push(row);
   }
+  const commonBudget = {remaining:today.remaining_sec, scope:'hạn mức dùng máy chung'};
   function balance(group) {
     const groupLeft = childGroupRemaining(pools['group:' + group]);
-    return groupLeft === null ? today.remaining_sec : today.remaining_sec === null ? groupLeft : Math.min(groupLeft, today.remaining_sec);
+    if (groupLeft === null || (commonBudget.remaining !== null && commonBudget.remaining <= groupLeft)) return commonBudget;
+    return {remaining:groupLeft, scope:'hạn mức nhóm'};
   }
   const groups = new Set(payload.group_budgets.map(row => row.group_id));
   if (preset === 'strict' || preset === 'balanced') groups.add('games');
   for (const group of groups) {
-    const remaining = balance(group);
-    const status = group === 'games' && gamesClosed ? gameStatus : childTimeBadge(remaining, hours, paused, threshold);
-    addRow(groupLabel(group), group === 'games' ? 'gamepad' : 'blocks', status, group, remaining,
-      'Giờ của nhóm vẫn theo quy tắc của từng ứng dụng.');
+    if (group === 'education' && study) {
+      const remaining = childGroupRemaining(pools.study);
+      addRow('Ứng dụng học tập được duyệt', 'blocks', childTimeBadge(remaining, studyHours, paused, threshold),
+        {remaining, scope:'hạn mức học tập riêng'}, 'Dùng cùng hạn mức với website học tập được tiện ích xác nhận.', studyHours);
+      continue;
+    }
+    const budget = balance(group);
+    const status = group === 'games' && gamesClosed ? gameStatus : childTimeBadge(budget.remaining, hours, paused, threshold);
+    addRow('Nhóm ứng dụng ' + groupLabel(group), group === 'games' ? 'gamepad' : 'blocks', status, budget,
+      'Từng ứng dụng vẫn theo quy tắc riêng.');
   }
   for (const [name, rules] of byName) {
     const named = rules.filter(rule => !rule.sha256);
     const rule = named.find(rule => rule.action === 'block') || named[0] || rules[0];
-    const group = rule.group_id;
-    const remaining = balance(group);
+    const group = study && rule.group_id === 'education' ? null : rule.group_id;
+    const budget = balance(group);
     const conditional = rules.some(item => item.sha256);
     const status = conditional ? ['Tùy phiên bản', 'info', 'Bố mẹ đặt quy tắc theo phiên bản ứng dụng. Hãy xem thông báo trên máy.'] :
       rule.action === 'block' ? ['Bị chặn', 'danger', 'Bố mẹ đã đặt quy tắc chặn ứng dụng này.'] :
-      childTimeBadge(remaining, hours, paused, threshold);
+      childTimeBadge(budget.remaining, hours, paused, threshold);
     if (!conditional && rule.action === 'allow' && !group && payload.group_budgets.length &&
-        !paused && hours.open && remaining !== 0) {
+        !paused && hours.open && budget.remaining !== 0) {
       status.splice(0, 3, 'Theo lịch', 'info', 'Máy sẽ kiểm tra ứng dụng có thuộc nhóm giới hạn riêng hay không.');
     }
-    addRow(name, group === 'games' ? 'gamepad' : 'monitor', status, group, remaining, conditional ? null : rule.reason);
+    addRow(name, group === 'games' ? 'gamepad' : 'monitor', status, budget, conditional ? null : rule.reason);
   }
   if ((!rows.length || (!byName.size && !payload.group_budgets.length)) && payload.f2?.default_app_action !== 'block') {
     addRow('Ứng dụng theo quy tắc chung', 'monitor', childTimeBadge(today.remaining_sec, hours, paused, threshold),
-      null, today.remaining_sec, null);
+      commonBudget, null);
   }
   $('childApps').replaceChildren(...rows);
-  $('childAppNote').textContent = 'Theo quy tắc của bố mẹ. “Đang mở” nghĩa là đang trong giờ được phép dùng. ' +
+  $('childAppNote').textContent = 'Phần này áp dụng cho các ứng dụng trên máy. ' +
     (payload.f2?.default_app_action === 'block' ? 'Ứng dụng chưa được bố mẹ cho phép sẽ bị chặn theo quy tắc mặc định.' :
       'Ứng dụng chưa có quy tắc riêng vẫn theo lịch và thời gian dùng máy chung.');
 }
@@ -1670,23 +1749,29 @@ function renderChildOverview(data, payload, quota, now) {
   $('childDate').textContent = new Intl.DateTimeFormat('vi-VN', {dateStyle:'full', timeZone:'UTC'})
     .format(new Date(today.day + 'T00:00:00Z'));
   const total = today.quota_sec === null ? null : today.quota_sec + today.reward_sec;
-  const fraction = total > 0 ? Math.min(1, today.used_sec / total) : total === 0 ? 1 : 0;
+  const fraction = total > 0 ? Math.min(1, today.common_used_sec / total) : total === 0 ? 1 : 0;
   $('childRing').style.setProperty('--used', fraction * 100 + '%');
   $('childRemaining').textContent = clockDuration(today.remaining_sec, true);
   const matching = data.policy_version === payload.version && quota?.day === today.day && data.timezone === payload.timezone;
-  const games = quota?.pools['group:games'];
-  const groupLeft = matching ? childGroupRemaining(games) : null;
-  const gameText = !matching ? 'Chưa cập nhật' : groupLeft === null ? 'Theo giờ dùng máy chung' : clockDuration(groupLeft, true);
   renderStats('childStats', [['Đã dùng', childDuration(today.used_sec)], ['Tổng thời gian', childDuration(total)],
-    ['Giờ trò chơi còn lại theo nhóm', gameText]]);
-  $('childQuotaNote').textContent = (today.reward_sec ? 'Hôm nay em có thêm ' + childDuration(today.reward_sec) + ' được thưởng. ' : '') +
-    (groupLeft === null ? '' : 'Trò chơi cũng dùng thời gian chung.');
+    ...(data.separate_study ? [['Học tập riêng đã dùng', childDuration(today.study_used_sec)]] : []),
+    ['Đặt lại hạn mức', total === null ? 'Theo lịch dùng máy' : clockLabel(data.day_reset_at, data.timezone) + ' ngày mai']]);
+  $('childStudyNote').hidden = !data.separate_study;
+  $('childQuotaNote').textContent = today.reward_sec ? 'Hôm nay em có thêm ' + childDuration(today.reward_sec) + ' được thưởng.' : '';
   const paused = data.pause_until > now.getTime() / 1000;
   const hours = childSchedule(payload, today.day, now);
   const threshold = Math.max(0, ...payload.warnings.thresholds_sec);
   $('childSchedule').textContent = matching ? 'Lịch hôm nay · ' + hours.periods + (paused ? ' · Bố mẹ đang tạm dừng giới hạn.' : '') :
     'Đang chờ lịch và thời gian cùng cập nhật.';
-  if (matching && navigator.onLine) renderChildApps(payload, quota.pools, today, hours, paused, threshold);
+  if (navigator.onLine && data.policy_version === payload.version) {
+    renderCategoryStatuses('childCategories', data);
+    $('childCategoryNote').textContent = data.separate_study ?
+      'Tab web học tập đang được xem dùng giờ học riêng khi có tiện ích xác nhận. Các tab khác dùng hạn mức chung.' :
+      'Khi mở website, quy tắc từng trang, lịch và hạn mức dùng máy vẫn áp dụng.';
+  } else {
+    clearChildCategories();
+  }
+  if (matching && navigator.onLine) renderChildApps(payload, quota.pools, today, hours, now, paused, threshold);
   else {
     $('childApps').replaceChildren();
     $('childAppNote').textContent = 'Chưa kiểm tra được khung giờ và quy tắc ứng dụng mới nhất.';
@@ -1695,7 +1780,8 @@ function renderChildOverview(data, payload, quota, now) {
   if (matching && !paused && hours.open === false) {
     notices.push(['warning', 'Ngoài giờ dùng máy theo lịch bố mẹ đặt. ' + (hours.next ? 'Em có thể dùng tiếp từ ' + hours.next + '.' : 'Em có thể xem lịch các ngày khác ở phần Quy tắc.')]);
   } else if (matching && !paused && hours.open && today.remaining_sec === 0) {
-    notices.push(['warning', 'Đã hết thời gian theo hạn mức bố mẹ đặt. Em có thể xin thêm giờ.']);
+    notices.push(['warning', 'Đã hết hạn mức dùng máy chung. ' + (data.separate_study ?
+      'Em có thể tiếp tục học nếu còn giờ học riêng hoặc xin thêm giờ dùng máy.' : 'Em có thể xin thêm giờ.')]);
   } else if (matching && !paused && hours.open && today.remaining_sec !== null && today.remaining_sec <= threshold) {
     notices.push(['warning', 'Còn ' + childDuration(today.remaining_sec) + ' theo hạn mức bố mẹ đặt. Em hãy lưu việc đang làm.']);
   }
@@ -1773,6 +1859,7 @@ async function refreshChild(includeAudit = true) {
     if (error.status === 401) throw error;
     $('childSchedule').textContent = 'Chưa cập nhật được lịch và thời gian. Em hãy thử lại.';
     $('childApps').replaceChildren();
+    clearChildCategories();
     $('childAppNote').textContent = 'Chưa kiểm tra được quy tắc mới nhất.';
     $('childNoticePanel').hidden = true;
     if ($('reportData').hidden) featureState('report', 'error', 'Chưa tải được báo cáo. ' + errorText(error));
@@ -2137,20 +2224,12 @@ function groupBalance(row) {
 }
 
 function renderQuotaPools(pools) {
-  const games = pools['group:games'];
-  const commonLeft = childGroupRemaining(pools.common);
-  const gameLeft = childGroupRemaining(games);
-  const useGroup = gameLeft !== null && (commonLeft === null || gameLeft <= commonLeft);
-  const source = useGroup ? games : pools.common;
-  const total = source.base == null ? null : source.base + source.reward;
-  renderTimeRing('gamesRing', 'gamesRemaining', useGroup ? gameLeft : commonLeft, total);
-  $('gamesRing').hidden = false;
-  $('gamesRemainingNote').textContent = useGroup ? 'Theo hạn mức nhóm. Lịch trò chơi vẫn áp dụng.' :
-    'Theo hạn mức chung. Lịch trò chơi vẫn áp dụng.';
   const groups = [...new Set([...quotaGroups, ...Object.keys(pools)
     .filter(key => key.startsWith('group:')).map(key => key.slice(6))])];
-  renderStats('timeGroupSummary', groups.map(group => [groupLabel(group), groupBalance(pools['group:' + group])]));
-  renderStats('appGroupSummary', quotaGroups.map(group => [groupLabel(group), groupBalance(pools['group:' + group])]));
+  const groupStats = group => group === 'education' && pools.study ?
+    ['Học tập riêng', groupBalance(pools.study)] : [groupLabel(group), groupBalance(pools['group:' + group])];
+  renderStats('timeGroupSummary', groups.map(groupStats));
+  renderStats('appGroupSummary', quotaGroups.map(groupStats));
 }
 
 function setPolicyFeedback(id, text = '', tone = '') {
@@ -2174,6 +2253,17 @@ function renderGroupFields() {
   for (const group of quotaGroups) {
     $(group).value = minutes(policy.group_budgets.find(row => row.group_id === group)?.daily_limit_sec ?? null);
   }
+  const study = policy.access?.study;
+  $('studySeparate').checked = study != null;
+  $('studyStart').value = study?.start_slot ?? '';
+  $('studyEnd').value = study?.end_slot ?? '';
+  $('offlineEducation').textContent = study != null ? 'Chỉ hạn mức học tập riêng' : 'Học tập + hạn mức chung';
+  updateStudyControls();
+}
+
+function updateStudyControls() {
+  $('studyWindow').hidden = !$('studySeparate').checked;
+  $('education').required = $('studySeparate').checked;
 }
 
 function initializePolicyEditors() {
@@ -2203,11 +2293,21 @@ function editorIsDirty() {
     $('grace').value !== policy.warnings.grace_mode ||
     quotaGroups.some(group => $(group).value !== String(minutes(policy.group_budgets.find(row =>
       row.group_id === group)?.daily_limit_sec ?? null))) ||
+    $('studySeparate').checked !== (policy.access?.study != null) ||
+    ($('studySeparate').checked &&
+      ($('studyStart').value !== String(policy.access?.study?.start_slot ?? '') ||
+       $('studyEnd').value !== String(policy.access?.study?.end_slot ?? ''))) ||
     JSON.stringify(scheduleDraft) !== JSON.stringify(savedSchedule) ||
     JSON.stringify(domainDraft) !== JSON.stringify(policy.domain_rules) || hasDomainFormInput() ||
     $('unknownDomain').value !== policy.default_unknown_domain_action ||
     $('categoryFilterEnabled').checked !== (policy.access?.category_filter_enabled ?? true) ||
     webCategories.some(([key]) => $('category-' + key).value !== categoryAction(key)) ||
+    categoryOptions.some(([key]) => {
+      const window = policy.access?.category_windows?.[key];
+      return categoryActionInput(key).value === 'timed' &&
+        ($('categoryStart-' + key).value !== String(window?.start_slot ?? '') ||
+          $('categoryEnd-' + key).value !== String(window?.end_slot ?? ''));
+    }) ||
     $('defaultAppAction').value !== appDefaultAction() ||
     $('blockDoh').checked !== (policy.f2?.block_doh ?? true) ||
     Object.entries(providers).some(([provider, id]) =>
@@ -2306,6 +2406,7 @@ $('quotaForm').onsubmit = event => {
   }, renderQuotaFields, {refreshData:true});
 };
 
+$('studySeparate').onchange = updateStudyControls;
 $('groupQuotaForm').onsubmit = event => {
   event.preventDefault();
   saveEditor('groupSaveState', draft => {
@@ -2315,6 +2416,16 @@ $('groupQuotaForm').onsubmit = event => {
       if (budget) budget.daily_limit_sec = limit;
       else if (limit !== null) draft.group_budgets.push({group_id:group, daily_limit_sec:limit});
     }
+    const start = $('studyStart').value;
+    const end = $('studyEnd').value;
+    let study = null;
+    if ($('studySeparate').checked) {
+      if ((start || end) && (!start || !end || Number(start) >= Number(end))) {
+        throw Error('Đặt đủ giờ học từ và đến. Giờ kết thúc phải sau giờ bắt đầu.');
+      }
+      study = start ? {start_slot:Number(start), end_slot:Number(end)} : 'shared_schedule';
+    }
+    if (study !== null || draft.access) draft.access = {...draft.access, study};
   }, () => {
     renderGroupFields();
     renderApps();
@@ -2335,6 +2446,8 @@ for (const id of ['copyFrom', 'copyTo']) $(id).replaceChildren(...options(schedu
 for (const id of ['scheduleView', 'rangeDay']) $(id).replaceChildren(...options([allDays, ...scheduleDays]));
 $('copyTo').value = '1';
 const slotOptions = Array.from({length:49}, (_, index) => [String(index), slotClock(index)]);
+$('studyStart').replaceChildren(...options([['', 'Theo lịch chung'], ...slotOptions.slice(0, 48)]));
+$('studyEnd').replaceChildren(...options([['', 'Theo lịch chung'], ...slotOptions.slice(1)]));
 $('rangeFrom').replaceChildren(...options(slotOptions.slice(0, 48)));
 $('rangeTo').replaceChildren(...options(slotOptions.slice(1)));
 $('rangeFrom').value = '14';
@@ -2606,7 +2719,8 @@ $('saveFilters').onclick = () => saveEditor('filterSaveState', draft => {
   draft.domain_rules = structuredClone(domainDraft);
   draft.default_unknown_domain_action = $('unknownDomain').value;
   draft.access = {...draft.access, category_filter_enabled:$('categoryFilterEnabled').checked,
-    category_actions:Object.fromEntries(webCategories.map(([key]) => [key, $('category-' + key).value]))};
+    category_actions:Object.fromEntries(webCategories.map(([key]) => [key, $('category-' + key).value])),
+    category_windows:readCategoryWindows()};
   draft.safesearch.providers = Object.keys(providers).filter(key => $(providers[key]).checked);
   draft.safesearch.enabled = draft.safesearch.providers.length > 0;
 }, renderFilters);
@@ -2621,6 +2735,7 @@ const webCategories = [
   ['violence', 'Bạo lực', 'shield', 'block'],
   ['age_inappropriate', 'Nội dung khác không phù hợp lứa tuổi', 'shield', 'block'],
 ];
+const categoryOptions = [...webCategories, ['uncategorized', 'Chưa phân loại', 'globe']];
 const presetChoices = [
   ['strict', 'Chặt chẽ', 'Gợi ý 6–8 tuổi', '60 phút ngày thường, 90 phút cuối tuần. Ưu tiên ứng dụng và web học tập, chặn trò chơi.'],
   ['balanced', 'Cân bằng', 'Gợi ý 9–11 tuổi', '2 giờ mỗi ngày. Giải trí theo lịch, lọc web theo danh mục và trò chơi vào cuối tuần.'],
@@ -2650,17 +2765,58 @@ function categoryAction(key) {
   return policy.access?.category_actions[key] ?? webCategories.find(([id]) => id === key)[3];
 }
 
+function categoryActionInput(key) {
+  return $(key === 'uncategorized' ? 'unknownDomain' : 'category-' + key);
+}
+
+function readCategoryWindows() {
+  const windows = {...policy.access?.category_windows};
+  for (const [key, name] of categoryOptions) {
+    if (categoryActionInput(key).value !== 'timed') continue;
+    const start = $('categoryStart-' + key).value;
+    const end = $('categoryEnd-' + key).value;
+    if (!start && !end) delete windows[key];
+    else if (!start || !end || Number(start) >= Number(end)) {
+      throw Error(name + ' cần đủ giờ bắt đầu và kết thúc. Giờ kết thúc phải sau giờ bắt đầu.');
+    } else {
+      windows[key] = {start_slot:Number(start), end_slot:Number(end)};
+    }
+  }
+  return windows;
+}
+
+function categoryWindowEditor(key, name) {
+  const fields = node('div');
+  fields.className = 'category-window';
+  const window = policy.access?.category_windows?.[key];
+  for (const [labelText, id, choices, value] of [
+    ['Từ', 'categoryStart-', slotOptions.slice(0, 48), window?.start_slot],
+    ['Đến', 'categoryEnd-', slotOptions.slice(1), window?.end_slot],
+  ]) {
+    const label = node('label', labelText);
+    const select = node('select');
+    select.id = id + key;
+    select.setAttribute('aria-label', name + ' · ' + labelText.toLowerCase());
+    select.append(new Option('Theo lịch dùng máy', ''), ...options(choices));
+    select.value = value ?? '';
+    label.append(select);
+    fields.append(label);
+  }
+  return fields;
+}
+
 function renderWebPolicy() {
-  const rows = [...webCategories, ['uncategorized', 'Chưa phân loại', 'globe']].map(([category, name, icon]) => {
+  const rows = categoryOptions.map(([category, name, icon]) => {
     const row = node('li');
-    row.className = 'feature-line';
+    const heading = node('div');
+    heading.className = 'feature-line';
     const summary = node('div');
     summary.className = 'feature-item';
     const select = node('select');
     const label = node('label', name);
     if (category === 'uncategorized') {
       select.id = 'unknownDomain';
-      select.append(new Option('Chặn', 'block_with_review'), new Option('Cho phép', 'allow'));
+      select.append(new Option('Chặn', 'block_with_review'), new Option('Theo lịch', 'timed'), new Option('Cho phép', 'allow'));
       select.value = policy.default_unknown_domain_action;
     } else {
       select.id = 'category-' + category;
@@ -2669,7 +2825,11 @@ function renderWebPolicy() {
     }
     label.htmlFor = select.id;
     summary.append(featureIcon(icon, 'info'), label);
-    row.append(summary, select);
+    heading.append(summary, select);
+    const hours = categoryWindowEditor(category, name);
+    select.onchange = () => { hours.hidden = select.value !== 'timed'; };
+    select.onchange();
+    row.append(heading, hours);
     return row;
   });
   $('webPolicyCategories').replaceChildren(...rows);

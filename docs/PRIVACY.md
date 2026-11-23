@@ -18,6 +18,8 @@ Bảng và payload sự kiện có đúng bảy trường. Mỗi batch có ID v�
 
 Ứng dụng không thu thập URL đầy đủ, tiêu đề cửa sổ, phím gõ, hình ảnh màn hình, microphone, camera, tin nhắn hoặc nội dung tài liệu. Proxy HTTPS chỉ dùng với origin lab đã cấu hình. Đường dẫn được xử lý trong bộ nhớ để quyết định lọc. Danh mục website và Public Suffix List được đóng gói cục bộ. Không có dịch vụ phân tích bên thứ ba.
 
+Khi bật hạn mức học riêng và cài tiện ích trên hồ sơ Chrome hoặc Edge của trẻ, tiện ích đọc địa chỉ tab đang xem để tách tên miền. Chỉ tên miền được truyền qua loopback đến Agent trên cùng máy và giữ tạm trong bộ nhớ để chọn hạn mức. Tín hiệu này không được xuất thành lịch sử tab, ghi vào sự kiện hoặc gửi lên server. Tiện ích không chạy trong cửa sổ ẩn danh.
+
 ## Hồ sơ, bảo mật và nghiệp vụ
 
 | Dữ liệu | Mục đích | Thời hạn lưu | Người được xem | Cách xóa |

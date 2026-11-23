@@ -415,7 +415,7 @@ class Tray:
         self.balance_detail.set(detail)
         if today and today["quota_sec"] is not None:
             total = today["quota_sec"] + today["reward_sec"]
-            used = today["used_sec"]
+            used = today.get("common_used_sec", today["used_sec"])
             self.quota_progress.configure(maximum=total or 1, value=min(total, used) if total else 1)
             if not self.quota_progress.winfo_manager():
                 self.quota_progress.pack(fill="x", pady=5, before=self.balance_label)

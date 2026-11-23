@@ -404,3 +404,9 @@ P01–P12 đã hiện thực và có kiểm thử tự động; P13 (đo lườn
 ## Cập nhật giao diện và chính sách (2026-11-22)
 
 Mức kiểm soát, danh mục web và báo cáo dùng luồng chính sách và dữ liệu của P04, P06, P09–P11. Kiểm tra hồ sơ cũ, tạo và đổi mức, chữ ký bản chính sách, quyền truy cập báo cáo và giao diện ở hai vai trò. Khi nghiệm thu trên guest, cập nhật Windows Agent rồi kiểm tra chặn theo danh mục, theo lịch và các quy tắc riêng qua DNS Proxy. [Tiến độ giao diện](UI_PROGRESS.md#mức-kiểm-soát-danh-mục-và-báo-cáo)
+
+Hai giao diện dùng cùng dữ liệu báo cáo để hiển thị danh mục website theo trạng thái được phép và không được phép. Các ca kiểm tra gồm nhóm rỗng, khung giờ, tạm dừng giới hạn và bố cục trên điện thoại. [Kết quả kiểm tra](PROGRESS.md#bố-cục-danh-mục-website-hôm-nay-2026-11-23)
+
+Kiểm tra riêng khung giờ website và số dư hạn mức ứng dụng, gồm trường hợp hạn mức chung không giới hạn và trường hợp hạn mức chung hết trước khi khung giờ đóng. [Kết quả kiểm tra](PROGRESS.md#phân-biệt-khung-giờ-website-và-hạn-mức-ứng-dụng-2026-11-23)
+
+Trong P07, P09–P11, mở rộng pool học riêng cho tab HTTPS do tiện ích Chrome/Edge xác nhận. Kiểm tra chuyển tab, chuyển cửa sổ, tín hiệu hết hạn, hạn mức chung đã hết và quy tắc tên miền. Nghiệm thu Windows guest với Agent đã ghép đôi và hai trình duyệt đã cài tiện ích. [Tiến độ kiểm thử](PROGRESS.md#giờ-học-riêng-cho-tab-website-2026-11-23)

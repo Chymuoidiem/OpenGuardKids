@@ -205,10 +205,24 @@ class FilterSettings(Closed):
         return sorted({normalize_domain(value) for value in values})
 
 
+class CategoryWindow(Closed):
+    start_slot: Annotated[int, Field(strict=True, ge=0, le=47)]
+    end_slot: Annotated[int, Field(strict=True, ge=1, le=48)]
+
+    @model_validator(mode="after")
+    def ordered(self):
+        if self.start_slot >= self.end_slot:
+            raise ValueError("The category window must end after it starts")
+        return self
+
+
 class AccessSettings(Closed):
     preset: ProfilePreset | None = None
     category_filter_enabled: StrictBool = True
     category_actions: dict[KnownCategory, Literal["allow", "timed", "block"]] = Field(default_factory=dict)
+    category_windows: dict[Category, CategoryWindow] = Field(default_factory=dict, exclude_if=lambda windows: not windows)
+    study: CategoryWindow | Literal["shared_schedule"] | None = Field(
+        default=None, exclude_if=lambda value: value is None)
 
 
 class PresetChange(Closed):
@@ -225,8 +239,15 @@ class PolicyDraft(Closed):
     safesearch: SafeSearch = Field(default_factory=SafeSearch)
     warnings: Warnings = Field(default_factory=Warnings)
     f2: FilterSettings | None = None
-    default_unknown_domain_action: Literal["block_with_review", "allow"] = "block_with_review"
+    default_unknown_domain_action: Literal["block_with_review", "allow", "timed"] = "block_with_review"
     access: AccessSettings | None = None
+
+    @model_validator(mode="after")
+    def study_has_limit(self):
+        if self.access and self.access.study is not None and not any(
+                group.group_id == "education" and group.daily_limit_sec is not None for group in self.group_budgets):
+            raise ValueError("Set a daily education limit before enabling separate study")
+        return self
 
     @field_validator("timezone")
     @classmethod

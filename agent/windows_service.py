@@ -23,6 +23,7 @@ import win32ts
 from server.app.json_input import parse_json
 
 from . import ipc
+from .browser_study import BrowserStudy, StudySignalServer
 from .dns_proxy import DNSListeners, DNSProxy, Resolver
 from .filter_policy import DomainFilter, load_catalog
 from .lab_https import LabHTTPS
@@ -135,7 +136,7 @@ class OpenGuardService(win32serviceutil.ServiceFramework):
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         LOG.setLevel(logging.INFO)
         LOG.addHandler(handler)
-        console = dns = lab = None
+        console = dns = lab = browser = None
         identity = Identity()
         try:
             settings = parse_json((path / "config.json").read_bytes(), max_bytes=8192)
@@ -145,9 +146,15 @@ class OpenGuardService(win32serviceutil.ServiceFramework):
             agent = Agent(store, transport, self.bridge, self.stop,
                           clock=elapsed_clock, activity=identity, sid=settings["sid"])
             store.write_removal_proof(agent.state.get("proof"))
+            agent.domain_filter = DomainFilter(load_catalog(), urlsplit(settings["origin"]).hostname)
+            try:
+                agent.browser_study = BrowserStudy(clock=elapsed_clock)
+                browser = StudySignalServer(agent.browser_update)
+            except OSError:
+                agent.browser_study = None
+                LOG.warning("Study browser listener could not start. Browser use will follow the common quota.")
             network = settings.get("dns")
             if network:
-                agent.domain_filter = DomainFilter(load_catalog(), urlsplit(settings["origin"]).hostname)
                 upstream = Resolver(network["upstream"], network.get("port", 53))
                 dns = DNSListeners(DNSProxy(upstream, agent.domain_decision,
                                                agent.domain_blocked, agent.domain_queried))
@@ -166,6 +173,8 @@ class OpenGuardService(win32serviceutil.ServiceFramework):
             LOG.info("Service started under LocalSystem.")
             agent.run()
         finally:
+            if browser:
+                browser.close()
             if lab:
                 lab.close()
             if dns:

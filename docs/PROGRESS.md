@@ -329,3 +329,33 @@ Toàn bộ bộ kiểm thử trên Bright đạt **174 ca** trong 347,56 giây. 
 Windows có thể cấp cho UDP một cổng đang dành riêng cho TCP. Khi các cổng được cấp liên tiếp, nhiều lần thử có thể rơi vào cùng dải dành riêng. Với yêu cầu cổng động, DNS Proxy thử cổng hệ điều hành cấp trước rồi thử các cổng tách nhau trong dải động khi gặp lỗi bind. Cổng cấu hình cố định vẫn trả lỗi bind cho bên gọi. [DNS Proxy](../agent/dns_proxy.py) · [Kiểm thử hồi quy](../tests/test_f2.py)
 
 Đã tái hiện `WinError 10013` bằng socket loopback trên Windows và xác minh bản sửa phục vụ DNS qua UDP lẫn TCP ở cổng dự phòng. Bộ F2 và Task 6 đạt **99 ca**. Toàn bộ pytest trên Bright đạt **176 ca** trong 346,83 giây.
+
+## Khung giờ theo danh mục web (2026-11-23)
+
+Phụ huynh chỉnh một khung giờ hằng ngày theo bước 30 phút cho bất kỳ danh mục website nào đặt “Theo lịch”. Trạng thái, thời gian còn lại, giờ mở lại trong ngày và mốc đặt lại được tính phía server và hiển thị giống nhau ở Tổng quan phụ huynh và “Hôm nay em được dùng”. Agent áp dụng khung giờ từ policy đã ký. [Quyết định D55](DECISIONS.md#mức-kiểm-soát-và-báo-cáo-2026-11-22)
+
+Chạy **128 ca đạt** trong các bộ kiểm thử dashboard, preset, policy, DNS, Task 5 và Task 6. Chrome qua HTTPS loopback đã xác minh lưu và tải lại khung giờ, hiển thị cùng `00:25` còn lại và `00:00` đặt lại cho cả hai vai trò. Kiểm tra bố cục ở 320, 390 và 1440 px. Còn nghiệm thu áp dụng DNS Proxy trên Windows guest với Agent cùng phiên bản.
+
+## Hạn mức học tập riêng (2026-11-23)
+
+Giữ ô thời gian còn lại và chuyển số dư trò chơi về phần danh mục. Bổ sung tùy chọn học riêng, số phút mỗi ngày, khung giờ học và ghi chú ở ô thời gian còn lại. Server cấp, đối soát và báo cáo pool học tách với hạn mức chung. Agent yêu cầu ứng dụng đã được duyệt bằng SHA-256 và giữ ngân sách hợp lệ khi chuyển giữa hai loại ứng dụng. [Quyết định D56](DECISIONS.md#mức-kiểm-soát-và-báo-cáo-2026-11-22)
+
+Các bài kiểm thử tập trung đạt **15 ca**, gồm kiểm tra offline, hai thiết bị, khung giờ, quay về chế độ mặc định và chặn ứng dụng khi hết giờ chung. Toàn bộ pytest trên Bright đạt **181 ca** trong 318,99 giây. Chrome trên localhost xác minh lưu tùy chọn, tổng đã dùng `01:30`, số dư chung `01:00` và ghi chú chỉ hiện khi bật. Kiểm tra thực thi chặn tiến trình trên Windows guest còn chờ.
+
+## Bố cục danh mục website hôm nay (2026-11-23)
+
+Tổng quan phụ huynh và giao diện trẻ hiển thị hai nhóm theo trạng thái hiện tại trong báo cáo. Danh sách dùng các hàng ngắn và nền xanh xám, xám trung tính. Các dòng hiển thị thời gian còn lại, giờ mở lại hoặc mốc đặt lại khi có. [Quyết định D57](DECISIONS.md#bố-cục-danh-mục-website-2026-11-23)
+
+**21 ca pytest đạt** cho dashboard, quyền xem của trẻ, preset danh mục và hạn mức học riêng. Chrome headless với dữ liệu thử đạt cả hai vai trò ở 320 và 1440 px, gồm nhóm rỗng, tạm dừng giới hạn và ẩn dữ liệu cũ khi giao diện trẻ mất kết nối.
+
+## Phân biệt khung giờ website và hạn mức ứng dụng (2026-11-23)
+
+Hai nhóm website ghi rõ phạm vi lọc web. Danh sách ứng dụng của trẻ ghi rõ trạng thái khung giờ và nguồn hạn mức. Báo cáo bổ sung nguồn thời gian còn lại cho danh mục web theo lịch. [Quyết định D58](DECISIONS.md#bố-cục-danh-mục-website-2026-11-23)
+
+**22 ca pytest đạt** cho dashboard, preset và hạn mức học riêng. Chrome headless với dữ liệu thử ở 320 và 1440 px cho hai vai trò hiển thị website Học tập còn 05:40 đến khi hết khung giờ, trong khi danh sách ứng dụng của trẻ hiển thị 06:00 theo hạn mức học tập riêng. Quy tắc thử chặn web trò chơi vẫn được hiển thị riêng với nhóm ứng dụng Trò chơi đang trong khung giờ.
+
+## Giờ học riêng cho tab website (2026-11-23)
+
+Thêm tiện ích Chrome và Edge, kiểm tra tín hiệu tab bằng PID và tài khoản của cửa sổ tiền cảnh, dùng chung pool học riêng với ứng dụng học được duyệt. Khi mất tín hiệu hoặc đổi tab, Agent quay về hạn mức chung. Dashboard phân biệt thời lượng học riêng và đồng hồ hạn mức chung. [Cài tiện ích](../README.md#giờ-học-riêng-cho-website-trên-windows) · [Quyết định D59](DECISIONS.md#bố-cục-danh-mục-website-2026-11-23)
+
+**19 ca pytest tập trung đạt** sau thay đổi kiểm tra SID, gồm hồi quy chuyển quota, giờ học khi quota chung đã hết và chặn tín hiệu thiếu xác nhận. Chrome headless với hồ sơ tạm đi qua hai trang HTTPS local, xác nhận tín hiệu chỉ là tên miền và từ chối SID sai. Kiểm tra tích hợp Chrome với Agent ghi nhận 2 giây hạn mức chung và 5 giây hạn mức học riêng, đồng thời chặn tab thường khi hết giờ chung và tiếp tục được khi quay lại tab học. Lượt pytest toàn dự án đạt **186 ca** trước đợt siết xác minh SID. Còn nghiệm thu SCM, Edge và cài đặt tiện ích trên Windows guest. Bản tiện ích giải nén dành cho thử nghiệm có kiểm soát. Người dùng cùng Windows SID có quyền thay tiện ích khi trình duyệt cho phép chế độ nhà phát triển.

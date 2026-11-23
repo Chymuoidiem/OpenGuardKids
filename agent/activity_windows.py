@@ -15,6 +15,7 @@ import win32gui
 import win32process
 import win32security
 import win32ts
+from .browser_study import browser_roots
 from .ipc import managed_handle
 from .executable import file_identity, hash_file
 from .filter_policy import SAFETY_APPS
@@ -99,6 +100,7 @@ class Identity:
         self.roots = trusted_roots()
         self.cache = {}
         self.protected = {}
+        self.browsers = {}
         self.hash_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ogk-identity")
         self.pending = {}
 
@@ -146,7 +148,13 @@ class Identity:
                     self.pending[key] = self.hash_worker.submit(hash_file, path, identity)
                 if len(self.cache) > 128:
                     self.cache.pop(next(iter(self.cache)))
+            if key not in self.browsers:
+                if len(self.browsers) > 128:
+                    self.browsers.pop(next(iter(self.browsers)))
+                roots = browser_roots(path)
+                self.browsers[key] = bool(roots) and protected_image(path, roots)
             return {"app": path.name.casefold(), "sha256": hashed, "hash_state": state,
+                    "study_browser": self.browsers[key],
                     "protected": self.is_protected(path, identity),
                     "idle_sec": value["idle_sec"], "pid": pid, "created": created, "sid": sid,
                     "awake_mono": awake_clock(), "image_identity": identity}

@@ -187,6 +187,7 @@ try {
         New-Item -ItemType Directory -Path $to | Out-Null
         Get-ChildItem -LiteralPath (Join-Path $source $relative) -File | Where-Object { $_.Extension -eq '.py' -or $_.Name -eq 'domain_catalog.csv' } | Copy-Item -Destination $to
     }
+    Copy-Item -LiteralPath (Join-Path $source 'agent\study_extension') -Destination (Join-Path $install 'agent\study_extension') -Recurse
     $previousVenv = $env:UV_PROJECT_ENVIRONMENT
     try {
         $env:UV_PROJECT_ENVIRONMENT = Join-Path $install '.venv'

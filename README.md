@@ -152,6 +152,14 @@ Tóm tắt; chi tiết và cách lấy SPKI pin ở [WINDOWS_AGENT.md](docs/WIND
 4. **Ghép đôi:** trên dashboard chọn hồ sơ → tạo mã 8 ký tự (hết hạn sau 10 phút) → nhập mã trong Tray.
 5. **Lọc DNS (tùy chọn, lab):** `.\scripts\Set-F2LabNetwork.ps1 -Apply -InterfaceAlias <tên card> -Upstream <IP resolver lab> [-ManageBrowserDns]`. Script sao lưu DNS gốc trước khi đổi.
 
+### Giờ học riêng cho website trên Windows
+
+1. Dùng bản Windows Agent có tiện ích **OpenGuard Kids · Giờ học** và cài Chrome hoặc Edge cho mọi người dùng trong `Program Files`.
+2. Trong hồ sơ trình duyệt của trẻ, mở `chrome://extensions` hoặc `edge://extensions`. Bật **Chế độ nhà phát triển**, chọn **Tải tiện ích đã giải nén** và chọn thư mục `C:\Program Files\OpenGuardKids\agent\study_extension`. Với bản mã nguồn, thư mục là `agent/study_extension`.
+3. Trong dashboard phụ huynh, vào **Ứng dụng → Hạn mức học tập và trò chơi**, bật **Học tập dùng hạn mức riêng**, nhập số phút và lưu. Để thêm một trang HTTPS vào nhóm Học tập, dùng quy tắc **Lọc theo danh mục** trong **Lọc web**.
+
+Máy tính giờ học riêng khi ứng dụng học đã duyệt là cửa sổ đang sử dụng hoặc tab học trong Chrome/Edge là tab đang xem ở tiền cảnh. Khi chuyển sang nội dung khác, máy dùng hạn mức chung. Khi tab học nằm nền, cửa sổ học thu nhỏ hoặc tiện ích không xác nhận được tab, hoạt động đang ở tiền cảnh dùng hạn mức chung. Trình duyệt ẩn danh cũng dùng hạn mức chung. Tiện ích chỉ truyền tên miền tạm thời đến Agent trên cùng máy. Quy tắc theo tên miền, khung giờ và số dư học riêng vẫn áp dụng.
+
 ## Gỡ cài đặt và khôi phục mạng
 
 ```powershell
@@ -159,7 +167,7 @@ Tóm tắt; chi tiết và cách lấy SPKI pin ở [WINDOWS_AGENT.md](docs/WIND
 .\scripts\Install-WindowsAgent.ps1 -Action RemoveService -OfflineAdminRecovery -Apply   # khi server không truy cập được
 ```
 
-Gỡ cài đặt thu hồi thiết bị, dừng service, khôi phục DNS/DoH từ bản sao lưu và xóa dữ liệu cục bộ. Chỉ khôi phục DNS mà không gỡ: `.\scripts\Set-F2LabNetwork.ps1 -Action Restore -Apply`. Proxy và CA của lab HTTPS được cấu hình thủ công nên phải gỡ thủ công (đặt lại proxy trình duyệt, xóa CA theo thumbprint trong `certmgr.msc`) trước khi xác nhận ở script. Sau gỡ offline, phụ huynh thu hồi thiết bị trên dashboard khi server hoạt động lại.
+Gỡ cài đặt thu hồi thiết bị, dừng service, khôi phục DNS/DoH từ bản sao lưu và xóa dữ liệu cục bộ. Nếu đã thêm tiện ích học tập, gỡ tiện ích trong trang quản lý tiện ích của Chrome hoặc Edge. Chỉ khôi phục DNS mà không gỡ: `.\scripts\Set-F2LabNetwork.ps1 -Action Restore -Apply`. Proxy và CA của lab HTTPS được cấu hình thủ công nên phải gỡ thủ công (đặt lại proxy trình duyệt, xóa CA theo thumbprint trong `certmgr.msc`) trước khi xác nhận ở script. Sau gỡ offline, phụ huynh thu hồi thiết bị trên dashboard khi server hoạt động lại.
 
 ## Sao lưu và khôi phục server
 

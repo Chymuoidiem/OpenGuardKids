@@ -45,6 +45,19 @@ def test_dashboard_shell_and_legacy_destinations(client):
     assert markup.ids["openSidebar"][1]["aria-controls"] == "sidebarDrawer"
 
 
+def test_today_categories_have_two_named_sections_for_each_role(client):
+    markup = DashboardMarkup()
+    markup.feed(client.get("/").text)
+
+    for prefix in ("overview", "child"):
+        tag, attrs = markup.ids[f"{prefix}Categories"]
+        assert tag == "section"
+        assert "category-panel" in attrs["class"].split()
+        assert markup.ids[f"{prefix}AllowedTitle"][0] == "h2"
+        assert markup.ids[f"{prefix}BlockedTitle"][0] == "h2"
+    assert "hidden" in markup.ids["childCategories"][1]
+
+
 def test_existing_dashboard_assets_and_privacy_routes(client):
     assert client.get("/dashboard.js").headers["content-type"].startswith("text/javascript")
     parent = client.get("/privacy")

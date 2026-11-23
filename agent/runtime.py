@@ -10,13 +10,15 @@ import time
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
+import psutil
 from pydantic import ValidationError
 from websockets.exceptions import WebSocketException
 
-from server.app.policy import policy_digest, verify_envelope
+from server.app.policy import policy_digest, study_setting, verify_envelope
 from server.app.schemas import DeviceTokens, EnrollmentResult, PolicyKey
 
-from .filter_policy import Decision, decide_app, event_domain
+from .browser_study import browser_peer
+from .filter_policy import Decision, approved_study_rule, decide_app, event_domain, study_access_open, study_slot_open
 from .notices import LOCK_NOTICE, UNLOCK_NOTICE
 from .protocol import ChildRequestCreate, Control, EventReceipt, RequestHistory, Transparency
 from .transport import HTTPError
@@ -169,6 +171,9 @@ class Agent:
         self.quota_notice = ""
         self.quota_notice_id = None
         self.quota_lock_sent = False
+        self.study_verification = (None, 0)
+        self.browser_verification = (None, 0, 0)
+        self.browser_study = None
         self.tasks = []
         self.domain_filter = None
         self.website_balances = None
@@ -237,6 +242,8 @@ class Agent:
         self.access_deadline = 0
         self.last_credit = None
         self.bridge.forget_child()
+        if self.browser_study:
+            self.browser_study.clear()
         self._set_identity()
         self.notice = "Quyền kết nối đã hết hoặc đã bị thu hồi. Hãy nhờ phụ huynh ghép đôi lại."
 
@@ -596,23 +603,54 @@ class Agent:
             return None
         return stamp, policy, credentials, session
 
+    def browser_update(self, remote, local, host):
+        unavailable = {"enabled": False, "blocked": False}
+        context = self.filter_context()
+        activity = self.bridge.activity_sample()
+        if not self.browser_study or not context or not activity or activity["idle_sec"] >= 300:
+            return unavailable
+        stamp, policy, _, session = context
+        if stamp < (self.state.get("override_until") or 0):
+            return unavailable
+        if study_setting(policy) is None:
+            self.browser_study.clear()
+            return unavailable
+        try:
+            peer = browser_peer(remote, local, activity["pid"], session=session, sid=self.sid)
+        except (OSError, psutil.Error):
+            return unavailable
+        latest = self.bridge.activity_sample()
+        current = self.filter_context()
+        if not peer or not latest or latest["pid"] != activity["pid"] or not current or current[1:] != context[1:]:
+            return unavailable
+        blocked = self.browser_study.update((session, *peer), host)
+        return {"enabled": True, "blocked": blocked}
+
     def domain_decision(self, domain):
         context = self.filter_context()
         if context and self.domain_filter:
-            stamp, policy, _, _ = context
+            stamp, policy, _, session = context
+            activity = self.bridge.activity_sample()
+            studying = (self.browser_study is not None and activity and study_setting(policy) is not None
+                        and self.browser_study.connected(session, activity["pid"])
+                        and self.domain_filter.study_site(policy, domain, stamp))
             return self.domain_filter.decide(policy, domain, stamp,
-                                             lambda group: self.website_budget(stamp, policy, group))
+                                             lambda group: self.website_budget(stamp, policy, group, study=bool(studying)))
 
-    def website_budget(self, stamp, policy, group):
-        if self.counter.website_budget(stamp, policy, group):
+    def website_budget(self, stamp, policy, group, *, study=False):
+        if self.counter.website_budget(stamp, policy, group, study=study):
             return True
         cached = self.website_balances
         if not cached or not self.ws_ready.is_set() or cached[0] != policy["policy_id"] or self.clock() - cached[1] >= 25:
             return False
         data = cached[2]
-        if datetime.fromtimestamp(stamp, ZoneInfo(policy["timezone"])).date().isoformat() != data["day"]:
+        local = datetime.fromtimestamp(stamp, ZoneInfo(policy["timezone"]))
+        if local.date().isoformat() != data["day"]:
             return False
         pools = data["pools"]
+        if study:
+            return (study_slot_open(policy, local.weekday(), local.hour * 2 + local.minute // 30)
+                    and (pools.get("study", {}).get("available") or 0) > 0)
         amounts = [pools["common"]["available"]]
         if group and "group:" + group in pools:
             amounts.append(pools["group:" + group]["available"])
@@ -685,6 +723,41 @@ class Agent:
             return True
         return False
 
+    def enforce_app_quota(self, sample, stamp, session, context, reason, *, web_available=False):
+        messages = {
+            "group": "Nhóm ứng dụng này đã hết giờ.",
+            "study_schedule": "Chưa đến khung giờ học tập.",
+            "quota": "Đã hết hạn mức chung. Em có thể mở nội dung học tập đã được phép.",
+        }
+        message = messages[reason]
+        name = sample["app"]
+        checking_study_app = False
+        if reason == "quota" and sample.get("hash_state") == "pending" and any(
+                rule["name"] == name and approved_study_rule(rule) for rule in self.policy["application_rules"]):
+            identity = (sample["pid"], sample["created"])
+            if identity != self.study_verification[0]:
+                self.study_verification = (identity, time.monotonic() + 2)
+            checking_study_app = time.monotonic() < self.study_verification[1]
+        checking_browser = False
+        if reason == "quota" and web_available and sample.get("study_browser"):
+            identity = (sample["pid"], sample["created"])
+            current, until, retry_at = self.browser_verification
+            mono = time.monotonic()
+            if current != identity and mono >= retry_at:
+                self.browser_verification = (identity, mono + 3, mono + 12)
+                current, until, _ = self.browser_verification
+            checking_browser = current == identity and mono < until
+        exceptions = {r["subject"] for r in self.policy.get("permanent_exceptions", []) if r["kind"] == "application"}
+        if (not (checking_study_app or checking_browser) and name not in exceptions
+                and self.activity_adapter.block_group(sample, session)):
+            if context:
+                self.record_block(context, "blocked_app", name,
+                                  Decision("block", message, "Lịch và hạn mức ứng dụng", "Phụ huynh"))
+            else:
+                self.counter.event(self.policy, stamp, "blocked_app", name)
+        self.quota_notice = message
+        self.bridge.set_quota_action(None)
+
     def quota_loop(self):
         """Deadline enforcement never waits on a blocked HTTPS request."""
         scan_due = 0
@@ -727,10 +800,16 @@ class Agent:
                                 self.enforce_application(candidate, f2)
                 else:
                     scan = None
+                signal = None
+                if self.browser_study:
+                    identity = (session, sample["pid"], sample["created"]) if sample and sample.get("study_browser") else None
+                    signal = self.browser_study.current(identity)
                 active_lock = self.state.get("active_lock")
                 with self.counter.guard:
                     if self.credentials is not credentials:
                         continue
+                    if signal and self.policy and study_setting(self.policy) is not None and self.domain_filter:
+                        sample["study_website"] = self.domain_filter.study_site(self.policy, signal[1], stamp)
                     result = self.counter.step(mono=time.monotonic(), stamp=stamp, policy=self.policy,
                         credentials=credentials, sample=sample, locked=locked,
                         pause_until=self.state.get("pause_until", 0), override_until=self.state.get("override_until") or 0,
@@ -756,17 +835,17 @@ class Agent:
                     self.counter.event(self.policy, stamp, "locked")
                     self.quota_lock_sent = False
                 reason = result["reason"]
-                if reason == "group" and sample:
-                    exceptions = {r["subject"] for r in self.policy.get("permanent_exceptions", []) if r["kind"] == "application"}
-                    if sample["app"] not in exceptions and self.activity_adapter.block_group(sample, session):
-                        if f2:
-                            self.record_block(f2, "blocked_app", sample["app"],
-                                              Decision("block", "Nhóm ứng dụng đã hết giờ.",
-                                                       "Ngân sách nhóm", "Phụ huynh"))
-                        else:
-                            self.counter.event(self.policy, stamp, "blocked_app", sample["app"])
-                    self.quota_notice = "Nhóm ứng dụng này đã hết giờ. Em vẫn có thể dùng ứng dụng học tập."
+                # Leave the desktop available so a browser can first open after the common quota runs out.
+                web_available = self.browser_study is not None
+                keep_study_open = reason == "quota" and study_access_open(self.policy, stamp, include_web=web_available)
+                tab_blocked = reason in {"group", "study_schedule"} or keep_study_open
+                if signal:
+                    self.browser_study.restrict(signal, tab_blocked)
+                if signal and tab_blocked:
+                    self.quota_notice = "Tab hiện tại đã hết giờ hoặc nằm ngoài khung giờ được phép."
                     self.bridge.set_quota_action(None)
+                elif sample and tab_blocked:
+                    self.enforce_app_quota(sample, stamp, session, f2, reason, web_available=web_available)
                 elif reason and stamp is not None and present and not active_lock:
                     message = ("Đã hết khung giờ được phép sử dụng." if reason == "schedule" else
                                "Đã hết ngân sách trên máy này. Em hãy lưu bài và kết nối để cập nhật thời gian.")

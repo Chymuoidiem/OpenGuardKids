@@ -10,15 +10,15 @@ from fastapi import APIRouter, Request, Response
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
-from agent.filter_policy import (CATEGORY_NAMES, catalog_category, decide_category, load_catalog,
-                                 match_domain_rule, suffixes)
+from agent.filter_policy import (CATEGORY_NAMES, catalog_category, category_action, category_budget_group,
+                                 category_slot_open, decide_category, load_catalog, match_domain_rule, study_slot_open, suffixes)
 
 from .agent_models import AgentPresence
 from .http import ApiError, browser, engine, now, owned_child
 from .privacy import ACTIVITY_AGE
 from .models import Device, PolicyVersion, events
-from .policy import current_revision
-from .quota import day_bounds, limit, local_day, pause_until
+from .policy import current_revision, study_setting
+from .quota import STUDY_POOL, day_bounds, limit, local_day, pause_until
 from .quota_models import LeaseAllocation, QuotaAccount, QuotaLease
 
 router = APIRouter(tags=["reports"])
@@ -36,27 +36,77 @@ def applied_policy(db, child_id, start):
     ).order_by(PolicyVersion.version.desc()).limit(1))
 
 
-def allowed_categories_today(db, child_id, policy, today, stamp, paused):
+def next_slot_change(policy, category, stamp, reset_at, local, is_open, *, study=False):
+    timed = category_action(policy, category) == "timed"
+    slot_seconds = 1800
+    next_slot = stamp + slot_seconds - (local.minute % 30 * 60 + local.second)
+    for point in range(next_slot, reset_at, slot_seconds):
+        clock = datetime.fromtimestamp(point, local.tzinfo)
+        slot = clock.hour * 2 + clock.minute // 30
+        weekday = clock.weekday()
+        open_web = not timed or category_slot_open(policy, category, weekday, slot)
+        if (open_web and (not study or study_slot_open(policy, weekday, slot))) != is_open:
+            return point
+    return reset_at if is_open else None
+
+
+def allowed_categories_today(db, child_id, policy, today, stamp, reset_at, paused):
     groups = {f"group:{row['group_id']}": row["daily_limit_sec"] for row in policy["group_budgets"]}
+    separate_study = study_setting(policy) is not None
     accounts = {row.pool: row for row in db.scalars(select(QuotaAccount).where(
         QuotaAccount.child_id == child_id, QuotaAccount.day == today["day"],
-        QuotaAccount.pool.in_(groups)))}
+        QuotaAccount.pool.in_([*groups, STUDY_POOL])))}
 
-    def budget(group):
-        if today["remaining_sec"] == 0:
-            return False
-        if not group:
-            return True
+    def group_remaining(group, *, study=False):
         pool = f"group:{group}"
         base = groups.get(pool)
-        row = accounts.get(pool)
-        return base is None or (base + row.reward_sec - row.consumed_sec if row else base) > 0
+        row = accounts.get(STUDY_POOL if study else pool)
+        return max(0, base + row.reward_sec - row.consumed_sec) if row and base is not None else base
+
+    def remaining_budget(group):
+        if group == "education" and separate_study:
+            return group_remaining(group, study=True), "study"
+        limits = [(today["remaining_sec"], "common")]
+        if group:
+            limits.append((group_remaining(group), "group"))
+        return min((item for item in limits if item[0] is not None), key=lambda item: item[0], default=(None, None))
 
     rows = []
-    for category in ("education", "entertainment", "games", "social"):
-        decision = decide_category(policy, category, stamp, budget)
-        rows.append({"category": category, "allowed": paused or decision.action == "allow",
-                     "reason": "Đang tạm dừng giới hạn." if paused else decision.reason})
+    local = datetime.fromtimestamp(stamp, ZoneInfo(policy["timezone"]))
+    for category in CATEGORY_NAMES:
+        study = separate_study and category == "education"
+        action = category_action(policy, category)
+        budget, budget_basis = remaining_budget(category_budget_group(category))
+        decision = decide_category(policy, category, stamp, lambda _: budget != 0)
+        slot = local.hour * 2 + local.minute // 30
+        study_open = not study or (budget != 0 and study_slot_open(policy, local.weekday(), slot))
+        allowed = paused or (decision.action == "allow" and study_open)
+        row = {"category": category, "allowed": allowed, "state": "allowed" if allowed else "blocked",
+               "remaining_sec": None if allowed else 0, "remaining_basis": None,
+               "reset_at": None, "opens_at": None, "closes_at": None, "uses_study": study,
+               "reason": "Đang tạm dừng giới hạn." if paused else decision.reason}
+        if paused:
+            row["state"] = "paused"
+        elif action == "timed" or (study and action == "allow"):
+            row["reset_at"] = reset_at
+            if allowed:
+                closes_at = next_slot_change(policy, category, stamp, reset_at, local, True, study=study)
+                row["closes_at"] = closes_at
+                schedule_remaining = closes_at - stamp
+                if budget is None or schedule_remaining <= budget:
+                    row["remaining_sec"] = schedule_remaining
+                    row["remaining_basis"] = "schedule"
+                else:
+                    row["remaining_sec"] = budget
+                    row["remaining_basis"] = budget_basis
+            elif budget == 0:
+                row["state"] = "exhausted"
+            else:
+                row["state"] = "outside_schedule"
+                row["opens_at"] = next_slot_change(policy, category, stamp, reset_at, local, False, study=study)
+                if study:
+                    row["reason"] = "Ngoài khung giờ học tập hoặc khung giờ website."
+        rows.append(row)
     return rows
 
 
@@ -73,13 +123,13 @@ def report(db, child, stamp, week=None, *, include_devices=False):
     zone = {"timezone": child.timezone}
     bounds = {day: day_bounds(day, zone) for day in days}
     cutoff = stamp - ACTIVITY_AGE
-    accounts = {row.day: row for row in db.scalars(select(QuotaAccount).where(
-        QuotaAccount.child_id == child.id, QuotaAccount.pool == "common",
+    accounts = {(row.day, row.pool): row for row in db.scalars(select(QuotaAccount).where(
+        QuotaAccount.child_id == child.id, QuotaAccount.pool.in_(("common", STUDY_POOL)),
         QuotaAccount.day.between(first.isoformat(), last.isoformat())))}
     allowance = dict(((device, day), seconds) for device, day, seconds in db.execute(
         select(QuotaLease.device_id, QuotaLease.day, func.sum(LeaseAllocation.consumed))
         .join(LeaseAllocation, LeaseAllocation.lease_id == QuotaLease.id)
-        .where(QuotaLease.child_id == child.id, LeaseAllocation.pool == "common",
+        .where(QuotaLease.child_id == child.id, LeaseAllocation.pool.in_(("common", STUDY_POOL)),
                QuotaLease.day.between(first.isoformat(), last.isoformat()))
         .group_by(QuotaLease.device_id, QuotaLease.day)))
     apps = defaultdict(Counter)
@@ -116,12 +166,15 @@ def report(db, child, stamp, week=None, *, include_devices=False):
     daily = {}
     for day in reversed(days):
         _, end = bounds[day]
-        row = accounts.get(day.isoformat()) if end > cutoff else None
+        row = accounts.get((day.isoformat(), "common")) if end > cutoff else None
+        study = accounts.get((day.isoformat(), STUDY_POOL)) if end > cutoff else None
         historical = applied_policy(db, child.id, end) if day < today and row is None and end > cutoff else None
         base = (limit(revision.payload, day, "common") if day >= today else
                 row.base_sec if row else limit(historical.payload, day, "common") if historical else None)
         reward, used, reserved = (row.reward_sec, row.consumed_sec, row.reserved_sec) if row else (0, 0, 0)
-        daily[day] = {"day": day.isoformat(), "used_sec": used, "quota_sec": base, "reward_sec": reward,
+        study_used = study.consumed_sec if study else 0
+        daily[day] = {"day": day.isoformat(), "used_sec": used + study_used, "common_used_sec": used,
+                      "study_used_sec": study_used, "quota_sec": base, "reward_sec": reward,
                       "reserved_sec": reserved, "remaining_sec": None if base is None else max(0, base + reward - used),
                       "available_sec": None if base is None else max(0, base + reward - used - reserved),
                       "blocked_apps": blocks[day]["blocked_app"], "blocked_domains": blocks[day]["blocked_domain"]}
@@ -152,10 +205,12 @@ def report(db, child, stamp, week=None, *, include_devices=False):
         "recent_blocks": [{"type": kind, "subject": subject, "ts": ts}
                           for kind, subject, ts in reversed(blocked_examples[-5:])],
         "pause_until": pause_until(db, child.id, stamp), "policy_version": revision.version,
+        "day_reset_at": bounds[today][1],
+        "separate_study": study_setting(revision.payload) is not None,
     }
+    result["allowed_categories_today"] = allowed_categories_today(
+        db, child.id, revision.payload, daily[today], stamp, result["day_reset_at"], bool(result["pause_until"]))
     if include_devices:
-        result["allowed_categories_today"] = allowed_categories_today(
-            db, child.id, revision.payload, daily[today], stamp, bool(result["pause_until"]))
         result["devices"] = [
             {"id": device.id, "status": device.status,
              "online": bool(device.status == "active" and presence and presence.last_heartbeat > stamp - 125),

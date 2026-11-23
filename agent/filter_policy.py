@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 from publicsuffixlist import PublicSuffixList
 
+from server.app.policy import study_setting
 from server.app.schemas import normalize_domain
 
 
@@ -43,6 +44,8 @@ APP_GROUPS = {
     "robloxplayerbeta.exe": "games", "steam.exe": "games",
 }
 SCHOOL_BROWSERS = frozenset({"chrome.exe", "msedge.exe", "firefox.exe"})
+STUDY_EXCLUDED_BROWSERS = SCHOOL_BROWSERS | {"brave.exe", "opera.exe", "vivaldi.exe", "iexplore.exe",
+                                            "waterfox.exe", "librewolf.exe", "chromium.exe", "tor.exe"}
 SAFE_SEARCH = {
     "google": ("forcesafesearch.google.com", frozenset({
         "www.google.com", "google.com", "www.google.com.vn", "google.com.vn",
@@ -78,6 +81,35 @@ def app_rule(rules, name, sha256):
 def app_group(rules, name, sha256):
     rule = app_rule(rules, name, sha256)
     return (rule or {}).get("group_id") or APP_GROUPS.get(name)
+
+
+def approved_study_rule(rule):
+    return (rule and rule.get("action") == "allow" and rule.get("group_id") == "education"
+            and rule.get("sha256") and rule["name"] not in STUDY_EXCLUDED_BROWSERS | SAFETY_APPS)
+
+
+def approved_study_app(policy, name, sha256):
+    rule = app_rule(policy["application_rules"], name, sha256)
+    return bool(sha256 and approved_study_rule(rule) and name not in STUDY_EXCLUDED_BROWSERS | SAFETY_APPS)
+
+
+def study_slot_open(policy, weekday, slot):
+    window = study_setting(policy)
+    return (window is not None and policy["schedule"]["days"][weekday][slot]
+            and (window == "shared_schedule" or window["start_slot"] <= slot < window["end_slot"]))
+
+
+def study_access_open(policy, stamp, *, include_web=False):
+    if study_setting(policy) is None:
+        return False
+    local = datetime.fromtimestamp(stamp, ZoneInfo(policy["timezone"]))
+    rules = policy["application_rules"]
+    blocked_hashes = {rule.get("sha256") for rule in rules if rule["action"] == "block"}
+    return (study_slot_open(policy, local.weekday(), local.hour * 2 + local.minute // 30)
+            and any(group["group_id"] == "education" and (group["daily_limit_sec"] or 0) > 0
+                    for group in policy["group_budgets"])
+            and (include_web or any(approved_study_rule(rule) and rule["sha256"] not in blocked_hashes
+                                    for rule in rules)))
 
 
 def school_or_safety(policy, parents):
@@ -144,17 +176,36 @@ def match_domain_rule(rules, parents):
                  if name in rules and (index == 0 or rules[name]["include_subdomains"])), None)
 
 
+def category_action(policy, category):
+    access = policy.get("access") or {}
+    if not access.get("category_filter_enabled", True):
+        return "allow"
+    if category == "uncategorized":
+        action = policy["default_unknown_domain_action"]
+        return "block" if action == "block_with_review" else action
+    defaults = {"education": "allow", "entertainment": "timed", "games": "timed"}
+    return access.get("category_actions", {}).get(category, defaults.get(category, "block"))
+
+
+def category_budget_group(category):
+    return category if category in {"games", "education"} else None
+
+
+def category_slot_open(policy, category, weekday, slot):
+    access = policy.get("access") or {}
+    if category == "games" and access.get("preset") == "balanced" and weekday < 5:
+        return False
+    window = access.get("category_windows", {}).get(category)
+    within_window = window is None or window["start_slot"] <= slot < window["end_slot"]
+    return within_window and policy["schedule"]["days"][weekday][slot]
+
+
 def decide_category(policy, category, stamp, quota):
     access = policy.get("access") or {}
     if not access.get("category_filter_enabled", True):
         return Decision("allow", "Phụ huynh đã tắt bộ lọc theo danh mục.", "Danh mục website",
                         "Phụ huynh", category)
-    if category == "uncategorized":
-        action = "allow" if policy["default_unknown_domain_action"] == "allow" else "block"
-    else:
-        action = access.get("category_actions", {}).get(category)
-        if action is None:
-            action = {"education": "allow", "entertainment": "timed", "games": "timed"}.get(category, "block")
+    action = category_action(policy, category)
     if action == "allow":
         return Decision("allow", f"Cho phép nhóm {CATEGORY_NAMES[category]}.",
                         "Danh mục website", category=category)
@@ -163,9 +214,8 @@ def decide_category(policy, category, stamp, quota):
         if category == "games" and access.get("preset") == "balanced" and local.weekday() < 5:
             return Decision("block", "Trò chơi chỉ được mở vào cuối tuần.", "Chế độ hồ sơ",
                             "Phụ huynh", category)
-        scheduled = policy["schedule"]["days"][local.weekday()][local.hour * 2 + local.minute // 30]
-        group = "games" if category == "games" else "education" if category == "education" else None
-        if scheduled and quota(group):
+        slot = local.hour * 2 + local.minute // 30
+        if category_slot_open(policy, category, local.weekday(), slot) and quota(category_budget_group(category)):
             return Decision("allow", "Đang trong thời gian được phép.", "Lịch và hạn mức",
                             "Phụ huynh", category, timed=True)
         return Decision("block", "Đã ngoài lịch hoặc không còn thời gian sử dụng.", "Lịch và hạn mức",
@@ -178,6 +228,20 @@ class DomainFilter:
     def __init__(self, catalog, service_domain=None):
         self.catalog = catalog
         self.service_domain = service_domain
+
+    def study_site(self, policy, domain, stamp):
+        if not domain or domain == self.service_domain:
+            return False
+        parents = tuple(suffixes(domain))
+        rules = {rule["domain"]: rule for rule in policy["domain_rules"]}
+        rule = match_domain_rule(rules, parents)
+        if rule and rule["action"] == "block":
+            return False
+        category = rule["category"] if rule and rule["action"] == "category" else catalog_category(self.catalog, parents)
+        schools = (policy.get("f2") or {}).get("verified_schools", ())
+        if category != "education" and not any(parent in schools for parent in parents):
+            return False
+        return self.decide(policy, domain, stamp, lambda _: True).action in {"allow", "rewrite"}
 
     def decide(self, policy, domain, stamp, quota):
         parents = tuple(suffixes(domain))
@@ -212,7 +276,8 @@ class DomainFilter:
                 if domain in domains:
                     timed = False
                     if explicit is None and (provider == "youtube" or category != "uncategorized"
-                                             or access.get("preset") == "strict"):
+                                             or access.get("preset") == "strict"
+                                             or policy["default_unknown_domain_action"] == "timed"):
                         search_category = "entertainment" if provider == "youtube" and category == "uncategorized" else category
                         limit = decide_category(policy, search_category, stamp, quota)
                         if limit.action == "block":

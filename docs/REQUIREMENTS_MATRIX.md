@@ -307,6 +307,7 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | F104 | B | Cảnh báo 10/5/1 phút, ân hạn 60 s | quota.py (warnings, grace_mode) | test_f1.py::test_exact_deadline_warnings_grace | PASS | BLOCKED (W-F1-01) | Dedup cảnh báo offline chỉ trên từng máy |
 | F105 | B | Chống chỉnh đồng hồ | quota.Counter.alert, runtime.now | test_f1.py::test_reboot_no_refund_rollback_and_sleep_fail_open | PASS | BLOCKED (W-F1-05) | C04 |
 | F106 | N | Ngân sách nhóm, hai bộ đếm | quota (pool group:*) | test_f1.py (các test group) | PASS | BLOCKED (W-F1-03) | Quy tắc nhóm theo tên có thể bị đổi tên (#24) |
+| F106 (giờ học website) | Theo yêu cầu | Chỉ dùng pool học khi tab HTTPS học tập ở tiền cảnh hoặc ứng dụng học đã duyệt | agent/browser_study.py, agent/study_extension, agent/quota.py, agent/runtime.py | test_study_time.py, test_profile_presets.py | PASS | Chrome với hồ sơ tạm, hai trang HTTPS local, kiểm tra SID | Còn nghiệm thu SCM và Edge trên guest |
 | F107 | T | Thưởng giờ theo nhiệm vụ | quota.py tasks/reward | test_f1.py::test_tasks_pause_scope_and_reward_concurrent | PASS | BLOCKED (W-F1-07) | — |
 | F108 | B | Quota chung, lease online/offline, chống double spend | quota.reserve/settle | test_f1.py (đồng thời, mất ACK, hai ví) | PASS | BLOCKED (W-F1-04) | Reservation chưa đối soát giữ ngân sách tới hết ngày (xem PROGRESS Task 6) |
 | F109 | B | Reset theo múi giờ, tách nửa đêm | quota.local_day, day_bounds | test_f1.py::test_midnight_weekday_weekend_and_offline_grants | PASS | BLOCKED (W-F1-05) | — |
@@ -340,6 +341,7 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | F301 | B | Event đúng 7 trường, 9 loại, subject eTLD+1 | models.events, protocol.Event | test_foundation.py, test_windows_agent.py, test_task5.py | PASS | PASS | — |
 | F302 | B | Dashboard ngày/tuần, top 10, số lần chặn, yêu cầu | reports.py, dashboard | test_task5.py | PASS | PASS (API + Chrome Task 5) | Top app cập nhật muộn khi máy offline |
 | F303 | B | "Hôm nay em đã dùng gì" cùng dữ liệu | reports.report, dashboard chế độ trẻ, tray | test_task5.py | PASS | BLOCKED (W-T5-06 cho Tray) | — |
+| F303 (danh mục hôm nay) | Theo yêu cầu | Hai nhóm trạng thái website và nguồn thời gian còn lại ở giao diện phụ huynh và trẻ | server/app/reports.py, dashboard/index.html, dashboard/dashboard.js | test_dashboard_shell.py, test_profile_presets.py | PASS | Chrome với dữ liệu thử ở 320 và 1440 px | — |
 | F304 | B | Retention 90 ngày, nút xóa server + agent | privacy.py, storage.prune, runtime._deletion_control | test_task5.py, test_task6.py (khôi phục backup) | PASS | BLOCKED (W-T5-04) | Không thể xác nhận xóa máy không bao giờ kết nối lại |
 | F305 | B | PRIVACY.md dạng bảng + bản cho trẻ | docs/PRIVACY.md, PRIVACY_CHILD.md | Rà soát tài liệu | PASS | PASS | — |
 | F306 | N | Xuất báo cáo tuần CSV | reports.weekly_csv | test_task5.py | PASS | PASS | — |
