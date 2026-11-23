@@ -365,3 +365,15 @@ Thêm tiện ích Chrome và Edge, kiểm tra tín hiệu tab bằng PID và tà
 Hai nút ở mục Ứng dụng thẳng hàng với các bộ chọn khi nằm cùng hàng. Nút cấp ngân sách offline và nút tạo mã ghép đôi nằm dưới các trường tương ứng. Nút điều khiển từ xa trên màn hình hẹp thẳng với tiêu đề thao tác. Nút xem thay đổi cũ giữ chiều rộng theo nội dung. [Dashboard](../dashboard/index.html) · [Kiểm thử biểu mẫu](../tests/test_dashboard_shell.py)
 
 Chrome kiểm tra 12 mục phụ huynh và giao diện trẻ ở 320, 390, 768, 1024 và 1440 px trên server HTTPS loopback với dữ liệu demo riêng. Đã thử mở và hủy hộp thoại quy tắc ứng dụng, xác minh yêu cầu đồng ý, tạo và ẩn mã ghép đôi. Trong dữ liệu demo ít mục nhật ký, nút phân trang được bật trong trình duyệt để đo bố cục.
+
+## Ba ô chỉ số Tổng quan (2026-11-24)
+
+Tăng độ nổi bật của ba ô Thời gian dùng máy hôm nay, Thời gian còn lại và Yêu cầu đang chờ bằng viền, biểu tượng và số liệu theo màu từng chỉ số. Ô Thời gian còn lại hiển thị ghi chú “Học tập sử dụng hạn mức riêng” khi chế độ này được bật. [Dashboard](../dashboard/index.html)
+
+Chrome trên HTTPS loopback kiểm tra ba ô ở 320, 390, 768, 1024 và 1440 px, bật và tắt hạn mức học riêng qua biểu mẫu, rồi xác nhận nút Xem yêu cầu mở đúng mục.
+
+## Liên kết thao tác dạng nút (2026-11-24)
+
+Các liên kết thao tác trên dashboard phụ huynh và giao diện trẻ dùng chung kiểu nút viền bo góc, cỡ chữ gọn, biểu tượng nhỏ và vùng bấm cao tối thiểu 44 px. Áp dụng cùng kiểu cho các liên kết mở trang quyền riêng tư độc lập và tải báo cáo CSV. [Dashboard](../dashboard/index.html) · [Kiểm thử liên kết](../tests/test_dashboard_shell.py)
+
+Chrome trên HTTPS loopback kiểm tra 12 mục phụ huynh, menu tài khoản và giao diện trẻ ở 320, 390, 768, 1024 và 1440 px. Đã thử điều hướng bằng phím Enter, tải tệp CSV và mở trang quyền riêng tư cho hai vai trò.

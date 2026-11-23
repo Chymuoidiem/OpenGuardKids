@@ -66,12 +66,20 @@ button, .action-link { display: inline-flex; align-items: center; justify-conten
   gap: 8px; text-align: center; cursor: pointer; font-weight: 650; }
 button { background: var(--primary-strong); color: var(--surface); border-color: transparent; }
 button:hover { background: var(--header); }
-button.secondary, .action-link { color: var(--primary-strong); background: var(--surface); border-color: var(--control-border); }
-button.secondary:hover, .action-link:hover { background: var(--primary-light); }
+button.secondary { color: var(--primary-strong); background: var(--surface); border-color: var(--control-border); }
+button.secondary:hover { background: var(--primary-light); }
 button.danger { background: var(--danger-ink); }
 button.danger:hover { background: #722e36; }
 button:disabled, select:disabled { opacity: .65; cursor: default; }
-.action-link { min-height: var(--touch); padding: 8px 0; }
+.action-link {
+  min-height: var(--touch); max-inline-size: 100%; gap: 6px; padding: 7px 12px;
+  border: 1px solid var(--action-border, var(--control-border)); border-radius: 9px;
+  color: var(--action-ink, var(--primary-strong)); background: var(--surface);
+  font-size: .875rem; line-height: 1.35; text-decoration: none; vertical-align: middle;
+}
+.action-link:hover { border-color: currentColor; background: var(--action-hover, var(--primary-light)); }
+.action-link .icon { width: 16px; height: 16px; }
+#main :is(p, dl) + .action-link { margin-block-start: 8px; }
 label { display: inline-flex; flex-direction: column; gap: 5px; margin: 6px 12px 10px 0; max-width: 100%; }
 input[type=checkbox], input[type=radio] { accent-color: var(--primary-strong); }
 fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -154,30 +162,51 @@ summary::-webkit-details-marker { display: none; }
 .profile-bar select { width: 100%; font-weight: 650; }
 .page-heading { margin-block-end: 18px; }
 .page-heading > .hint { margin-block-start: 6px; }
-.overview-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.metric-card { display: grid; align-content: start; gap: 9px; }
-.metric-heading { display: flex; align-items: center; gap: 9px; }
-#overview .metric-heading { min-height: 2.6em; }
-#overview .metric-card .action-link { justify-self: start; background: transparent; }
+.overview-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(12px, 1.4vw, 20px); }
+.metric-card {
+  --metric-accent: var(--primary-strong);
+  --metric-outline: #cfc5e1;
+  --metric-surface: var(--primary-light);
+  display: grid; align-content: start; gap: 12px;
+  background: var(--metric-surface); border-color: var(--metric-outline);
+  border-block-start: 4px solid var(--metric-accent); box-shadow: 0 6px 18px rgb(41 48 66 / 8%);
+}
+.metric-card:nth-child(2) {
+  --metric-accent: var(--success-ink);
+  --metric-outline: #bdd8c8;
+  --metric-surface: var(--success-bg);
+}
+.metric-card:nth-child(3) {
+  --metric-accent: var(--warning-ink);
+  --metric-outline: #e5cd9c;
+  --metric-surface: var(--warning-bg);
+}
+.metric-heading { display: flex; align-items: center; gap: 10px; text-wrap: balance; }
+#overview .metric-heading { min-height: 2.8em; }
 .metric-icon { width: 36px; height: 36px; border-radius: 10px; }
-#overview .metric-card:nth-child(1) { background: var(--primary-light); }
-#overview .metric-card:nth-child(2) { background: var(--success-bg); }
-#overview .metric-card:nth-child(3) { background: var(--warning-bg); }
-.metric-card:nth-child(2) .metric-icon, .rule-icon[data-group=education] {
+.metric-card .metric-icon { background: var(--metric-accent); color: var(--surface); }
+.metric-card .action-link {
+  --action-ink: var(--metric-accent);
+  --action-border: var(--metric-outline);
+  --action-hover: var(--metric-surface);
+  justify-self: start;
+}
+.rule-icon[data-group=education] {
   background: var(--success-bg); color: var(--success-ink);
 }
-#overview .metric-icon { background: var(--surface); }
 .rule-icon[data-group=games] {
   background: var(--peach); color: var(--peach-ink);
 }
-#overview .metric-card:nth-child(3) .metric-icon { color: var(--warning-ink); }
 .study-note { margin-block: 10px 0; color: var(--success-ink); font-weight: 650; }
-.metric-value { font-size: clamp(1.25rem, 2.3vw, 1.85rem); line-height: 1.2; font-weight: 750;
-  letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.metric-card > p { margin: 0; }
+.metric-value { font-size: clamp(1.85rem, 3.2vw, 2.75rem); line-height: 1.1; font-weight: 800;
+  color: var(--metric-accent); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .metric-note { font-size: .875rem; color: var(--muted); }
 .progress-bar { appearance: none; border: 0; width: 100%; height: 9px;
-  background: var(--primary-light); border-radius: 999px; overflow: hidden; }
-.progress-bar::-webkit-progress-bar { background: var(--primary-light); }
+  background: var(--progress-track, var(--primary-light)); border-radius: 999px; overflow: hidden; }
+.metric-card .progress-bar { --progress-track: var(--metric-outline); }
+.progress-bar::-webkit-progress-bar { background: var(--progress-track, var(--primary-light)); }
 .progress-bar::-webkit-progress-value { background: var(--primary-strong); border-radius: 999px; }
 .progress-bar::-moz-progress-bar { background: var(--primary-strong); border-radius: 999px; }
 .overview-details { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
@@ -325,7 +354,6 @@ pre { white-space: pre-wrap; font: inherit; }
 .feature-list > li:last-child { border-block-end: 0; }
 .feature-list :is(h3, h4) { margin: 0; }
 .feature-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-block-start: 8px; }
-.feature-actions a, .report-toolbar a { padding-inline: 12px; }
 .feature-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; }
 .feature-form label, .report-toolbar label { margin: 0; min-width: 0; }
 .feature-form .full { grid-column: 1 / -1; }
@@ -417,17 +445,23 @@ pre { white-space: pre-wrap; font: inherit; }
 .category-window select { width: 100%; }
 .time-ring { --ring-size: 104px; position: relative; display: flex; flex-direction: column; justify-content: center;
   align-items: center; gap: 3px; isolation: isolate; width: var(--ring-size); aspect-ratio: 1; border-radius: 50%;
-  background: conic-gradient(var(--primary) var(--remaining, 0%), #e4dfee 0); text-align: center; }
+  background: conic-gradient(var(--ring-fill, var(--primary)) var(--remaining, 0%), var(--ring-track, #e4dfee) 0);
+  text-align: center; }
 .time-ring::before { content: ''; position: absolute; z-index: -1; inset: 8px; border-radius: inherit; background: var(--surface); }
 .time-ring strong { max-width: 74%; font-size: 1.45rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .time-ring[data-unlimited] strong { font-size: .81rem; }
 .time-ring small { max-width: 78%; color: var(--muted); line-height: 1.2; font-size: .7rem; }
-.metric-card .time-ring { margin: 8px auto; }
+.metric-card .time-ring {
+  --ring-size: clamp(108px, 9vw, 124px);
+  --ring-fill: var(--metric-accent);
+  --ring-track: var(--metric-outline);
+  margin-inline: auto;
+}
+.metric-card .time-ring:not([data-unlimited]) strong { font-size: clamp(1.45rem, 2.3vw, 1.9rem); }
 .time-summary { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: center; margin-block: 14px; }
 .time-summary .policy-stats { flex: 1; min-width: min(100%, 180px); }
 .report-heading { padding-block-end: 14px; border-block-end: 1px solid var(--border); margin-block-end: 14px; }
 .report-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
-.report-toolbar .action-link { background: var(--primary-light); color: var(--primary-strong); }
 #reports .report-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #reports .report-grid > div { min-width: 0; border: 1px solid var(--border); border-radius: 12px;
   padding: clamp(12px, 2vw, 18px); background: var(--surface); }
@@ -476,7 +510,6 @@ pre { white-space: pre-wrap; font: inherit; }
 .child-view .header-actions { justify-content: flex-start; }
 .child-view .brand { flex: 1 1 320px; }
 .child-view .app-header { flex-wrap: wrap; }
-#childPrivacyLink { padding-inline: 12px; text-decoration: none; border-radius: 9px; }
 #childMode { margin-block-start: var(--gutter); font-size: 1.0625rem; }
 .child-home { padding: clamp(16px, 4vw, 36px); }
 .child-home .page-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 10px; }
@@ -497,8 +530,7 @@ pre { white-space: pre-wrap; font: inherit; }
 .child-stats dd { margin: 0; font-weight: 750; }
 .child-quota .hint { font-size: .9rem; }
 .child-quick { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 18px; }
-.child-quick a { border: 1px solid var(--control-border); border-radius: 9px; padding-inline: 12px; text-decoration: none; }
-.child-quick .icon { width: 18px; height: 18px; }
+.child-quick button .icon { width: 18px; height: 18px; }
 .child-apps, .child-notices { list-style: none; padding: 0; margin: 12px 0 0; }
 .child-apps li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 12px;
   align-items: start; padding: 13px 0; border-block-end: 1px solid var(--border); }
@@ -820,7 +852,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
               <h2 class="metric-heading"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-hourglass"></use></svg></span>Thời gian còn lại</h2>
               <div id="remainingRing" class="time-ring"><strong id="remainingToday"></strong></div>
               <p id="remainingNote" class="metric-note"></p>
-              <p id="studyRemainingNote" class="study-note" hidden>Ứng dụng học đã duyệt và tab web học tập được tiện ích xác nhận dùng hạn mức học riêng.</p>
+              <p id="studyRemainingNote" class="study-note" hidden>Học tập sử dụng hạn mức riêng</p>
             </article>
             <article class="card metric-card">
               <h2 class="metric-heading"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-messages-square"></use></svg></span>Yêu cầu đang chờ</h2>
@@ -1226,7 +1258,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
           </div>
         </section>
         <section id="privacy" class="feature-stack">
-          <div class="management-card"><h3>Lưu trữ dữ liệu</h3><p>Dữ liệu hoạt động và nhật ký được lưu tối đa 90 ngày theo chính sách lưu trữ.</p><a href="/privacy">Đọc chính sách quyền riêng tư</a></div>
+          <div class="management-card"><h3>Lưu trữ dữ liệu</h3><p>Dữ liệu hoạt động và nhật ký được lưu tối đa 90 ngày theo chính sách lưu trữ.</p><a class="action-link" href="/privacy">Đọc chính sách quyền riêng tư</a></div>
           <div class="management-card"><h3>Xóa toàn bộ dữ liệu của trẻ</h3><p id="deletionScope" class="hint"></p><button type="button" id="deleteProfile" class="danger" disabled>Xóa dữ liệu hồ sơ này</button></div>
           <div class="management-card"><div class="feature-line"><h3>Tiến độ xóa</h3><button type="button" id="refreshPrivacy" class="secondary">Cập nhật tiến độ</button></div><p id="deletionStatus" class="hint" role="status"></p><ul id="deletionJobs" class="feature-list"></ul></div>
         </section>
@@ -1314,7 +1346,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     </div>
     <p>Em có thể <a href="#childRequestsPanel">gửi yêu cầu cho bố mẹ</a> và <a href="#reports">xem báo cáo của mình</a>.</p>
     <p>Nếu cần giúp đỡ, em có thể gọi Tổng đài bảo vệ trẻ em <a href="tel:111">111</a>.</p>
-    <p><a href="/privacy/child">Đọc thêm về quyền riêng tư của em</a></p>
+    <div class="feature-actions"><a class="action-link" href="/privacy/child">Đọc thêm về quyền riêng tư của em</a></div>
   </section>
 </main>
   <div id="toast" class="notification-toast" hidden>

@@ -6,6 +6,7 @@ class DashboardMarkup(HTMLParser):
         super().__init__()
         self.ids = {}
         self.destinations = []
+        self.action_links = []
         self.form_controls = {}
         self.active_form = None
 
@@ -20,8 +21,11 @@ class DashboardMarkup(HTMLParser):
         if element_id := attrs.get("id"):
             assert element_id not in self.ids, f"Duplicate dashboard ID: {element_id}"
             self.ids[element_id] = (tag, attrs)
-        if tag == "a" and "nav-item" in attrs.get("class", "").split():
+        classes = attrs.get("class", "").split()
+        if tag == "a" and "nav-item" in classes:
             self.destinations.append((attrs["data-destination"], attrs["href"]))
+        if "action-link" in classes:
+            self.action_links.append((tag, attrs))
 
 
     def handle_endtag(self, tag):
@@ -97,3 +101,29 @@ def test_dashboard_pairing_and_offline_budget_buttons_submit_their_forms(client)
     assert [
         (attrs.get("id"), attrs.get("type")) for tag, attrs in pairing if tag == "button"
     ] == [("createPairCode", "submit")]
+
+
+def test_overview_study_quota_note_starts_hidden(client):
+    response = client.get("/")
+    markup = DashboardMarkup()
+    markup.feed(response.text)
+
+    tag, attrs = markup.ids["studyRemainingNote"]
+    assert tag == "p"
+    assert "hidden" in attrs
+    assert "Học tập sử dụng hạn mức riêng</p>" in response.text
+
+
+def test_dashboard_action_links_keep_navigation_and_download_semantics(client):
+    markup = DashboardMarkup()
+    markup.feed(client.get("/").text)
+
+    assert all(tag == "a" and "role" not in attrs for tag, attrs in markup.action_links)
+    destinations = {attrs["href"] for _, attrs in markup.action_links if "href" in attrs}
+    assert {"#requests", "#reports", "/privacy", "/privacy/child"} <= destinations
+    assert all(href[1:] in markup.ids for href in destinations if href.startswith("#"))
+
+    tag, attrs = markup.ids["downloadCsv"]
+    assert tag == "a"
+    assert "action-link" in attrs["class"].split()
+    assert "download" in attrs
