@@ -199,6 +199,8 @@ summary::-webkit-details-marker { display: none; }
 #filterEdit > .row { margin-block-start: 10px; }
 #saveFilters { margin-block-start: 8px; }
 .policy-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-block-start: 14px; }
+.policy-actions:has(> label) { align-items: end; }
+.policy-actions > label { margin: 0; min-width: 0; }
 #applicationPanel > .policy-actions { justify-content: space-between; }
 .policy-state { color: var(--muted); }
 .policy-state[data-tone=danger] { color: var(--danger-ink); }
@@ -348,9 +350,11 @@ pre { white-space: pre-wrap; font: inherit; }
 .management-card > :last-child { margin-block-end: 0; }
 .management-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
 .management-row h3 { margin: 0; }
+#moreAudit { justify-self: start; margin: 0; }
 :is(#remotePanel, #devices, #profiles, #changes, #security) .feature-header h2 { font-size: clamp(1.24rem, 2vw, 1.55rem); }
 .profile-form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin-block-start: 10px; }
 .profile-form label { margin: 0; flex: 0 1 260px; }
+#pairForm label { margin: 8px 0 0; }
 #pairForm input[type=checkbox] { width: 18px; height: 18px; vertical-align: middle; }
 .management-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 10px; margin-block: 12px; }
 .management-facts dt { font-size: .875rem; color: var(--muted); }
@@ -363,7 +367,8 @@ pre { white-space: pre-wrap; font: inherit; }
 #recoveryList { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 8px 18px; padding-inline-start: 20px; font-family: ui-monospace, monospace; }
 @media (max-width: 560px) {
   .management-row, .audit-values { grid-template-columns: minmax(0, 1fr); }
-  .management-row > button { justify-self: start; margin-inline: 52px 0; }
+  .management-row > button { --action-indent: 48px; justify-self: start;
+    margin-inline-start: var(--action-indent); max-inline-size: calc(100% - var(--action-indent)); }
 }
 .filter-categories .feature-line > :first-child { flex: 1 1 260px; }
 .filter-options { display: grid; gap: 8px; }
@@ -963,7 +968,21 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
           <a class="action-link" href="#groupQuotas">Chỉnh hạn mức nhóm</a>
         </section>
         <section id="quotaBalances"><h2>Số dư và thời gian đã giữ chỗ</h2><div id="balances" class="scroll"></div><div id="reservations" class="hint"></div></section>
-        <section><h2>Ngân sách offline riêng cho thiết bị</h2><p class="hint">Khoản cấp được giữ chỗ theo phạm vi đã chọn. Mất mạng hoặc lease hết hạn chưa đối soát không tự hoàn khoản này. Có thể chuẩn bị cho hôm nay và hai ngày tiếp theo.</p><form id="offlineForm"><label>Thiết bị<select id="device"></select></label><label>Ngày<input id="offlineDay" type="date" required></label><label>Số phút<input id="offlineMinutes" type="number" min="1" max="1440" required value="10"></label><label>Phạm vi<select id="offlineGroup"><option value="">Ứng dụng không có nhóm</option><option id="offlineEducation" value="education">Học tập + hạn mức chung</option><option value="games">Trò chơi + hạn mức chung</option></select></label><button>Cấp ngân sách offline</button></form></section>
+        <section>
+          <h2>Ngân sách offline riêng cho thiết bị</h2>
+          <p class="hint">Khoản cấp được giữ chỗ theo phạm vi đã chọn. Mất mạng hoặc lease hết hạn chưa đối soát không tự hoàn khoản này. Có thể chuẩn bị cho hôm nay và hai ngày tiếp theo.</p>
+          <form id="offlineForm" class="feature-form">
+            <label>Thiết bị<select id="device"></select></label>
+            <label>Ngày<input id="offlineDay" type="date" required></label>
+            <label>Số phút<input id="offlineMinutes" type="number" min="1" max="1440" required value="10"></label>
+            <label>Phạm vi<select id="offlineGroup">
+              <option value="">Ứng dụng không có nhóm</option>
+              <option id="offlineEducation" value="education">Học tập + hạn mức chung</option>
+              <option value="games">Trò chơi + hạn mức chung</option>
+            </select></label>
+            <div class="policy-actions full"><button type="submit">Cấp ngân sách offline</button></div>
+          </form>
+        </section>
       </div>
       <div class="data-view" data-page="applications" data-scoped hidden>
         <div id="applicationPanel" class="page-heading">
@@ -1153,7 +1172,10 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
           <div id="deviceStatus" class="feature-stack" aria-live="polite"></div>
           <div class="management-card" id="enrollmentPanel">
             <h3>Ghép đôi thiết bị</h3><p class="hint">Nhập mã 8 ký tự trên ứng dụng OpenGuard Kids của thiết bị trong vòng 10 phút.</p>
-            <form id="pairForm"><label><span><input type="checkbox" required> Tôi đồng ý ghép đôi thiết bị của trẻ và ghi nhận hoạt động theo <a href="/privacy">chính sách quyền riêng tư</a>.</span></label><button id="createPairCode">Tạo mã ghép đôi</button></form>
+            <form id="pairForm">
+              <label><span><input type="checkbox" required> Tôi đồng ý ghép đôi thiết bị của trẻ và ghi nhận hoạt động theo <a href="/privacy">chính sách quyền riêng tư</a>.</span></label>
+              <div class="policy-actions"><button id="createPairCode" type="submit">Tạo mã ghép đôi</button></div>
+            </form>
             <div id="pairCode" aria-live="polite" hidden><strong class="pair-code" id="pairCodeValue"></strong><p id="pairExpiry" class="hint"></p><button type="button" id="hidePairCode" class="secondary">Ẩn mã</button></div>
           </div>
         </section>

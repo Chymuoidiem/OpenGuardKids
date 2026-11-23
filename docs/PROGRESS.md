@@ -359,3 +359,9 @@ Hai nhóm website ghi rõ phạm vi lọc web. Danh sách ứng dụng của tr�
 Thêm tiện ích Chrome và Edge, kiểm tra tín hiệu tab bằng PID và tài khoản của cửa sổ tiền cảnh, dùng chung pool học riêng với ứng dụng học được duyệt. Khi mất tín hiệu hoặc đổi tab, Agent quay về hạn mức chung. Dashboard phân biệt thời lượng học riêng và đồng hồ hạn mức chung. [Cài tiện ích](../README.md#giờ-học-riêng-cho-website-trên-windows) · [Quyết định D59](DECISIONS.md#bố-cục-danh-mục-website-2026-11-23)
 
 **19 ca pytest tập trung đạt** sau thay đổi kiểm tra SID, gồm hồi quy chuyển quota, giờ học khi quota chung đã hết và chặn tín hiệu thiếu xác nhận. Chrome headless với hồ sơ tạm đi qua hai trang HTTPS local, xác nhận tín hiệu chỉ là tên miền và từ chối SID sai. Kiểm tra tích hợp Chrome với Agent ghi nhận 2 giây hạn mức chung và 5 giây hạn mức học riêng, đồng thời chặn tab thường khi hết giờ chung và tiếp tục được khi quay lại tab học. Lượt pytest toàn dự án đạt **186 ca** trước đợt siết xác minh SID. Còn nghiệm thu SCM, Edge và cài đặt tiện ích trên Windows guest. Bản tiện ích giải nén dành cho thử nghiệm có kiểm soát. Người dùng cùng Windows SID có quyền thay tiện ích khi trình duyệt cho phép chế độ nhà phát triển.
+
+## Căn chỉnh nút dashboard (2026-11-24)
+
+Hai nút ở mục Ứng dụng thẳng hàng với các bộ chọn khi nằm cùng hàng. Nút cấp ngân sách offline và nút tạo mã ghép đôi nằm dưới các trường tương ứng. Nút điều khiển từ xa trên màn hình hẹp thẳng với tiêu đề thao tác. Nút xem thay đổi cũ giữ chiều rộng theo nội dung. [Dashboard](../dashboard/index.html) · [Kiểm thử biểu mẫu](../tests/test_dashboard_shell.py)
+
+Chrome kiểm tra 12 mục phụ huynh và giao diện trẻ ở 320, 390, 768, 1024 và 1440 px trên server HTTPS loopback với dữ liệu demo riêng. Đã thử mở và hủy hộp thoại quy tắc ứng dụng, xác minh yêu cầu đồng ý, tạo và ẩn mã ghép đôi. Trong dữ liệu demo ít mục nhật ký, nút phân trang được bật trong trình duyệt để đo bố cục.

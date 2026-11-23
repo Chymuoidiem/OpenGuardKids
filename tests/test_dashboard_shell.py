@@ -6,14 +6,27 @@ class DashboardMarkup(HTMLParser):
         super().__init__()
         self.ids = {}
         self.destinations = []
+        self.form_controls = {}
+        self.active_form = None
 
     def handle_starttag(self, tag, attributes):
         attrs = dict(attributes)
+        if tag == "form":
+            self.active_form = attrs.get("id")
+            if self.active_form:
+                self.form_controls[self.active_form] = []
+        if self.active_form and tag in {"button", "input", "select"}:
+            self.form_controls[self.active_form].append((tag, attrs))
         if element_id := attrs.get("id"):
             assert element_id not in self.ids, f"Duplicate dashboard ID: {element_id}"
             self.ids[element_id] = (tag, attrs)
         if tag == "a" and "nav-item" in attrs.get("class", "").split():
             self.destinations.append((attrs["data-destination"], attrs["href"]))
+
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.active_form = None
 
 
 def test_dashboard_shell_and_legacy_destinations(client):
@@ -65,3 +78,22 @@ def test_existing_dashboard_assets_and_privacy_routes(client):
     assert parent.status_code == child.status_code == 200
     assert all(response.headers["content-type"].startswith("text/plain") for response in (parent, child))
     assert parent.content != child.content
+
+
+def test_dashboard_pairing_and_offline_budget_buttons_submit_their_forms(client):
+    markup = DashboardMarkup()
+    markup.feed(client.get("/").text)
+
+    offline = markup.form_controls["offlineForm"]
+    assert {attrs.get("id") for tag, attrs in offline if tag in {"input", "select"}} == {
+        "device", "offlineDay", "offlineMinutes", "offlineGroup",
+    }
+    assert [attrs.get("type") for tag, attrs in offline if tag == "button"] == ["submit"]
+
+    pairing = markup.form_controls["pairForm"]
+    assert [
+        (attrs.get("type"), "required" in attrs) for tag, attrs in pairing if tag == "input"
+    ] == [("checkbox", True)]
+    assert [
+        (attrs.get("id"), attrs.get("type")) for tag, attrs in pairing if tag == "button"
+    ] == [("createPairCode", "submit")]
