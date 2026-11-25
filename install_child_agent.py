@@ -19,10 +19,8 @@ import ssl
 import struct
 import subprocess
 import sys
-import tempfile
 from threading import Event, Thread
 from urllib.parse import urlsplit
-import zipfile
 
 ROOT = Path(__file__).resolve().parent
 SCRIPTS_DIR = ROOT / "scripts"
@@ -40,13 +38,12 @@ PEM_CERT_RE = re.compile(
     rb"-----BEGIN CERTIFICATE-----\s+([A-Za-z0-9+/=\r\n]+?)\s+-----END CERTIFICATE-----"
 )
 
-DEFAULT_CHILD_ZIP_NAME = "OpenGuardKids-ChildPC.zip"
 BUNDLE_ROOT_FILES = (
     "pyproject.toml",
     "uv.lock",
     "agent_bootstrap.py",
     "install_child_agent.py",
-    "start_openguardkids.py",
+    "install_child_agent.bat",
 )
 BUNDLE_SCRIPTS = (
     "Install-WindowsAgent.ps1",
@@ -55,216 +52,6 @@ BUNDLE_SCRIPTS = (
     "Install-Prerequisites.ps1",
 )
 FORBIDDEN_BUNDLE_NAMES = frozenset({"lab.key", "lan.key", "demo-master.key", "demo.sqlite3"})
-CHAY_MAY_CON_BAT = """@echo off
-title OpenGuard Kids - May Con
-setlocal EnableExtensions
-set "PYTHONUTF8=1"
-cd /d "%~dp0"
-
-echo ========================================================
-echo       OPENGUARD KIDS - GHEP DOI VA CHAY MAY CON
-echo ========================================================
-
-if not exist "start_openguardkids.py" goto :NO_SCRIPT
-
-if not exist ".venv\\Scripts\\python.exe" goto :CHECK_PF
-".venv\\Scripts\\python.exe" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
-if errorlevel 1 goto :CHECK_PF
-".venv\\Scripts\\python.exe" "start_openguardkids.py" --panel lan-child %*
-goto :CHECK_ERR
-
-:CHECK_PF
-set "PF_PY="
-for /f "delims=" %%D in ('dir /b /ad /o-n "%ProgramFiles%\\Python3*" 2^>nul') do call :TRY_PF "%ProgramFiles%\\%%D\\python.exe"
-if defined PF_PY goto :USE_PF_PY
-if not defined ProgramW6432 goto :CHECK_PYTHON
-for /f "delims=" %%D in ('dir /b /ad /o-n "%ProgramW6432%\\Python3*" 2^>nul') do call :TRY_PF "%ProgramW6432%\\%%D\\python.exe"
-if defined PF_PY goto :USE_PF_PY
-goto :CHECK_PYTHON
-
-:TRY_PF
-if defined PF_PY exit /b 0
-if not exist "%~1" exit /b 0
-"%~1" -I -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
-if not errorlevel 1 set "PF_PY=%~1"
-exit /b 0
-
-:USE_PF_PY
-"%PF_PY%" "start_openguardkids.py" --panel lan-child %*
-goto :CHECK_ERR
-
-:CHECK_PYTHON
-where python >nul 2>nul
-if errorlevel 1 goto :CHECK_PY_LAUNCHER
-python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
-if errorlevel 1 goto :CHECK_PY_LAUNCHER
-python "start_openguardkids.py" --panel lan-child %*
-goto :CHECK_ERR
-
-:CHECK_PY_LAUNCHER
-where py >nul 2>nul
-if errorlevel 1 goto :CHECK_UV
-py -3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
-if errorlevel 1 goto :CHECK_UV
-py -3 "start_openguardkids.py" --panel lan-child %*
-goto :CHECK_ERR
-
-:CHECK_UV
-where uv >nul 2>nul
-if not errorlevel 1 goto :USE_UV
-if exist "%USERPROFILE%\\.local\\bin\\uv.exe" goto :USE_LOCAL_UV
-goto :NO_PYTHON
-
-:USE_UV
-uv run --no-project python "start_openguardkids.py" --panel lan-child %*
-goto :CHECK_ERR
-
-:USE_LOCAL_UV
-"%USERPROFILE%\\.local\\bin\\uv.exe" run --no-project python "start_openguardkids.py" --panel lan-child %*
-goto :CHECK_ERR
-
-:NO_PYTHON
-echo [LOI] Khong tim thay Python 3.11+ tren may nay.
-echo Hay cai Python 3.11+ (kem Tcl/Tk) hoac uv roi chay lai.
-pause
-exit /b 1
-
-:NO_SCRIPT
-echo [LOI] Khong tim thay file start_openguardkids.py trong thu muc hien tai.
-pause
-exit /b 1
-
-:CHECK_ERR
-if not errorlevel 1 exit /b 0
-echo.
-echo [LOI] Chuong trinh ket thuc voi loi (%ERRORLEVEL%).
-pause
-exit /b %ERRORLEVEL%
-"""
-CHILD_LAUNCHER_BAT = """@echo off
-title OpenGuard Kids - Child PC Installer
-setlocal EnableExtensions
-set "PYTHONUTF8=1"
-cd /d "%~dp0"
-
-echo ========================================================
-echo     OPENGUARD KIDS - CAI DAT TREN MAY CUA TRE
-echo ========================================================
-
-if not exist "install_child_agent.py" goto :NO_SCRIPT
-
-rem Double-click (no arguments) opens the installer window, which needs Administrator rights.
-if not "%~1"=="" goto :FIND_PY
-net session >nul 2>nul
-if not errorlevel 1 goto :FIND_PY
-echo Dang xin quyen Administrator... Hay bam "Yes" trong hop thoai cua Windows.
-set "OGK_SELF=%~f0"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath $env:OGK_SELF -Verb RunAs" >nul 2>nul
-if errorlevel 1 goto :NO_ADMIN
-exit /b 0
-
-:FIND_PY
-if not exist ".venv\\Scripts\\python.exe" goto :CHECK_PF
-".venv\\Scripts\\python.exe" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
-if errorlevel 1 goto :CHECK_PF
-".venv\\Scripts\\python.exe" "install_child_agent.py" %*
-goto :CHECK_ERR
-
-:CHECK_PF
-set "PF_PY="
-for /f "delims=" %%D in ('dir /b /ad /o-n "%ProgramFiles%\\Python3*" 2^>nul') do call :TRY_PF "%ProgramFiles%\\%%D\\python.exe"
-if defined PF_PY goto :USE_PF_PY
-if not defined ProgramW6432 goto :CHECK_PYTHON
-for /f "delims=" %%D in ('dir /b /ad /o-n "%ProgramW6432%\\Python3*" 2^>nul') do call :TRY_PF "%ProgramW6432%\\%%D\\python.exe"
-if defined PF_PY goto :USE_PF_PY
-goto :CHECK_PYTHON
-
-:TRY_PF
-if defined PF_PY exit /b 0
-if not exist "%~1" exit /b 0
-"%~1" -I -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
-if not errorlevel 1 set "PF_PY=%~1"
-exit /b 0
-
-:USE_PF_PY
-"%PF_PY%" "install_child_agent.py" %*
-goto :CHECK_ERR
-
-:CHECK_PYTHON
-where python >nul 2>nul
-if errorlevel 1 goto :CHECK_PY_LAUNCHER
-python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
-if errorlevel 1 goto :CHECK_PY_LAUNCHER
-python "install_child_agent.py" %*
-goto :CHECK_ERR
-
-:CHECK_PY_LAUNCHER
-where py >nul 2>nul
-if errorlevel 1 goto :CHECK_UV
-py -3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
-if errorlevel 1 goto :CHECK_UV
-py -3 "install_child_agent.py" %*
-goto :CHECK_ERR
-
-:CHECK_UV
-where uv >nul 2>nul
-if not errorlevel 1 goto :USE_UV
-if exist "%USERPROFILE%\\.local\\bin\\uv.exe" goto :USE_LOCAL_UV
-goto :NO_PYTHON
-
-:USE_UV
-uv run --no-project python "install_child_agent.py" %*
-goto :CHECK_ERR
-
-:USE_LOCAL_UV
-"%USERPROFILE%\\.local\\bin\\uv.exe" run --no-project python "install_child_agent.py" %*
-goto :CHECK_ERR
-
-:NO_PYTHON
-if not "%~1"=="" goto :NO_PYTHON_MSG
-if defined OGK_PREREQ_DONE goto :NO_PYTHON_MSG
-if not exist "scripts\\Install-Prerequisites.ps1" goto :NO_PYTHON_MSG
-echo.
-echo May nay chua co Python 3.11+ (can de chay trinh cai dat OpenGuard Kids).
-echo Trinh cai dat co the tu tai ban Python chinh thuc tu python.org (khoang 30 MB,
-echo co kiem tra chu ky so) va cai cho moi nguoi dung. Can ket noi Internet.
-choice /c YN /m "Tai va cai Python ngay bay gio"
-if errorlevel 2 goto :NO_PYTHON_MSG
-set "OGK_PREREQ_DONE=1"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\\Install-Prerequisites.ps1" -Apply
-if errorlevel 1 goto :PREREQ_FAIL
-goto :CHECK_PF
-
-:NO_PYTHON_MSG
-echo [LOI] Khong tim thay Python 3.11+ tren may nay.
-echo Hay cai Python 3.11+ x64 (chon "Install Python for all users" vao Program Files, kem Tcl/Tk).
-pause
-exit /b 1
-
-:PREREQ_FAIL
-echo.
-echo [LOI] Chua cai duoc Python. Kiem tra ket noi Internet roi chay lai tep nay.
-pause
-exit /b 1
-
-:NO_ADMIN
-echo.
-echo [LOI] Can quyen Administrator de cai dat. Hay chay lai va bam "Yes" khi Windows hoi.
-pause
-exit /b 1
-
-:NO_SCRIPT
-echo [LOI] Khong tim thay file install_child_agent.py trong thu muc hien tai.
-pause
-exit /b 1
-
-:CHECK_ERR
-if not errorlevel 1 exit /b 0
-echo.
-echo [LOI] Chuong trinh cai dat ket thuc voi loi (%ERRORLEVEL%).
-pause
-exit /b %ERRORLEVEL%
-"""
 
 
 @dataclass(frozen=True)
@@ -1045,19 +832,15 @@ def detect_local_defaults(root: Path = ROOT) -> dict:
                 if ca_candidate.is_file():
                     defaults["ca_pem"] = str(ca_candidate)
 
-    for ca_cand in (root / "lab-ca.pem", root / "data" / "lab-ca.pem"):
-        if not defaults["ca_pem"] and ca_cand.is_file():
-            defaults["ca_pem"] = str(ca_cand)
-            break
-    for cert_cand in (root / "lab-cert.pem", root / "data" / "lab-cert.pem"):
-        if cert_cand.is_file():
-            defaults["cert_pem"] = str(cert_cand)
-            if not defaults["pins"]:
-                try:
-                    defaults["pins"] = [spki_pin_from_cert_file(cert_cand)]
-                except ValueError:
-                    pass
-            break
+    if not defaults["ca_pem"] and (root / "lab-ca.pem").is_file():
+        defaults["ca_pem"] = str(root / "lab-ca.pem")
+    if (root / "lab-cert.pem").is_file():
+        defaults["cert_pem"] = str(root / "lab-cert.pem")
+        if not defaults["pins"]:
+            try:
+                defaults["pins"] = [spki_pin_from_cert_file(root / "lab-cert.pem")]
+            except ValueError:
+                pass
     return defaults
 
 
@@ -1140,8 +923,6 @@ def export_child_bundle(
     cert_pem: Path | None = None,
     source_root: Path = ROOT,
     overwrite: bool = False,
-    launcher_filename: str = "install_child_agent.bat",
-    launcher_content: str | None = None,
 ) -> dict:
     """Tạo thư mục cài đặt sạch để chép sang máy trẻ (không bao gồm khóa bí mật hay SQLite server)."""
     dest = Path(dest_dir)
@@ -1179,10 +960,6 @@ def export_child_bundle(
         shutil.copy2(src, dest / filename)
         copied_files += 1
 
-    bat_body = CHILD_LAUNCHER_BAT if launcher_content is None else launcher_content
-    (dest / launcher_filename).write_text(bat_body, encoding="utf-8", newline="\r\n")
-    copied_files += 1
-
     copied_files += _copy_filtered_tree(source_root / "agent", dest / "agent", ("domain_catalog.csv",))
     ext_src = source_root / "agent" / "study_extension"
     ext_dst = dest / "agent" / "study_extension"
@@ -1206,58 +983,6 @@ def export_child_bundle(
         (dest / SETUP_CONFIG_NAME).write_text(json.dumps(setup_payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     return {"destination": str(dest), "files": copied_files, "origin": valid_origin, "pins": computed_pins}
-
-
-def export_child_zip(
-    zip_path: Path = ROOT / DEFAULT_CHILD_ZIP_NAME,
-    *,
-    origin: str = "",
-    pins: list[str] | tuple[str, ...] = (),
-    ca_pem: Path | None = None,
-    cert_pem: Path | None = None,
-    source_root: Path = ROOT,
-    overwrite: bool = True,
-) -> dict:
-    """Đóng gói sạch toàn bộ bộ chạy/cài đặt Máy Con thành 1 tệp .zip duy nhất."""
-    target = Path(zip_path)
-    if target.exists() and not overwrite:
-        raise ValueError(f"Tệp .zip đã tồn tại: {target}")
-    target.parent.mkdir(parents=True, exist_ok=True)
-
-    archived: list[str] = []
-    with tempfile.TemporaryDirectory(prefix="ogk_child_zip_") as tmp_dir:
-        stage_dir = Path(tmp_dir) / "stage"
-        bundle_info = export_child_bundle(
-            stage_dir,
-            origin=origin,
-            pins=pins,
-            ca_pem=ca_pem,
-            cert_pem=cert_pem,
-            source_root=source_root,
-            overwrite=True,
-            launcher_filename="Chay_May_Con.bat",
-            launcher_content=CHAY_MAY_CON_BAT,
-        )
-        tmp_zip = target.with_suffix(".zip.tmp")
-        with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            for item in sorted(stage_dir.rglob("*")):
-                if not item.is_file():
-                    continue
-                rel = item.relative_to(stage_dir).as_posix()
-                if item.name.lower() in FORBIDDEN_BUNDLE_NAMES or item.suffix.lower() in {".key", ".sqlite3", ".pyc"}:
-                    raise ValueError(f"Phát hiện tệp cấm trong gói xuất: {rel}")
-                zf.write(item, arcname=rel)
-                archived.append(rel)
-        tmp_zip.replace(target)
-
-    return {
-        "zip_path": str(target),
-        "files": len(archived),
-        "size_bytes": target.stat().st_size,
-        "origin": bundle_info["origin"],
-        "pins": bundle_info["pins"],
-        "entries": archived,
-    }
 
 
 def pairing_instructions(child_account: str = "<tai_khoan_tre>") -> str:
@@ -2285,8 +2010,7 @@ def run_cli_menu() -> int:
         if choice == "0":
             return 0
         if choice == "1":
-            default_cert = defaults.get("cert_pem") or ("data/lab-cert.pem" if (ROOT / "data" / "lab-cert.pem").is_file() else "lab-cert.pem")
-            path_str = _prompt_with_default("Đường dẫn tệp chứng chỉ", default_cert)
+            path_str = _prompt_with_default("Đường dẫn tệp chứng chỉ", defaults.get("cert_pem") or "lab-cert.pem")
             try:
                 pin = spki_pin_from_cert_file(Path(path_str))
                 defaults["pins"] = [pin]
@@ -2439,14 +2163,6 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--cert")
     p_exp.add_argument("--overwrite", action="store_true")
 
-    p_zip = sub.add_parser("export-zip", help="Đóng gói sạch Máy Con thành 1 tệp .zip (OpenGuardKids-ChildPC.zip).")
-    p_zip.add_argument("--dest", default=str(ROOT / DEFAULT_CHILD_ZIP_NAME))
-    p_zip.add_argument("--origin", default="")
-    p_zip.add_argument("--pin", action="append", default=[])
-    p_zip.add_argument("--ca")
-    p_zip.add_argument("--cert")
-    p_zip.add_argument("--overwrite", action="store_true")
-
     return parser
 
 
@@ -2509,18 +2225,6 @@ def main(argv: list[str] | None = None) -> int:
             overwrite=args.overwrite,
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
-        return 0
-    if args.command == "export-zip":
-        res = export_child_zip(
-            Path(args.dest),
-            origin=args.origin,
-            pins=args.pin,
-            ca_pem=Path(args.ca) if args.ca else None,
-            cert_pem=Path(args.cert) if args.cert else None,
-            overwrite=True if args.overwrite or Path(args.dest).name == DEFAULT_CHILD_ZIP_NAME else False,
-        )
-        summary = {k: v for k, v in res.items() if k != "entries"}
-        print(json.dumps(summary, ensure_ascii=False, indent=2))
         return 0
 
     if args.cli:

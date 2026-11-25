@@ -142,3 +142,20 @@ Nhận định pháp lý trong DOCX được giữ dưới dạng mục tiêu LO
 - D57 — Cả hai vai trò dùng giá trị `allowed` của mỗi danh mục trong báo cáo để hiển thị hai nhóm. Danh mục trong thời gian tạm dừng giới hạn nằm trong nhóm được phép. Danh mục ngoài khung giờ hoặc hết thời gian nằm trong nhóm không được phép và có nhãn lý do.
 - D58 — Báo cáo danh mục web theo lịch ghi nguồn của thời gian còn lại bằng `remaining_basis` và điểm đóng khung giờ bằng `closes_at`. Dashboard ghi rõ thời gian còn lại đến khi hết khung giờ, theo hạn mức dùng máy chung hoặc theo hạn mức nhóm. Danh sách ứng dụng ghi riêng thời gian dành cho ứng dụng học tập được duyệt.
 - D59 — Mở rộng D56 cho tab HTTPS thuộc nhóm Học tập hoặc cổng trường được xác minh. Khi bật giờ học riêng, tab hoạt động của Chrome hoặc Edge đã cài tiện ích dùng cùng pool `study` với ứng dụng học đã duyệt. Agent xác minh cửa sổ tiền cảnh, PID, tài khoản Windows và độ mới của tín hiệu. Khi chuyển sang nội dung khác hoặc mất xác nhận, Agent dùng hạn mức chung. Tên miền của tab chỉ được dùng tạm trên máy và giữ nguyên lược đồ sự kiện.
+
+## Nhóm ứng dụng trên dashboard (2026-11-25)
+
+- D60 — Nhãn Học tập tương ứng với mã `education` và nhãn Giải trí tương ứng với mã `games`. Hai mã này dùng chung cho quy tắc ứng dụng và cấu hình hạn mức. Các quy tắc đã lưu với mã khác hoặc chưa gán nhóm vẫn có thể được xem và sửa. Danh mục website dùng bộ mã và tên riêng.
+
+## Hệ thống màu và bố cục phụ huynh (2026-11-25)
+
+- D61 — Dashboard dùng màu theo chức năng và theo trạng thái, kèm nhãn cho trạng thái cần phân biệt. Màu được phục vụ trong CSS nội bộ. Các màn hình sắp lại thành phần quản lý dựa trên các điều khiển và API hiện có.
+
+## Chế độ màu và giao diện trẻ (2026-11-25)
+
+- D62 — Lựa chọn màu là tùy chọn trên trình duyệt. Mặc định lấy từ prefers-color-scheme. Chế độ tự động theo hệ điều hành áp dụng cho đến khi người dùng bật hoặc tắt chế độ tối.
+- D63 — Mục Yêu cầu và phản hồi của ba mẹ hiển thị trạng thái từ API yêu cầu hiện có, với điểm vào riêng trong child-view. Trong nhật ký của trẻ, bản ghi thay đổi quy tắc chỉ trình bày những giá trị khác nhau giữa hai phiên bản.
+
+## Hạn mức nhóm trên dashboard (2026-11-26)
+
+- D64 — Khi số phút Học tập để trống và hai mốc chọn Theo lịch chung, dashboard lưu chế độ dùng hạn mức và lịch chung. Khi có số phút, công tắc hạn mức học riêng cho phép dùng lịch tuần hoặc khung giờ riêng. Giá trị 0 là một hạn mức hợp lệ. Khung giờ riêng yêu cầu số phút Học tập và hai mốc theo thứ tự.

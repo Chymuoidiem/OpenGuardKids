@@ -62,6 +62,19 @@ def test_dashboard_shell_and_legacy_destinations(client):
     assert markup.ids["openSidebar"][1]["aria-controls"] == "sidebarDrawer"
 
 
+def test_parent_overview_and_workspaces_keep_their_controls(client):
+    response = client.get("/")
+    markup = DashboardMarkup()
+    markup.feed(response.text)
+
+    assert "overview-shortcuts" not in response.text
+    assert {"overviewProfile", "overviewDate", "overviewPresence", "overviewLastSync", "overviewVersion"} <= markup.ids.keys()
+    for lane in ("pendingRequestTitle", "requestHistoryTitle", "taskListTitle", "submittedTaskTitle", "rewardHistoryTitle"):
+        assert markup.ids[lane][0] == "h2"
+    assert len(markup.destinations) == 12
+    assert all(href[1:] in markup.ids for _, href in markup.destinations)
+
+
 def test_today_categories_have_two_named_sections_for_each_role(client):
     markup = DashboardMarkup()
     markup.feed(client.get("/").text)
