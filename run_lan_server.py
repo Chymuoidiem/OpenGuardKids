@@ -1,0 +1,357 @@
+"""Khởi chạy OpenGuard Kids Server ở chế độ LAN/VM để ghép đôi với máy trẻ khác."""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timedelta, timezone
+import ipaddress
+import json
+from pathlib import Path
+import socket
+import subprocess
+import sys
+
+from cryptography import x509
+import trustme
+
+from install_child_agent import (
+    encode_ps_command,
+    export_child_bundle,
+    spki_pin_from_cert_file,
+    validate_origin,
+)
+
+ROOT = Path(__file__).resolve().parent
+DEFAULT_PORT = 8443
+DEFAULT_EXPORT_DIR = ROOT / "OpenGuardKids-ChildInstaller"
+DEFAULT_DATA_SUBDIR = "data"
+DEFAULT_CA_NAME = "lan-ca.pem"
+DEFAULT_CERT_NAME = "lan-cert.pem"
+DEFAULT_KEY_NAME = "lan.key"
+
+
+def _is_virtual_or_vpn(name: str, ip_text: str) -> bool:
+    lowered = name.lower()
+    if any(tag in lowered for tag in (
+        "virtualbox", "vmware", "vethernet", "hyper-v", "wsl", "loopback",
+        "vpn", "radmin", "hamachi", "zerotier", "tailscale", "wireguard", "tap-", "tun",
+    )):
+        return True
+    try:
+        addr = ipaddress.ip_address(ip_text)
+        return not addr.is_private
+    except ValueError:
+        return False
+
+
+def detect_local_ipv4_candidates() -> list[dict[str, str]]:
+    """Liệt kê các địa chỉ IPv4 LAN/VM đang hoạt động (chỉ đọc, không sửa cấu hình mạng)."""
+    candidates: list[dict[str, str]] = []
+    if sys.platform == "win32":
+        script = (
+            "$up = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' }; "
+            "$aliases = @{}; foreach ($a in $up) { $aliases[$a.ifIndex] = $a.Name }; "
+            "Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | "
+            "Where-Object { $aliases.ContainsKey($_.InterfaceIndex) -and "
+            "$_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | "
+            "ForEach-Object { [pscustomobject]@{ interface=$aliases[$_.InterfaceIndex]; ip=$_.IPAddress } } | "
+            "ConvertTo-Json -Compress"
+        )
+        proc = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encode_ps_command(script)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            try:
+                parsed = json.loads(proc.stdout.strip())
+                rows = parsed if isinstance(parsed, list) else [parsed]
+                for row in rows:
+                    ip = str(row.get("ip", "")).strip()
+                    iface = str(row.get("interface", "")).strip() or "Network"
+                    if ip:
+                        candidates.append({"interface": iface, "ip": ip})
+            except ValueError:
+                pass
+    if not candidates:
+        seen: set[str] = set()
+        try:
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                ip = info[4][0]
+                if not ip.startswith(("127.", "169.254.")) and ip not in seen:
+                    seen.add(ip)
+                    candidates.append({"interface": "Host IPv4", "ip": ip})
+        except OSError:
+            pass
+    # Put physical LAN adapters (Wi-Fi/Ethernet, RFC1918) first, then VPN/VM virtual adapters.
+    candidates.sort(key=lambda item: (_is_virtual_or_vpn(item["interface"], item["ip"]), item["interface"].lower(), item["ip"]))
+    deduped: list[dict[str, str]] = []
+    seen_ips: set[str] = set()
+    for item in candidates:
+        if item["ip"] not in seen_ips:
+            seen_ips.add(item["ip"])
+            deduped.append(item)
+    return deduped
+
+
+def normalize_public_host(raw: str) -> str:
+    """Kiểm tra và chuẩn hóa IP hoặc tên miền máy chủ mà máy trẻ sẽ kết nối tới."""
+    host = raw.strip()
+    if not host:
+        raise ValueError("Hãy nhập IP LAN hoặc tên máy chủ (ví dụ: 192.168.1.15 hoặc ogk-lab.local).")
+    if any(ch in host for ch in ("/", "\\", "?", "#", "@", " ")) or "://" in host:
+        raise ValueError("Chỉ nhập IP hoặc tên máy chủ, không kèm https://, cổng hay đường dẫn.")
+    try:
+        addr = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        if ":" in host:
+            raise ValueError("Tên máy chủ không được chứa dấu ':' (cổng cấu hình riêng).") from None
+        if host in {"0.0.0.0"}:
+            raise ValueError("Không thể dùng 0.0.0.0 làm địa chỉ kết nối cho máy trẻ.")
+        return host.lower()
+    if addr.is_unspecified:
+        raise ValueError("Không thể dùng địa chỉ 0.0.0.0 / :: làm địa chỉ kết nối cho máy trẻ.")
+    return str(addr)
+
+
+def build_lan_origin(public_host: str, port: int = DEFAULT_PORT) -> str:
+    """Tạo HTTPS Origin chuẩn từ IP/hostname và cổng."""
+    if not 1 <= int(port) <= 65535:
+        raise ValueError("Cổng phải nằm trong khoảng 1–65535.")
+    normalized = normalize_public_host(public_host)
+    try:
+        addr = ipaddress.ip_address(normalized)
+        host_part = f"[{addr}]" if addr.version == 6 else str(addr)
+    except ValueError:
+        host_part = normalized
+    origin = f"https://{host_part}" if int(port) == 443 else f"https://{host_part}:{int(port)}"
+    return validate_origin(origin)
+
+
+def _san_key(value: str) -> str:
+    try:
+        return f"ip:{ipaddress.ip_address(value)}"
+    except ValueError:
+        return f"dns:{value.lower()}"
+
+
+def cert_covers_sans(cert_path: Path, expected_sans: tuple[str, ...]) -> bool:
+    """Kiểm tra chứng chỉ PEM hiện có còn hạn và chứa đầy đủ các SAN cần thiết hay không."""
+    try:
+        cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+        san_ext = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except Exception:
+        return False
+    if cert.not_valid_after_utc <= datetime.now(timezone.utc) + timedelta(days=1):
+        return False
+    present = {f"dns:{name.lower()}" for name in san_ext.get_values_for_type(x509.DNSName)} | {
+        f"ip:{ip}" for ip in san_ext.get_values_for_type(x509.IPAddress)
+    }
+    return all(_san_key(item) in present for item in expected_sans)
+
+
+def ensure_lan_certificates(
+    public_host: str,
+    *,
+    ca_path: Path,
+    cert_path: Path,
+    key_path: Path,
+) -> dict:
+    """Tái sử dụng hoặc cấp mới bộ chứng chỉ TLS có SAN cho localhost, 127.0.0.1 và public_host."""
+    normalized = normalize_public_host(public_host)
+    required_sans = tuple(dict.fromkeys(("localhost", "127.0.0.1", normalized)))
+    if ca_path.is_file() and cert_path.is_file() and key_path.is_file() and cert_covers_sans(cert_path, required_sans):
+        return {
+            "pin": spki_pin_from_cert_file(cert_path),
+            "reused": True,
+            "sans": required_sans,
+        }
+
+    ca = trustme.CA()
+    leaf = ca.issue_cert(*required_sans)
+    ca_path.parent.mkdir(parents=True, exist_ok=True)
+    cert_path.parent.mkdir(parents=True, exist_ok=True)
+    key_path.parent.mkdir(parents=True, exist_ok=True)
+    ca.cert_pem.write_to_path(ca_path)
+    leaf.cert_chain_pems[0].write_to_path(cert_path)
+    leaf.private_key_pem.write_to_path(key_path)
+    return {
+        "pin": spki_pin_from_cert_file(cert_path),
+        "reused": False,
+        "sans": required_sans,
+    }
+
+
+def prepare_lan_environment(
+    public_host: str,
+    *,
+    port: int = DEFAULT_PORT,
+    root: Path = ROOT,
+    export_dir: Path | None = DEFAULT_EXPORT_DIR,
+) -> dict:
+    """Chuẩn bị chứng chỉ đa SAN, SPKI pin và tùy chọn xuất gói cài đặt sạch cho máy trẻ."""
+    origin = build_lan_origin(public_host, port)
+    normalized = normalize_public_host(public_host)
+    data_dir = root / DEFAULT_DATA_SUBDIR
+    data_dir.mkdir(parents=True, exist_ok=True)
+    ca_path = data_dir / DEFAULT_CA_NAME
+    cert_path = data_dir / DEFAULT_CERT_NAME
+    key_path = data_dir / DEFAULT_KEY_NAME
+    cert_info = ensure_lan_certificates(normalized, ca_path=ca_path, cert_path=cert_path, key_path=key_path)
+
+    bundle_info = None
+    if export_dir is not None:
+        bundle_info = export_child_bundle(
+            export_dir,
+            origin=origin,
+            pins=[cert_info["pin"]],
+            ca_pem=ca_path,
+            cert_pem=cert_path,
+            source_root=ROOT,
+            overwrite=True,
+        )
+
+    return {
+        "origin": origin,
+        "public_host": normalized,
+        "listen_host": "0.0.0.0",
+        "port": int(port),
+        "pin": cert_info["pin"],
+        "reused_cert": cert_info["reused"],
+        "sans": list(cert_info["sans"]),
+        "ca_path": str(ca_path),
+        "cert_path": str(cert_path),
+        "key_path": str(key_path),
+        "export_dir": bundle_info["destination"] if bundle_info else None,
+        "bundle_files": bundle_info["files"] if bundle_info else 0,
+    }
+
+
+def build_run_app_ps_args(info: dict, *, root: Path = ROOT, no_browser: bool = False) -> list[str]:
+    """Tạo tham số chạy run_app.ps1 ở chế độ LAN/VM."""
+    ps_script = root / "run_app.ps1"
+    args = [
+        "powershell.exe",
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        str(ps_script),
+        "-ListenHost",
+        info["listen_host"],
+        "-Port",
+        str(info["port"]),
+        "-PublicHost",
+        info["public_host"],
+        "-CertFile",
+        info["cert_path"],
+        "-KeyFilePem",
+        info["key_path"],
+        "-CaFile",
+        info["ca_path"],
+        "-SkipCertGen",
+    ]
+    if no_browser:
+        args.append("-NoBrowser")
+    return args
+
+
+def firewall_hint_command(port: int = DEFAULT_PORT) -> str:
+    return (
+        f"New-NetFirewallRule -DisplayName 'OpenGuard Kids Lab HTTPS ({int(port)})' "
+        f"-Direction Inbound -Protocol TCP -LocalPort {int(port)} -Action Allow"
+    )
+
+
+def _interactive_options() -> tuple[str, int, Path | None]:
+    candidates = detect_local_ipv4_candidates()
+    print("\n====================================================")
+    print("   OPENGUARD KIDS - KHOI CHAY SERVER QUA LAN / VM   ")
+    print("====================================================")
+    if candidates:
+        print("Các địa chỉ IPv4 phát hiện được trên máy chủ:")
+        for idx, item in enumerate(candidates, start=1):
+            print(f"  {idx}. {item['ip']}  ({item['interface']})")
+        default_host = candidates[0]["ip"]
+        prompt = f"Chọn số thứ tự (1-{len(candidates)}) hoặc nhập IP/tên máy chủ [{default_host}]: "
+    else:
+        default_host = "ogk-lab.local"
+        prompt = f"Nhập IP LAN hoặc tên máy chủ (VD 192.168.1.15 / ogk-lab.local) [{default_host}]: "
+
+    while True:
+        raw = input(prompt).strip()
+        if not raw:
+            chosen_raw = default_host
+        elif raw.isdigit() and 1 <= int(raw) <= len(candidates):
+            chosen_raw = candidates[int(raw) - 1]["ip"]
+        else:
+            chosen_raw = raw
+        try:
+            public_host = normalize_public_host(chosen_raw)
+            break
+        except ValueError as exc:
+            print(f"[LOI] {exc}")
+
+    while True:
+        port_raw = input(f"Cổng HTTPS [{DEFAULT_PORT}]: ").strip()
+        port_val = int(port_raw) if port_raw.isdigit() else (DEFAULT_PORT if not port_raw else -1)
+        try:
+            build_lan_origin(public_host, port_val)
+            break
+        except ValueError as exc:
+            print(f"[LOI] {exc}")
+
+    export_ans = input(f"Xuất/cập nhật gói cài đặt sạch cho máy trẻ tại '{DEFAULT_EXPORT_DIR.name}'? [Y/n]: ").strip().lower()
+    export_dir = None if export_ans in {"n", "no", "k", "khong"} else DEFAULT_EXPORT_DIR
+    return public_host, port_val, export_dir
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", help="IP LAN hoặc tên máy chủ để máy trẻ kết nối (VD 192.168.1.15).")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Cổng HTTPS (mặc định 8443).")
+    parser.add_argument("--export-dir", help="Thư mục đích chứa gói cài đặt sạch cho máy trẻ.")
+    parser.add_argument("--no-export", action="store_true", help="Không xuất gói cài đặt cho máy trẻ.")
+    parser.add_argument("--prepare-only", action="store_true", help="Chỉ tạo chứng chỉ/gói cài đặt rồi thoát (không bật server).")
+    parser.add_argument("--no-browser", action="store_true", help="Không tự mở trình duyệt trên máy chủ.")
+    args = parser.parse_args(argv)
+
+    if args.host:
+        public_host = normalize_public_host(args.host)
+        port = args.port
+        export_dir = None if args.no_export else (Path(args.export_dir) if args.export_dir else DEFAULT_EXPORT_DIR)
+    else:
+        public_host, port, export_dir = _interactive_options()
+        if args.no_export:
+            export_dir = None
+        elif args.export_dir:
+            export_dir = Path(args.export_dir)
+
+    info = prepare_lan_environment(public_host, port=port, root=ROOT, export_dir=export_dir)
+
+    if args.prepare_only:
+        print(json.dumps(info, ensure_ascii=False, indent=2))
+        return 0
+
+    print("\n----------------------------------------------------")
+    print(f"Dashboard URL : {info['origin']}")
+    print(f"SPKI Pin      : {info['pin']}")
+    print(f"Chứng chỉ CA  : {info['ca_path']}")
+    if info["export_dir"]:
+        print(f"Gói máy trẻ   : {info['export_dir']} ({info['bundle_files']} tệp)")
+        print(" -> Hãy chép thư mục này sang máy trẻ (hoặc VM), rồi chạy 'install_child_agent.bat'.")
+    print("\n[Lưu ý Firewall]")
+    print("Chương trình KHÔNG tự thay đổi Windows Firewall của bạn.")
+    print(f"Nếu máy trẻ không kết nối được tới cổng {info['port']}, mở PowerShell (Admin) trên máy chủ và chạy:")
+    print(f"  {firewall_hint_command(info['port'])}")
+    print("----------------------------------------------------\n")
+
+    cmd = build_run_app_ps_args(info, root=ROOT, no_browser=args.no_browser)
+    completed = subprocess.run(cmd, cwd=str(ROOT))
+    return completed.returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

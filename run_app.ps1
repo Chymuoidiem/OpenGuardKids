@@ -3,16 +3,20 @@
 # ========================================================
 param(
     [string]$ListenHost = "127.0.0.1",
-    [ValidateRange(1, 65535)][int]$Port = 8443,
+    [int]$Port = 8443,
     [string]$PublicHost = "localhost",
-    [string]$CertFile = "lab-cert.pem",
-    [string]$KeyFilePem = "lab.key",
-    [string]$CaFile = "lab-ca.pem",
+    [string]$CertFile = "data\lab-cert.pem",
+    [string]$KeyFilePem = "data\lab.key",
+    [string]$CaFile = "data\lab-ca.pem",
     [switch]$SkipCertGen,
     [switch]$NoBrowser
 )
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+[Console]::InputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
 
 $ProjectRoot = $PSScriptRoot
 Set-Location -LiteralPath $ProjectRoot
@@ -22,9 +26,7 @@ function Resolve-ProjectFile([string]$PathValue) {
     return (Join-Path $ProjectRoot $PathValue)
 }
 
-$LanMode = $ListenHost -notin @("127.0.0.1", "localhost", "::1")
-$OriginHost = if ($PublicHost.Contains(":") -and -not $PublicHost.StartsWith("[")) { "[$PublicHost]" } else { $PublicHost }
-$OriginUrl = if ($Port -eq 443) { "https://$OriginHost" } else { "https://{0}:{1}" -f $OriginHost, $Port }
+$OriginUrl = if ($Port -eq 443) { "https://$PublicHost" } else { "https://${PublicHost}:${Port}" }
 $LoopbackOrigin = if ($Port -eq 443) { "https://localhost" } else { "https://localhost:${Port}" }
 
 Write-Host "====================================================" -ForegroundColor Cyan
@@ -102,39 +104,28 @@ if (-not (Test-Path -LiteralPath $VenvPython)) {
 
 # 2. Tạo hoặc đọc Master Key
 Write-Host "[2/6] Thiết lập khóa mã hóa (Master Key)..." -ForegroundColor Yellow
-$DataName = if ($LanMode) { "lan" } else { "demo" }
-$KeyName = "$DataName-master.key"
-$DbName = "$DataName.sqlite3"
-$KeyFile = Join-Path $ProjectRoot $KeyName
-$DbFile = Join-Path $ProjectRoot $DbName
+$DataDir = Join-Path $ProjectRoot "data"
+if (-not (Test-Path -LiteralPath $DataDir)) {
+    New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+}
+$KeyFile = Join-Path $DataDir "demo-master.key"
+$DbFile = Join-Path $DataDir "demo.sqlite3"
 
 if (-not (Test-Path -LiteralPath $KeyFile)) {
     if (Test-Path -LiteralPath $DbFile) {
-        Write-Host "LỖI: $DbName đã tồn tại nhưng thiếu $KeyName. Hãy khôi phục đúng khóa gốc." -ForegroundColor Red
+        Write-Host "LỖI: data\demo.sqlite3 đã tồn tại nhưng thiếu data\demo-master.key. Hãy khôi phục khóa gốc hoặc xóa data\demo.sqlite3." -ForegroundColor Red
         exit 1
     }
-    Write-Host " -> Tạo khóa bí mật $KeyName..." -ForegroundColor Gray
-    & $VenvPython -c "import base64, pathlib, secrets, sys; pathlib.Path(sys.argv[1]).write_bytes(base64.urlsafe_b64encode(secrets.token_bytes(32)))" $KeyFile
+    Write-Host " -> Tạo khóa bí mật data\demo-master.key..." -ForegroundColor Gray
+    & $VenvPython -c "import base64, pathlib, secrets; p = pathlib.Path('data/demo-master.key'); p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(base64.urlsafe_b64encode(secrets.token_bytes(32)))"
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 $env:OGK_MASTER_KEY = (Get-Content -Raw -LiteralPath $KeyFile).Trim()
-$env:OGK_DATABASE_URL = "sqlite:///$DbName"
+$env:OGK_DATABASE_URL = "sqlite:///data/demo.sqlite3"
 $env:OGK_ORIGIN = $LoopbackOrigin
 $env:OGK_DEMO = "1"
-$LoopbackDemoPassword = "DemoPassword123!"
-if ($LanMode) {
-    if (-not $env:OGK_DEMO_PASSWORD) {
-        $env:OGK_DEMO_PASSWORD = & $VenvPython -c "import secrets; print(secrets.token_urlsafe(24))"
-        if ($LASTEXITCODE -ne 0 -or -not $env:OGK_DEMO_PASSWORD) { exit 1 }
-    }
-    if ($env:OGK_DEMO_PASSWORD -ceq $LoopbackDemoPassword) {
-        Write-Host "LỖI: Chế độ LAN yêu cầu mật khẩu riêng cho tài khoản demo." -ForegroundColor Red
-        exit 1
-    }
-} else {
-    $env:OGK_DEMO_PASSWORD = $LoopbackDemoPassword
-}
+$env:OGK_DEMO_PASSWORD = "DemoPassword123!"
 
 # 3. Tạo chứng chỉ TLS Lab nếu chưa có
 Write-Host "[3/6] Kiểm tra chứng chỉ HTTPS (TLS)..." -ForegroundColor Yellow
@@ -144,13 +135,13 @@ $CaPath = Resolve-ProjectFile $CaFile
 
 if (-not $SkipCertGen -and (-not (Test-Path -LiteralPath $CertPath) -or -not (Test-Path -LiteralPath $KeyPath))) {
     Write-Host " -> Đang tạo chứng chỉ SSL/TLS tự ký cho $PublicHost..." -ForegroundColor Gray
+    foreach ($ParentDir in @((Split-Path -Parent $CaPath), (Split-Path -Parent $CertPath), (Split-Path -Parent $KeyPath))) {
+        if ($ParentDir -and -not (Test-Path -LiteralPath $ParentDir)) {
+            New-Item -ItemType Directory -Force -Path $ParentDir | Out-Null
+        }
+    }
     & $VenvPython -c "import sys, trustme; sans=list(dict.fromkeys(['localhost', '127.0.0.1', sys.argv[1]])); ca=trustme.CA(); leaf=ca.issue_cert(*sans); ca.cert_pem.write_to_path(sys.argv[2]); leaf.cert_chain_pems[0].write_to_path(sys.argv[3]); leaf.private_key_pem.write_to_path(sys.argv[4])" $PublicHost $CaPath $CertPath $KeyPath
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-}
-
-if (-not (Test-Path -LiteralPath $CertPath -PathType Leaf) -or -not (Test-Path -LiteralPath $KeyPath -PathType Leaf)) {
-    Write-Host "LỖI: Thiếu chứng chỉ hoặc khóa HTTPS tại $CertPath / $KeyPath." -ForegroundColor Red
-    exit 1
 }
 
 # 4. Migrate database & Seed demo account (dùng loopback origin theo yêu cầu của seed_demo)
@@ -158,28 +149,11 @@ Write-Host "[4/6] Cập nhật Database & Tài khoản Demo..." -ForegroundColor
 & $VenvPython -m alembic upgrade head
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-$SeedResult = & $VenvPython -m server.seed
+Write-Host " -> (Lưu ý: Nếu màn hình hỏi 'Demo password:', hãy nhập tối thiểu 10 ký tự rồi nhấn Enter; chữ gõ sẽ bị ẩn)" -ForegroundColor DarkYellow
+& $VenvPython -m server.seed
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-$SeedResult | Write-Host
-if ($LanMode -and $SeedResult -contains "Created: demo.parent") {
-    Write-Host "Mật khẩu LAN mới (hãy lưu lại): $env:OGK_DEMO_PASSWORD" -ForegroundColor Yellow
-}
-Remove-Item Env:OGK_DEMO_PASSWORD -ErrorAction SilentlyContinue
-$env:OGK_ORIGIN = $OriginUrl
 
-# Kiểm tra và giải phóng cổng nếu còn tiến trình python cũ
-$PortOwners = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique
-foreach ($OwnerPid in $PortOwners) {
-    $Proc = Get-Process -Id $OwnerPid -ErrorAction SilentlyContinue
-    if ($Proc -and -not $LanMode -and $Port -eq 8443 -and $Proc.ProcessName -like "python*") {
-        Write-Host " -> Phát hiện server cũ (PID $OwnerPid), đang đóng để giải phóng cổng $Port..." -ForegroundColor DarkYellow
-        Stop-Process -Id $OwnerPid -Force
-        Start-Sleep -Seconds 1
-    } elseif ($Proc) {
-        Write-Host "LỖI: Cổng $Port đang bị chiếm bởi '$($Proc.ProcessName)' (PID $OwnerPid). Hãy tắt ứng dụng này trước." -ForegroundColor Red
-        exit 1
-    }
-}
+$env:OGK_ORIGIN = $OriginUrl
 
 # 5. Tự động mở trình duyệt sau 3 giây
 Write-Host "[5/6] Lên lịch tự động mở Web Dashboard..." -ForegroundColor Yellow
@@ -191,21 +165,28 @@ if (-not $NoBrowser) {
     } -ArgumentList $OriginUrl | Out-Null
 }
 
+# Kiểm tra và giải phóng cổng nếu còn tiến trình python cũ
+$PortOwners = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique
+foreach ($OwnerPid in $PortOwners) {
+    $Proc = Get-Process -Id $OwnerPid -ErrorAction SilentlyContinue
+    if ($Proc -and $Proc.ProcessName -like "python*") {
+        Write-Host " -> Phát hiện server cũ (PID $OwnerPid), đang đóng để giải phóng cổng $Port..." -ForegroundColor DarkYellow
+        Stop-Process -Id $OwnerPid -Force
+        Start-Sleep -Seconds 1
+    } elseif ($Proc) {
+        Write-Host "LỖI: Cổng $Port đang bị chiếm bởi '$($Proc.ProcessName)' (PID $OwnerPid). Hãy tắt ứng dụng này trước." -ForegroundColor Red
+        exit 1
+    }
+}
+
 # 6. Khởi động Web Server
 Write-Host "[6/6] Khởi động OpenGuard Kids Server tại $OriginUrl (listen ${ListenHost}:${Port})..." -ForegroundColor Green
 Write-Host "----------------------------------------------------" -ForegroundColor Gray
 Write-Host "Dashboard URL  : $OriginUrl" -ForegroundColor White
 Write-Host "Tài khoản demo : demo.parent" -ForegroundColor White
-if (-not $LanMode) {
-    Write-Host "Mật khẩu mẫu   : $LoopbackDemoPassword (nếu mới khởi tạo)" -ForegroundColor White
-}
+Write-Host "Mật khẩu mẫu   : DemoPassword123! (hoặc mật khẩu bạn vừa nhập)" -ForegroundColor White
 Write-Host "(Nhấn Ctrl+C để dừng server)" -ForegroundColor Gray
 Write-Host "----------------------------------------------------" -ForegroundColor Gray
 
-$QuietServe = Join-Path $ProjectRoot "serve_quiet.py"
-if (Test-Path -LiteralPath $QuietServe) {
-    & $VenvPython $QuietServe --host $ListenHost --port $Port --cert $CertPath --key $KeyPath
-} else {
-    & $VenvPython -m server.app.serve --host $ListenHost --port $Port --cert $CertPath --key $KeyPath
-}
+& $VenvPython -m server.app.serve --host $ListenHost --port $Port --cert $CertPath --key $KeyPath
 exit $LASTEXITCODE
