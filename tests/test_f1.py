@@ -259,6 +259,56 @@ def test_unlock_waits_for_fresh_online_grant_before_quota_lock(app, client, cloc
     assert results[2]["reason"] is None and results[-1]["reason"] == "quota"
 
 
+def test_policy_edit_waits_for_grant_under_new_version_before_quota_lock(app, client, clock, family, tmp_path):
+    # Any parent edit (even a website rule) bumps the policy version, which retires the
+    # unspent online grant. The child must keep the session while the agent requests a
+    # grant for the new version instead of being locked out on every save.
+    kid, devices, policy = family
+    tokens = devices[0]
+    first = issue(app, tokens, policy, clock(), seconds=10)
+    c = wallet(tmp_path, tokens, policy, first)
+    for t in range(3):
+        assert step(c, tokens, policy, clock()+t, t)["reason"] is None
+    from server.app.models import Child
+    with transaction(app.state.engine) as db:
+        draft = default_draft(SimpleNamespace(timezone=policy["timezone"]))
+        draft.quota.weekday_sec = draft.quota.weekend_sec = 180
+        rev = save_revision(db, db.get(Child, kid["id"]), draft, kid["id"], clock(), current_revision(db, kid["id"]))
+        db.flush()
+        edited = copy.deepcopy(rev.payload)
+    assert edited["version"] > policy["version"]
+    resumed = [step(c, tokens, edited, clock()+t, t) for t in range(3, 6)]
+    assert c.data["leases"][first["payload"]["id"]]["sealed"]
+    assert all(r["reason"] is None for r in resumed) and resumed[-1]["waiting_budget"]
+    keys = {tokens["policy_key"]["key_id"]: tokens["policy_key"]["key"]}
+    c.renew(lambda method, path, body: issue(app, tokens, edited, clock()+6, seconds=10),
+            tokens, keys, clock()+6, edited)
+    for t in range(6, 12):
+        assert step(c, tokens, edited, clock()+t, t)["reason"] is None
+    # Without a grant under the new version the wait stays bounded.
+    newer = {**edited, "version": edited["version"] + 1}
+    results = [step(c, tokens, newer, clock()+t, t) for t in range(12, 30)]
+    assert results[0]["reason"] is None and results[-1]["reason"] == "quota"
+
+
+def test_midnight_waits_for_next_day_online_grant_before_quota_lock(app, client, clock, family, tmp_path):
+    kid, devices, policy = family
+    tokens = devices[0]
+    midnight = int(datetime(2026,11,13,tzinfo=ZoneInfo(policy["timezone"])).timestamp()) + 86400
+    first = issue(app, tokens, policy, midnight-5, seconds=10)
+    assert first["payload"]["expires_at"] == midnight  # the server ends online grants at midnight
+    c = wallet(tmp_path, tokens, policy, first)
+    for t in range(5):
+        assert step(c, tokens, policy, midnight-5+t, t)["reason"] is None
+    resumed = [step(c, tokens, policy, midnight+t, 5+t) for t in range(3)]
+    assert all(r["reason"] is None for r in resumed) and resumed[-1]["waiting_budget"]
+    keys = {tokens["policy_key"]["key_id"]: tokens["policy_key"]["key"]}
+    c.renew(lambda method, path, body: issue(app, tokens, policy, midnight+3, seconds=10),
+            tokens, keys, midnight+3, policy)
+    for t in range(3, 8):
+        assert step(c, tokens, policy, midnight+t, 5+t)["reason"] is None
+
+
 def test_reboot_no_refund_rollback_and_sleep_fail_open(app, client, clock, family, tmp_path):
     kid, devices, policy = family
     grant = issue(app, devices[0], policy, clock(), seconds=180, mode="offline")

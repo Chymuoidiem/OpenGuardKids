@@ -24,7 +24,7 @@ from server.app.json_input import parse_json
 
 from . import ipc
 from .browser_study import BrowserStudy, StudySignalServer
-from .dns_proxy import DNSListeners, DNSProxy, Resolver
+from .dns_proxy import DNSListeners, DNSProxy, Resolver, flush_system_cache
 from .filter_policy import DomainFilter, load_catalog
 from .lab_https import LabHTTPS
 from .runtime import Agent, TrayBridge
@@ -158,6 +158,7 @@ class OpenGuardService(win32serviceutil.ServiceFramework):
                 upstream = Resolver(network["upstream"], network.get("port", 53))
                 dns = DNSListeners(DNSProxy(upstream, agent.domain_decision,
                                                agent.domain_blocked, agent.domain_queried))
+                agent.flush_dns = flush_system_cache
             lab_settings = settings.get("https_lab")
             if lab_settings:
                 try:
