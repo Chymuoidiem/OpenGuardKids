@@ -228,6 +228,37 @@ def test_idle_lock_pause_schedule_and_eye(app, client, clock, family, tmp_path):
     assert step(c, devices[0], policy, clock()+33,33, pause_until=clock()+7200)["reason"] is None
 
 
+def test_unlock_waits_for_fresh_online_grant_before_quota_lock(app, client, clock, family, tmp_path):
+    # Locking the session seals the unspent online grant. On unlock the empty local
+    # wallet must not read as an exhausted quota before the next lease request settles,
+    # otherwise the child is locked again forever (a renewal needs an active session).
+    kid, devices, policy = family
+    tokens = devices[0]
+    first = issue(app, tokens, policy, clock(), seconds=10)
+    c = wallet(tmp_path, tokens, policy, first)
+    for t in range(3):
+        assert step(c, tokens, policy, clock()+t, t)["reason"] is None
+    for t in range(3, 6):
+        step(c, tokens, policy, clock()+t, t, locked=True)
+    assert c.data["leases"][first["payload"]["id"]]["sealed"]
+    # The prepaid fraction from before the lock may cover the first second after unlock.
+    resumed = [step(c, tokens, policy, clock()+t, t) for t in range(6, 9)]
+    assert all(r["reason"] is None for r in resumed) and resumed[-1]["waiting_budget"]
+    keys = {tokens["policy_key"]["key_id"]: tokens["policy_key"]["key"]}
+    # The agent's server-anchored clock truncates, so a fresh grant is often valid only
+    # from the next second: keep waiting until it becomes usable instead of locking.
+    c.renew(lambda method, path, body: issue(app, tokens, policy, clock()+10, seconds=10),
+            tokens, keys, clock()+9, policy)
+    for t in range(9, 12):
+        assert step(c, tokens, policy, clock()+t, t)["reason"] is None
+    assert sum(r["consumed"] for r in c.data["leases"].values()) >= 5
+    # Without any renewal the wait is bounded and a genuinely empty wallet still locks.
+    for t in range(12, 22):
+        step(c, tokens, policy, clock()+t, t, locked=True)
+    results = [step(c, tokens, policy, clock()+t, t) for t in range(22, 32)]
+    assert results[2]["reason"] is None and results[-1]["reason"] == "quota"
+
+
 def test_reboot_no_refund_rollback_and_sleep_fail_open(app, client, clock, family, tmp_path):
     kid, devices, policy = family
     grant = issue(app, devices[0], policy, clock(), seconds=180, mode="offline")
