@@ -70,12 +70,14 @@ def image_path(handle):
 class LastInput(ctypes.Structure):
     _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
 
+_get_tick_count64 = ctypes.windll.kernel32.GetTickCount64
+_get_tick_count64.restype = ctypes.c_ulonglong
+
 
 def elapsed_clock():
     # Includes suspend/hibernate, so policy freshness cannot be extended by sleep.
-    function = ctypes.windll.kernel32.GetTickCount64
-    function.restype = ctypes.c_ulonglong
-    return function() / 1000
+    return _get_tick_count64() / 1000
+
 
 
 def awake_clock():
@@ -90,9 +92,13 @@ def tray_sample():
     value = LastInput(ctypes.sizeof(LastInput), 0)
     if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(value)):
         raise ctypes.WinError()
-    _, pid = win32process.GetWindowThreadProcessId(win32gui.GetForegroundWindow())
-    idle = ((int(elapsed_clock()*1000) & 0xffffffff) - value.dwTime) & 0xffffffff
-    return {"idle_sec": min(idle / 1000, 86400), "pid": pid}
+    hwnd = win32gui.GetForegroundWindow()
+    pid = win32process.GetWindowThreadProcessId(hwnd)[1] if hwnd else 0
+    now_ms = int(_get_tick_count64()) & 0xFFFFFFFF
+    idle_ms = (now_ms - value.dwTime) & 0xFFFFFFFF
+    if idle_ms >= 0x80000000:
+        idle_ms = 0
+    return {"idle_sec": min(idle_ms / 1000, 86400), "pid": pid}
 
 
 class Identity:
