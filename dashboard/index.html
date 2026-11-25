@@ -5,32 +5,72 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="data:,">
   <title>OpenGuard Kids · Người Bạn Đồng Hành</title>
+  <script>
+  const themePreference = (() => {
+    const root = document.documentElement;
+    const system = matchMedia('(prefers-color-scheme: dark)');
+    const key = 'ogk-theme';
+    function read() {
+      try {
+        const value = localStorage.getItem(key);
+        return value === 'light' || value === 'dark' ? value : null;
+      } catch {
+        return null;
+      }
+    }
+    let choice = read();
+    function apply() {
+      root.dataset.theme = choice || (system.matches ? 'dark' : 'light');
+      const toggle = document.getElementById('themeToggle');
+      if (toggle) toggle.setAttribute('aria-pressed', String(root.dataset.theme === 'dark'));
+    }
+    system.addEventListener('change', apply);
+    window.addEventListener('storage', event => {
+      if (event.key === key || event.key === null) {
+        choice = read();
+        apply();
+      }
+    });
+    apply();
+    return {
+      bind() {
+        const toggle = document.getElementById('themeToggle');
+        toggle.addEventListener('click', () => {
+          choice = root.dataset.theme === 'dark' ? 'light' : 'dark';
+          try { localStorage.setItem(key, choice); } catch { /* Keep the choice for this page. */ }
+          apply();
+        });
+        apply();
+      },
+    };
+  })();
+  </script>
   <style>
 :root {
   color-scheme: light;
-  --canvas: #f8f9fc;
+  --canvas: #edf2f8;
   --surface: #fff;
-  --ink: #293042;
-  --muted: #606a7d;
-  --primary: #756c9e;
-  --primary-strong: #625781;
-  --primary-light: #eceaf5;
-  --header: #3c344f;
-  --on-header: #f0edf8;
-  --secondary: #e9a675;
-  --peach: #fff0e5;
-  --peach-ink: #754522;
-  --success: #5e9f7d;
-  --success-bg: #e7f4ec;
-  --success-ink: #2d6548;
-  --warning: #d79446;
-  --warning-bg: #fff4dc;
-  --warning-ink: #764514;
-  --danger: #c96f6f;
-  --danger-bg: #fcebec;
-  --danger-ink: #913e47;
-  --border: #e7e9f0;
-  --control-border: #858498;
+  --ink: #172840;
+  --muted: #4c5e75;
+  --primary: #285cc0;
+  --primary-strong: #214b9c;
+  --primary-light: #e7efff;
+  --header: #182c47;
+  --on-header: #e8effa;
+  --secondary: #dc823f;
+  --peach: #ffeddc;
+  --peach-ink: #883e15;
+  --success: #229372;
+  --success-bg: #ddf5e9;
+  --success-ink: #125e47;
+  --warning: #c9761f;
+  --warning-bg: #ffefcf;
+  --warning-ink: #7e4208;
+  --danger: #c74d68;
+  --danger-bg: #fde7ee;
+  --danger-ink: #9d2847;
+  --border: #d4deea;
+  --control-border: #74869d;
   --radius: 16px;
   --shadow: 0 3px 12px rgb(41 48 66 / 5%);
   --gutter: clamp(12px, 2.3vw, 32px);
@@ -64,12 +104,12 @@ button, input:not([type=checkbox], [type=radio]), select, textarea {
 }
 button, .action-link { display: inline-flex; align-items: center; justify-content: center;
   gap: 8px; text-align: center; cursor: pointer; font-weight: 650; }
-button { background: var(--primary-strong); color: var(--surface); border-color: transparent; }
-button:hover { background: var(--header); }
+button { background: var(--button-fill, var(--primary-strong)); color: #fff; border-color: transparent; }
+button:hover { background: var(--button-hover, var(--header)); }
 button.secondary { color: var(--primary-strong); background: var(--surface); border-color: var(--control-border); }
 button.secondary:hover { background: var(--primary-light); }
-button.danger { background: var(--danger-ink); }
-button.danger:hover { background: #722e36; }
+button.danger { background: var(--danger-fill, var(--danger-ink)); }
+button.danger:hover { background: var(--danger-hover, #722e36); }
 button:disabled, select:disabled { opacity: .65; cursor: default; }
 .action-link {
   min-height: var(--touch); max-inline-size: 100%; gap: 6px; padding: 7px 12px;
@@ -185,7 +225,7 @@ summary::-webkit-details-marker { display: none; }
 .metric-heading { display: flex; align-items: center; gap: 10px; text-wrap: balance; }
 #overview .metric-heading { min-height: 2.8em; }
 .metric-icon { width: 36px; height: 36px; border-radius: 10px; }
-.metric-card .metric-icon { background: var(--metric-accent); color: var(--surface); }
+.metric-card .metric-icon { background: var(--metric-solid, var(--metric-accent)); color: #fff; }
 .metric-card .action-link {
   --action-ink: var(--metric-accent);
   --action-border: var(--metric-outline);
@@ -230,7 +270,49 @@ summary::-webkit-details-marker { display: none; }
 .policy-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-block-start: 14px; }
 .policy-actions:has(> label) { align-items: end; }
 .policy-actions > label { margin: 0; min-width: 0; }
-#applicationPanel > .policy-actions { justify-content: space-between; }
+.app-group-picker { margin-block-start: 14px; }
+.app-group-picker legend { font-weight: 650; }
+.app-group-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.app-group-option {
+  --group-ink: #0e6a58;
+  --group-border: #b7d8cb;
+  --group-surface: #eef9f4;
+  position: relative; display: block; width: 100%; margin: 0; cursor: pointer;
+}
+.app-group-option[data-group=games] {
+  --group-ink: #9a421c;
+  --group-border: #efc9b5;
+  --group-surface: #fff2e9;
+}
+.app-group-tile { display: flex; align-items: center; gap: 10px; min-height: 80px; height: 100%;
+  padding: 12px; border: 2px solid var(--group-border); border-radius: 13px;
+  color: var(--group-ink); background: var(--group-surface); }
+.app-group-tile small { display: block; color: inherit; }
+.app-group-tile .metric-icon { background: var(--group-fill, var(--group-ink)); color: #fff; }
+.app-group-tile::after { content: ""; display: block; margin-inline-start: auto; flex: none;
+  width: 18px; height: 18px; border: 2px solid currentColor; border-radius: 50%; background: #fff; }
+.app-group-option:hover .app-group-tile { border-color: var(--group-ink); }
+.app-group-option input:checked + .app-group-tile { border-color: var(--group-ink);
+  box-shadow: 0 3px 10px rgb(41 48 66 / 10%); }
+.app-group-option input:checked + .app-group-tile::after {
+  background: currentColor; box-shadow: inset 0 0 0 3px #fff; }
+.app-group-option input:focus-visible + .app-group-tile { outline: 3px solid var(--primary-strong); outline-offset: 3px; }
+.app-rule-toolbar { justify-content: space-between; }
+.app-rule-toolbar > label { flex: 0 1 220px; }
+.app-rule-empty { padding: 16px; margin-block-start: 12px; border: 1px dashed var(--border);
+  border-radius: 10px; background: var(--canvas); }
+#appDefaultForm, #legacyAppRules { margin: 16px 0 0; padding-block-start: 12px; border-block-start: 1px solid var(--border); }
+#appDefaultForm .policy-actions { margin-block-start: 0; }
+#legacyAppRules summary { font-weight: 650; }
+@media (max-width: 460px) {
+  .app-group-options { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .app-group-tile { min-height: 64px; }
+  .app-rule-toolbar > label { flex-basis: 100%; }
+}
+@media (forced-colors: active) {
+  .app-group-option input:checked + .app-group-tile { border-color: Highlight; }
+  .app-group-option input:checked + .app-group-tile::after { background: Highlight; forced-color-adjust: none; }
+}
 .policy-state { color: var(--muted); }
 .policy-state[data-tone=danger] { color: var(--danger-ink); }
 .rule-list { list-style: none; padding: 0; margin: 12px 0 0; }
@@ -520,11 +602,11 @@ pre { white-space: pre-wrap; font: inherit; }
 .child-view .app-header { flex-wrap: wrap; gap: 12px; padding: 12px clamp(14px, 2vw, 22px);
   background: var(--surface); color: var(--ink); border: 1px solid var(--child-border); box-shadow: var(--child-shadow); }
 .child-view .brand { flex: 1 1 290px; }
-.child-view .brand-mark { background: var(--child-violet); color: var(--surface); }
+.child-view .brand-mark { background: var(--child-violet-fill); color: #fff; }
 .child-view .brand-title { color: var(--child-violet); font-size: clamp(1rem, 2.1vw, 1.3rem); }
 .child-view .tagline { color: var(--child-teal); }
 .child-view .header-actions { justify-content: flex-start; }
-#childPrivacyLink { --action-ink: var(--child-teal); --action-border: #bfdfd2; --action-hover: var(--child-teal-soft); }
+#childPrivacyLink { --action-ink: var(--child-teal); --action-border: var(--child-teal-line); --action-hover: var(--child-teal-soft); }
 .child-view .app-header :focus-visible { outline-color: var(--child-violet); }
 .child-view .header-actions .icon-button { background: var(--child-violet-soft); color: var(--child-violet);
   border-color: #c5b8f0; }
@@ -569,11 +651,11 @@ pre { white-space: pre-wrap; font: inherit; }
   border-radius: 16px; text-align: start; font-size: 1rem; line-height: 1.25; font-weight: 750; }
 .child-actions .metric-icon { border-radius: 10px; height: 36px; width: 36px; }
 .child-actions .metric-icon .icon { width: 20px; height: 20px; }
-#moreTime { background: var(--child-violet); }
-#moreTime .metric-icon { background: rgb(255 255 255 / 18%); color: var(--surface); }
+#moreTime { background: var(--child-violet-fill); }
+#moreTime .metric-icon { background: rgb(255 255 255 / 18%); color: #fff; }
 #moreTime:hover { background: #42298e; }
-#childReportMistake { background: var(--child-amber-soft); color: var(--child-amber); border-color: #ecd2a5; }
-#childReportShortcut { background: var(--child-blue-soft); color: var(--child-blue); border-color: #bbddec; }
+#childReportMistake { background: var(--child-amber-soft); color: var(--child-amber); border-color: var(--child-amber-line); }
+#childReportShortcut { background: var(--child-blue-soft); color: var(--child-blue); border-color: var(--child-blue-line); }
 .child-actions .action-link .metric-icon { background: var(--surface); color: inherit; }
 .child-actions .action-link:hover { border-color: currentColor; box-shadow: var(--child-shadow); }
 #childRequestResult:not(:empty), #falseBlockResult:not(:empty) { margin-block-start: 10px; padding: 8px 12px;
@@ -599,7 +681,7 @@ pre { white-space: pre-wrap; font: inherit; }
 .child-app-panel > summary .child-disclosure { margin-inline-start: auto; }
 .child-app-panel[open] .child-disclosure { rotate: 180deg; }
 .child-quick { display: flex; flex-wrap: wrap; gap: 8px; margin-block: var(--child-gap); }
-.child-quick .action-link { --action-hover: var(--child-violet-soft); --action-border: #c5b8f0;
+.child-quick .action-link { --action-hover: var(--child-violet-soft); --action-border: var(--child-violet-line);
   --action-ink: var(--child-violet); }
 .child-apps, .child-notices { list-style: none; padding: 0; margin: 12px 0 0; }
 .child-apps li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 12px;
@@ -619,15 +701,9 @@ pre { white-space: pre-wrap; font: inherit; }
 .child-columns > div + div { background: var(--child-blue-soft); }
 .child-columns ul { margin-block-end: 0; padding-inline-start: 24px; }
 #childAppNote, #childAuditStatus { margin-block-start: 8px; }
-#childRequestsPanel { --child-panel-accent: var(--child-amber); }
-#childRequestsPanel .feature-form { align-items: end; }
-#childResponses { margin-block-start: 16px; }
-#childPrivacy { --child-panel-accent: var(--child-teal); }
-#childReportSlot > #reports { --child-panel-accent: var(--child-blue); margin-block: var(--child-gap); }
+#childReportSlot > #reports { margin-block: var(--child-gap); }
 #childReportSlot .report-today { background: var(--child-blue-soft); }
-#childReportRing { --ring-fill: var(--child-blue); --ring-track: #bfdfef; }
-#childReportSlot #reportCharts > div { background: #f7f3ff; }
-#childReportSlot #reportCharts > div + div { background: #edf8fd; }
+#childReportRing { --ring-fill: var(--child-blue); --ring-track: var(--child-blue-line); }
 @media (max-width: 560px) {
   .child-hero .page-heading { flex-wrap: nowrap; }
   #childRefresh { flex: none; align-self: start; width: var(--touch); padding: 8px; }
@@ -676,6 +752,551 @@ summary { cursor: pointer; }
   .nav-item[aria-current], .segmented-control input:checked + span { border: 2px solid Highlight; }
   .progress-bar, .toggle-track { forced-color-adjust: none; }
 }
+/* Parent workspace */
+body:not(.child-view) { background: var(--canvas); }
+body:not(.child-view) .app-header {
+  padding: 14px clamp(16px, 3vw, 30px);
+  border: 1px solid var(--border); background: var(--surface); color: var(--ink);
+  box-shadow: var(--shadow);
+}
+body:not(.child-view) .brand-mark { background: #087258; color: #fff; }
+body:not(.child-view) .brand-name { color: #087258; }
+body:not(.child-view) .tagline { color: var(--muted); }
+body:not(.child-view) .app-header :focus-visible { outline-color: var(--primary-strong); }
+body:not(.child-view) .header-actions .icon-button {
+  background: #f5f8fc; color: var(--ink); border-color: var(--border);
+}
+body:not(.child-view) .header-actions .icon-button:hover,
+body:not(.child-view) .header-actions details[open] .icon-button { background: var(--primary-light); }
+
+#sidebarDesktop, #sidebarDrawer {
+  --nav-surface: #15243c;
+  --nav-line: #344960;
+  background: var(--nav-surface); color: #e8eff9; border-color: var(--nav-surface);
+}
+#sidebarContent .sidebar-head {
+  padding: 10px; margin: 0 0 14px; border: 1px solid var(--nav-line);
+  border-radius: 12px; background: #213650;
+}
+#sidebarContent .avatar { color: #134b3e; background: #a7efcf; font-weight: 750; }
+#sidebarContent :is(.sidebar-head small, .nav-group-label) { color: #aac0d9; }
+#sidebarContent .nav-group { border-color: var(--nav-line); }
+#sidebarContent .nav-item { color: #e8eff9; }
+#sidebarContent .nav-item .icon { color: #a6c7ff; }
+#sidebarContent .nav-group:last-child .icon { color: #b6e9d8; }
+#sidebarContent .nav-item:hover { background: #243953; }
+#sidebarContent .nav-item[aria-current] { background: #baf1df; color: #123d34; }
+#sidebarContent .nav-item[aria-current] .icon { color: inherit; }
+#sidebarContent :focus-visible { outline-color: #a7efcf; }
+
+#parentLayout .profile-bar {
+  padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--surface); box-shadow: var(--shadow);
+}
+#main .data-view { container-type: inline-size; }
+#main [data-page] { --page-accent: #2952b5; --page-tint: #e9f1ff; --page-line: #b5caef; }
+#main [data-page=applications] { --page-accent: #9c4215; --page-tint: #fff0e4; --page-line: #f3c7aa; }
+#main [data-page=filtering], #main [data-page=remote] {
+  --page-accent: #09695e; --page-tint: #e1f5ef; --page-line: #a8dcd0;
+}
+#main [data-page=reports] { --page-accent: #6032ae; --page-tint: #f0eaff; --page-line: #d1bdef; }
+#main [data-page=requests] { --page-accent: #a62b56; --page-tint: #ffeaf2; --page-line: #f2bbcf; }
+#main [data-page=tasks] { --page-accent: #874800; --page-tint: #fff1d1; --page-line: #edc981; }
+#main [data-page=profiles] { --page-accent: #4337a4; --page-tint: #edeaff; --page-line: #c9c1f3; }
+#main [data-page=audit] { --page-accent: #215777; --page-tint: #e6f3fb; --page-line: #b5d9eb; }
+#main [data-page=security] { --page-accent: #17498a; --page-tint: #e8f1fd; --page-line: #b2cbef; }
+#main .page-content, #parentReportSlot #reports {
+  padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none;
+}
+#main .page-banner {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px;
+  padding: clamp(15px, 2.2vw, 24px); margin: 0 0 14px;
+  border: 1px solid var(--page-line); border-inline-start: 5px solid var(--page-accent);
+  border-radius: var(--radius); background: var(--page-tint);
+}
+#main .page-content > .page-banner { margin: 0; }
+.page-banner .banner-copy { flex: 1 1 250px; min-width: 0; }
+.page-banner .hint { margin-block-start: 4px; }
+.banner-icon {
+  flex: none; display: grid; place-items: center; width: 48px; height: 48px;
+  border-radius: 14px; color: #fff; background: var(--page-solid, var(--page-accent));
+}
+.banner-icon .icon { width: 24px; height: 24px; }
+#main [data-page] input[type=checkbox], #main [data-page] input[type=radio] { accent-color: var(--page-accent); }
+#main [data-page] button:not(.secondary, .danger) { background: var(--page-solid, var(--page-accent)); }
+#main [data-page] button:not(.secondary, .danger):hover { background: var(--header); }
+
+.overview-hero {
+  display: grid; gap: 16px; padding: clamp(18px, 3vw, 34px);
+  border: 1px solid #213954; border-inline-start: 6px solid #48d7a5; border-radius: var(--radius);
+  background: #182c47; color: #fff; box-shadow: 0 10px 25px rgb(21 36 60 / 14%);
+}
+.overview-hero .hint { color: #dbe8f8; }
+#overviewDate { margin-block-start: 6px; }
+.overview-hero .overview-facts { margin: 0; }
+#main .overview-metrics { gap: 14px; }
+#main .metric-card {
+  --metric-accent: #2459b9; --metric-outline: #adc6f0; --metric-surface: #e8f1ff;
+}
+#main .metric-card:nth-child(2) {
+  --metric-accent: #09695e; --metric-outline: #a0d6c6; --metric-surface: #e1f5ee;
+}
+#main .metric-card:nth-child(3) {
+  --metric-accent: #964b08; --metric-outline: #f0c690; --metric-surface: #fff0d9;
+}
+#main .category-panel > .category-group { background: var(--success-bg); border-color: #a9d9c9; color: var(--success-ink); }
+#main .category-panel > .category-group[data-access=blocked] { background: var(--danger-bg); border-color: #f0bac8; color: var(--danger-ink); }
+
+/* Quota and weekly schedule */
+.quota-workspace, .time-secondary { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.quota-workspace { margin-block-start: 14px; }
+.quota-workspace .time-summary {
+  margin: 0; padding: clamp(12px, 2vw, 18px); border: 1px solid var(--page-line);
+  border-radius: 12px; background: var(--page-tint);
+}
+.quota-workspace .time-summary { justify-content: center; }
+.quota-workspace .time-summary .policy-stats { margin: 0; }
+.quota-workspace .time-summary dt { font-size: .96rem; }
+.quota-workspace .time-summary dd { font-size: 1.13rem; }
+.quota-workspace .time-ring { --ring-size: clamp(112px, 12cqi, 136px); }
+.quota-workspace .time-ring:not([data-unlimited]) strong { font-size: 1.65rem; }
+.quota-workspace .time-ring small { font-size: .77rem; }
+#balances { margin-block-start: 10px; }
+#balances table { min-inline-size: 28rem; font-variant-numeric: tabular-nums; }
+#balances :is(th, td) { overflow-wrap: normal; padding: 8px clamp(6px, 1vw, 11px); }
+#balances th[scope=row] { font-weight: 550; }
+.quota-workspace .policy-stats > div { background: var(--surface); }
+.quota-workspace .time-ring { --ring-fill: var(--page-accent); --ring-track: var(--page-line); }
+.quota-workspace .policy-inputs {
+  margin-block: 4px; grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.quota-workspace .policy-inputs label:last-child { grid-column: 1 / -1; }
+.time-secondary { margin-block: 16px; }
+.time-secondary > section + section { margin-block: 0; }
+.schedule-toolbar, .schedule-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+.schedule-toolbar { justify-content: space-between; }
+.schedule-legend { font-size: .875rem; color: var(--muted); }
+.schedule-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.schedule-legend i {
+  width: 15px; height: 15px; border-radius: 4px; border: 1px solid var(--border); background: var(--canvas);
+}
+.schedule-legend span:first-child i { background: var(--page-line); border-color: var(--page-accent); }
+#schedulePanel .schedule-scroll { border-color: var(--page-line); }
+#schedulePanel .schedule thead th {
+  padding-block: 8px; color: #fff; background: #214477; border-color: #47648e;
+}
+#schedulePanel .schedule label:has(input:checked) { background: var(--page-tint); }
+#schedulePanel .schedule tbody tr:hover th { background: var(--page-tint); }
+#schedulePanel .schedule-tools {
+  padding: 10px 14px; border-radius: 10px; background: var(--canvas);
+}
+
+/* Web protection */
+#filterEdit > .card, #filterEdit .feature-grid > .card { border-color: var(--page-line); }
+#filterEdit > .card h3, .filter-options h3 { color: var(--page-accent); }
+#webPolicyCategories { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+#webPolicyCategories > li {
+  min-width: 0; padding: 10px 12px; border: 1px solid var(--border);
+  border-radius: 10px; background: #f8fafc;
+}
+#webPolicyCategories :is(label, select) { margin: 0; }
+#webPolicyCategories label { font-weight: 650; justify-content: center; cursor: pointer; }
+#webPolicyCategories .feature-line { gap: 6px 12px; }
+#webPolicyCategories .feature-item { flex: 1 1 180px; }
+#webPolicyCategories .feature-line > select { inline-size: clamp(132px, 21cqi, 190px); }
+#webPolicyCategories .category-window { max-inline-size: 420px; margin-inline-start: auto; }
+.school-exceptions-field {
+  display: grid; gap: 6px; margin-block-start: 14px; padding: clamp(12px, 2vw, 18px);
+  border: 1px solid var(--page-line); border-radius: 12px; background: var(--page-tint);
+}
+.school-exceptions-field label { margin: 0; color: var(--page-accent); font-weight: 700; }
+.school-exceptions-field textarea {
+  width: 100%; min-block-size: 7rem; padding: 12px; border-color: var(--page-line);
+  font-family: ui-monospace, Consolas, monospace; line-height: 1.55;
+}
+#webPolicyCategories li:has(option[value=allow]:checked) .metric-icon { color: var(--success-ink); background: var(--success-bg); }
+#webPolicyCategories li:has(option[value=timed]:checked) .metric-icon { color: var(--warning-ink); background: var(--warning-bg); }
+#webPolicyCategories li:has(option[value^=block]:checked) .metric-icon { color: var(--danger-ink); background: var(--danger-bg); }
+#domains > div { padding: 10px 12px; border-radius: 10px; background: var(--page-tint); }
+#domains h4 { margin: 0; }
+#domains > div:first-child { background: var(--success-bg); }
+#domains > div:nth-child(2) { background: var(--danger-bg); }
+#filterEdit .filter-save { margin: 0; }
+#saveFilters { margin: 0; }
+
+/* Reports */
+#parentReportSlot .report-heading { justify-content: space-between; }
+#parentReportSlot .report-title-group { display: flex; flex: 1 1 250px; align-items: center; gap: 12px; min-width: 0; }
+#parentReportSlot #reportTitle { font-size: clamp(1.65rem, 3vw, 2.15rem); line-height: 1.18; }
+#parentReportSlot #downloadCsv { background: var(--page-solid, var(--page-accent)); color: #fff; border-color: var(--page-line); }
+#parentReportSlot #downloadCsv:hover { background: #492280; }
+#parentReportSlot .report-metrics > div { border: 1px solid var(--page-line); background: var(--page-tint); color: var(--page-accent); }
+#parentReportSlot .report-metrics > div:nth-child(2) { background: var(--warning-bg); color: var(--warning-ink); border-color: #efcf96; }
+#parentReportSlot .report-metrics > div:nth-child(3) { background: var(--danger-bg); color: var(--danger-ink); border-color: #efbdcb; }
+#parentReportSlot .report-metrics dd { font-size: clamp(1.4rem, 2.3vw, 1.9rem); }
+#parentReportSlot #reports .report-grid > div { border-color: var(--page-line); box-shadow: var(--shadow); }
+#parentReportSlot #reports .report-grid h3 { color: var(--page-accent); }
+#parentReportSlot #dailyChart .report-plot-bar { background: #6944be; }
+#parentReportSlot #weeklyChart .report-plot-bar { background: #097f76; }
+#main .feature-line > p { color: var(--muted); }
+
+/* Requests and tasks */
+#main .activity-board { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); align-items: start; margin: 0; }
+#main .activity-lane {
+  --lane-accent: var(--page-accent); --lane-line: var(--page-line); --lane-tint: var(--page-tint);
+  padding: clamp(12px, 1.8vw, 18px); margin: 0; border-color: var(--lane-line);
+  border-block-start: 4px solid var(--lane-accent); background: var(--lane-tint);
+}
+#main .activity-lane[aria-labelledby=requestHistoryTitle],
+#main .activity-lane[aria-labelledby=taskListTitle] {
+  --lane-accent: #2553ad; --lane-line: #b5caee; --lane-tint: #e9f1ff;
+}
+#main .activity-lane[aria-labelledby=rewardHistoryTitle] {
+  --lane-accent: #09695e; --lane-line: #a8dcd0; --lane-tint: #e1f5ef;
+}
+.activity-lane > h2 { margin-block-end: 10px; color: var(--lane-accent); }
+.activity-lane > div > p { color: var(--muted); }
+#main .activity-board .feature-card { grid-template-columns: auto minmax(0, 1fr); }
+#main .activity-board .feature-card > .feature-actions { grid-column: 2; margin: 0; }
+#main #taskEditor { margin: 0; border-color: var(--page-line); background: var(--surface); }
+#main #taskEditor summary { color: var(--page-accent); }
+.summary-icon { display: inline-flex; margin-inline: 4px; vertical-align: middle; }
+
+/* Profiles, change history, and privacy */
+.profile-workspace { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+.profile-nameplate { display: flex; align-items: center; gap: 10px; color: var(--page-accent); }
+.profile-nameplate .metric-icon { color: #fff; background: var(--page-solid, var(--page-accent)); }
+.profile-identity { border-color: var(--page-line); background: var(--page-tint); }
+.profile-identity .management-facts > div { padding: 8px 10px; border-radius: 9px; background: var(--surface); }
+#editPreset, #profileCreator, #main .security-auth { margin: 0; }
+#editPreset > .feature-actions { margin: 0; }
+#profiles .preset-option[data-preset=strict] { --preset-accent: #a53050; --preset-tint: #ffeaf0; }
+#profiles .preset-option[data-preset=balanced] { --preset-accent: #4337a4; --preset-tint: #edeaff; }
+#profiles .preset-option[data-preset=relaxed] { --preset-accent: #09695e; --preset-tint: #e1f5ef; }
+#profiles .preset-option { position: relative; border-block-start: 3px solid var(--preset-accent); }
+#profiles .preset-option input { position: absolute; inset-block-start: 14px; inset-inline-end: 14px; margin: 0; }
+#profiles .preset-option strong { padding-inline-end: 22px; }
+#profiles .preset-option:has(input:checked) {
+  border-color: var(--preset-accent); background: var(--preset-tint); box-shadow: 0 0 0 1px var(--preset-accent);
+}
+#profileCreator, #main [data-page] .management-card { background: var(--surface); }
+#profileCreator summary { color: var(--page-accent); font-weight: 750; }
+.audit-panel > :is(p, button) { margin-block-start: 10px; }
+#auditLog { margin-block-start: 14px; }
+#auditLog > details { --entry-accent: var(--page-accent); margin: 0; border-inline-start: 4px solid var(--entry-accent); }
+#auditLog [data-action^="policy."] { --entry-accent: #6032ae; }
+#auditLog [data-action^="quota."] { --entry-accent: #874800; }
+#auditLog [data-action^="agent.request_"] { --entry-accent: #a62b56; }
+#auditLog [data-action^="device."], #auditLog [data-action^="enrollment."] { --entry-accent: #09695e; }
+#auditLog > details + details { margin-block-start: 8px; }
+#auditLog summary { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px;
+  align-items: baseline; list-style: none; color: var(--entry-accent); }
+#auditLog summary::before {
+  content: ""; width: 8px; height: 8px; border: solid currentColor; border-width: 0 2px 2px 0;
+  transform: rotate(-45deg); align-self: center;
+}
+#auditLog details[open] > summary::before { transform: rotate(45deg); }
+#auditLog .audit-entry-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+#auditLog time { color: var(--muted); font-size: .875rem; }
+.audit-entry-heading time { margin-inline-start: .4em; }
+#auditLog .audit-values { margin-block-start: 8px; }
+#auditLog .audit-values > div:first-child { background: #ecf0f6; }
+#auditLog .audit-values > div:last-child { background: var(--success-bg); }
+#main #security .security-auth { border-color: var(--page-line); background: var(--page-tint); }
+#security .management-card > :is(button, a), #privacy .management-card > :is(button, a) { margin-block-start: 10px; }
+#main #privacy { padding-block-start: 14px; border-block-start: 1px solid var(--border); }
+#main #privacy .privacy-delete { border-color: #e9a8ba; background: var(--danger-bg); }
+#privacy .privacy-delete h3 { color: var(--danger-ink); }
+
+@container (min-width: 650px) {
+  .time-secondary { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  #main #childRequests { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+  #main #tasks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #tasks .activity-lane:last-child { grid-column: 1 / -1; }
+}
+@container (min-width: 800px) {
+  .quota-workspace { grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); }
+  .profile-workspace { grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr); align-items: start; }
+  #parentReportSlot #reportCharts { grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr); }
+}
+@container (min-width: 940px) {
+  #main #tasks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  #tasks .activity-lane:last-child { grid-column: auto; }
+  #domains.feature-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  #main .page-banner .banner-copy { flex-basis: 170px; }
+  .banner-icon { width: 40px; height: 40px; border-radius: 10px; }
+  .banner-icon .icon { width: 21px; height: 21px; }
+  #webPolicyCategories .feature-line > select { width: 100%; }
+  #main .activity-board .feature-card > .feature-actions { grid-column: 1 / -1; }
+}
+@media (max-width: 520px) {
+  .quota-workspace .policy-inputs { grid-template-columns: minmax(0, 1fr); }
+  #parentReportSlot #reportPeriodMetrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #parentReportSlot #reportPeriodMetrics > div:first-child { grid-column: 1 / -1; }
+}
+@media (forced-colors: active) {
+  #sidebarContent .nav-item[aria-current] { border: 2px solid Highlight; color: HighlightText; background: Highlight; }
+  #main .page-banner, #main .activity-lane { border-color: CanvasText; }
+}
+/* Child sections */
+.child-view {
+  --child-rose: #9b315d; --child-rose-soft: #ffeaf3; --child-rose-line: #edbfd4; --child-rose-fill: #9b315d;
+  --child-violet-line: #d2c1f6; --child-violet-fill: #603cb5;
+  --child-blue-line: #b4dbf5; --child-blue-fill: #1b639b;
+  --child-teal-line: #abdfcf; --child-teal-fill: #11735f;
+  --child-amber-line: #ebcc93; --child-amber-fill: #8b510c;
+}
+#themeToggle .theme-sun, [data-theme=dark] #themeToggle .theme-moon { display: none; }
+[data-theme=dark] #themeToggle .theme-sun { display: block; }
+
+#childInboxShortcut { background: var(--child-rose-soft); color: var(--child-rose); border-color: var(--child-rose-line); }
+.child-actions { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 860px) {
+  .child-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 460px) {
+  .child-actions { grid-template-columns: minmax(0, 1fr); }
+}
+#childMode .child-panel, #childReportSlot > #reports {
+  --section-ink: var(--child-violet); --section-fill: var(--child-violet-fill);
+  --section-tint: var(--child-violet-soft); --section-line: var(--child-violet-line);
+  border: 1px solid var(--section-line); border-radius: 20px;
+}
+#childMode #childRequestsPanel {
+  --section-ink: var(--child-amber); --section-fill: var(--child-amber-fill);
+  --section-tint: var(--child-amber-soft); --section-line: var(--child-amber-line);
+}
+#childMode #childResponses, #childMode #childAuditPanel {
+  --section-ink: var(--child-rose); --section-fill: var(--child-rose-fill);
+  --section-tint: var(--child-rose-soft); --section-line: var(--child-rose-line);
+}
+#childMode #childPrivacy {
+  --section-ink: var(--child-teal); --section-fill: var(--child-teal-fill);
+  --section-tint: var(--child-teal-soft); --section-line: var(--child-teal-line);
+}
+#childReportSlot > #reports {
+  --section-ink: var(--child-blue); --section-fill: var(--child-blue-fill);
+  --section-tint: var(--child-blue-soft); --section-line: var(--child-blue-line);
+}
+.child-section-head, #childReportSlot .report-heading {
+  display: flex; align-items: center; gap: 12px 16px; padding: clamp(12px, 2.5vw, 19px);
+  border: 1px solid var(--section-line); border-radius: 14px; margin-block-end: 16px;
+  background: var(--section-tint); color: var(--section-ink);
+}
+.child-section-head p { margin-block-start: 3px; color: var(--ink); font-size: .95rem; }
+.child-emblem, #childReportSlot .banner-icon {
+  display: grid; place-items: center; flex: none; width: 48px; height: 48px;
+  border-radius: 14px; background: var(--section-fill); color: #fff;
+}
+.child-emblem .icon, #childReportSlot .banner-icon .icon { width: 24px; height: 24px; }
+#childMode .child-panel h3 { font-size: 1.05rem; }
+#childMode .child-panel:focus-visible, #childReportSlot > #reports:focus-visible { outline-offset: 4px; }
+#childRequestsPanel .feature-form { align-items: end; }
+#childRequestsPanel .feature-form button { background: var(--section-fill); color: #fff; }
+#childRequestsPanel .feature-form button:hover { background: var(--button-hover, var(--header)); }
+#childHistoryStatus:empty, #childAuditStatus:empty, #childRulesStatus:empty { display: none; }
+.child-history {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 10px; padding: 0; margin: 0; list-style: none; align-items: start;
+}
+.child-history > li { min-width: 0; }
+.child-history > li > .feature-card { box-shadow: none; }
+.child-history .feature-card[data-tone=success] { border-inline-start: 3px solid var(--success); }
+.child-history .feature-card[data-tone=danger] { border-inline-start: 3px solid var(--danger); }
+.child-history .child-reply {
+  padding: 8px 10px; margin-block-start: 8px; border-radius: 9px;
+  background: var(--child-rose-soft); color: var(--child-rose);
+}
+
+.child-rule-quota, .child-week { display: grid; gap: 8px; padding: 0; margin: 0 0 12px; }
+.child-rule-quota { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.child-rule-quota > div, .child-week > li { padding: 10px 12px; border-radius: 11px; }
+.child-rule-quota > div { background: var(--child-violet-soft); color: var(--child-violet); }
+.child-rule-quota > div:nth-child(2) { background: var(--child-amber-soft); color: var(--child-amber); }
+.child-rule-quota dt, .child-week li p { font-size: .93rem; }
+.child-rule-quota dd { margin: 2px 0 0; font-weight: 800; font-size: 1.2rem; }
+.child-week {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); margin-block-start: 8px; list-style: none;
+}
+.child-week > li { background: var(--child-blue-soft); color: var(--child-blue); }
+.child-week > li[data-weekend] { background: var(--child-teal-soft); color: var(--child-teal); }
+.child-week p { margin-block-start: 2px; }
+@media (min-width: 1120px) {
+  .child-week { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+}
+#childWebRules { margin-block: 14px; }
+.child-rule-help {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 10px;
+  padding: 11px 13px; border-radius: 11px; background: var(--canvas);
+}
+.child-rule-help p + p { margin-block-start: 4px; }
+
+#childAudit > details { margin-block: 0 9px; --entry-ink: var(--child-rose); --entry-tint: var(--child-rose-soft); }
+#childAudit > details[data-action^="policy."] { --entry-ink: var(--child-violet); --entry-tint: var(--child-violet-soft); }
+#childAudit summary { list-style: none; display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px; align-items: center; color: var(--entry-ink); }
+#childAudit summary::after {
+  content: ""; width: 8px; height: 8px; border: solid currentColor; border-width: 0 2px 2px 0;
+  transform: rotate(45deg); margin-inline: 5px;
+}
+#childAudit details[open] > summary::after { transform: rotate(225deg); }
+#childAudit .metric-icon { color: var(--entry-ink); background: var(--entry-tint); }
+#childAudit .audit-entry-heading { display: grid; gap: 2px; }
+#childAudit time { font-size: .84rem; color: var(--muted); margin: 0; }
+#childAudit details > p { margin-block: 8px; color: var(--muted); font-size: .93rem; }
+#childAudit .audit-values > div:first-child { background: var(--child-blue-soft); color: var(--child-blue); }
+#childAudit .audit-values > div:nth-child(2) { background: var(--child-teal-soft); color: var(--child-teal); }
+
+#childPrivacy .child-columns > div { border: 1px solid var(--child-teal-line); color: var(--child-teal); }
+#childPrivacy .child-columns > div + div {
+  background: var(--child-violet-soft); border-color: var(--child-violet-line); color: var(--child-violet);
+}
+.child-columns h3 { display: flex; align-items: center; gap: 10px; }
+.child-columns .metric-icon { background: var(--surface); color: inherit; }
+.child-columns ul { color: var(--ink); }
+.child-columns li + li { margin-block-start: 5px; }
+.child-privacy-help { background: var(--child-amber-soft); padding: 12px 14px; border-radius: 12px; }
+.child-privacy-help .feature-actions { margin-block-start: 8px; }
+
+#childReportSlot .report-heading { justify-content: space-between; }
+#childReportSlot .report-title-group { display: flex; align-items: center; gap: 12px; min-width: 0; }
+#childReportSlot .report-heading label { color: var(--ink); }
+#childReportSlot .report-metrics > div:first-child { background: var(--child-violet-soft); color: var(--child-violet); }
+#childReportSlot .report-metrics > div:nth-child(2) { background: var(--child-teal-soft); color: var(--child-teal); }
+#childReportSlot .report-metrics > div:nth-child(3) { background: var(--child-amber-soft); color: var(--child-amber); }
+#childReportSlot #reportCharts > div {
+  background: var(--child-violet-soft); border-color: var(--child-violet-line); color: var(--child-violet);
+}
+#childReportSlot #reportCharts > div + div {
+  background: var(--child-teal-soft); border-color: var(--child-teal-line); color: var(--child-teal);
+}
+#childReportSlot .chart .progress-bar { --progress-track: var(--child-violet-line); height: 12px; }
+#childReportSlot #weeklyChart .progress-bar { --progress-track: var(--child-teal-line); }
+#childReportSlot #dailyChart .progress-bar::-webkit-progress-value { background: var(--child-violet); }
+#childReportSlot #dailyChart .progress-bar::-moz-progress-bar { background: var(--child-violet); }
+#childReportSlot #weeklyChart .progress-bar::-webkit-progress-value { background: var(--child-teal); }
+#childReportSlot #weeklyChart .progress-bar::-moz-progress-bar { background: var(--child-teal); }
+#childReportSlot #reportRankings > div {
+  border-color: var(--child-blue-line); border-block-start: 4px solid var(--child-blue-line);
+}
+#childReportSlot #reportRankings > div:nth-child(3) { border-block-start-color: var(--child-teal-line); }
+#childReportSlot #reportRankings > div:nth-child(4) { border-block-start-color: var(--child-violet-line); }
+#childReportSlot #reportRankings .report-recent-blocks { border-block-start-color: var(--child-amber-line); }
+@media (max-width: 520px) {
+  .child-emblem, #childReportSlot .banner-icon { width: 40px; height: 40px; border-radius: 10px; }
+  .child-emblem .icon, #childReportSlot .banner-icon .icon { width: 21px; height: 21px; }
+  #childReportSlot .report-today { justify-content: center; }
+  #childReportSlot #reportNumbers { flex-basis: 100%; width: 100%; }
+}
+@media (forced-colors: active) {
+  #childMode .child-panel, #childReportSlot > #reports { border-color: CanvasText; }
+}
+
+/* Dark theme */
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --canvas: #101826; --surface: #192537; --ink: #eef4ff; --muted: #b5c4da;
+  --border: #394b65; --control-border: #7387a5; --shadow: 0 4px 18px rgb(0 0 0 / 24%);
+  --primary: #84aaff; --primary-strong: #a9c8ff; --primary-light: #233c62;
+  --header: #101e32; --button-fill: #315cae; --button-hover: #24477f;
+  --peach: #4d3025; --peach-ink: #ffd5bc;
+  --success: #6ac9a7; --success-bg: #183c39; --success-ink: #abe9d1;
+  --warning: #efb75f; --warning-bg: #4c3520; --warning-ink: #ffdb9b;
+  --danger: #fa89a6; --danger-bg: #4d293c; --danger-ink: #ffc2d2;
+  --danger-fill: #a33256; --danger-hover: #842341;
+}
+[data-theme=dark] body:not(.child-view) .brand-name { color: var(--success-ink); }
+[data-theme=dark] body:not(.child-view) .header-actions .icon-button { background: var(--canvas); }
+[data-theme=dark] body:not(.child-view) .header-actions .icon-button:hover,
+[data-theme=dark] body:not(.child-view) .header-actions details[open] .icon-button { background: var(--primary-light); }
+[data-theme=dark] #themeToggle[aria-pressed=true] { border-color: var(--primary); }
+[data-theme=dark] .confirmation-dialog { background: var(--surface); }
+[data-theme=dark] #main [data-page] {
+  --page-accent: #afcaff; --page-solid: #315cae; --page-tint: #233858; --page-line: #4b6793;
+}
+[data-theme=dark] #main [data-page=applications] {
+  --page-accent: #ffd0b4; --page-solid: #8d4527; --page-tint: #472e25; --page-line: #87604b;
+}
+[data-theme=dark] #main [data-page=filtering], [data-theme=dark] #main [data-page=remote] {
+  --page-accent: #a0e9d9; --page-solid: #17665c; --page-tint: #1a393c; --page-line: #42796f;
+}
+[data-theme=dark] #main [data-page=reports], [data-theme=dark] #main [data-page=profiles] {
+  --page-accent: #dcc9ff; --page-solid: #6037a3; --page-tint: #352851; --page-line: #65538f;
+}
+[data-theme=dark] #main [data-page=requests] {
+  --page-accent: #ffc0d5; --page-solid: #9d3861; --page-tint: #492a41; --page-line: #895670;
+}
+[data-theme=dark] #main [data-page=tasks] {
+  --page-accent: #ffdfa9; --page-solid: #85521a; --page-tint: #443421; --page-line: #8a6b42;
+}
+[data-theme=dark] #main [data-page=audit] {
+  --page-accent: #aee2fd; --page-solid: #256080; --page-tint: #213b50; --page-line: #4a748e;
+}
+[data-theme=dark] #main .metric-card {
+  --metric-accent: #afcaff; --metric-solid: #315cae; --metric-outline: #4b6793; --metric-surface: #233858;
+}
+[data-theme=dark] #main .metric-card:nth-child(2) {
+  --metric-accent: #a0e9d9; --metric-solid: #17665c; --metric-outline: #42796f; --metric-surface: #1a393c;
+}
+[data-theme=dark] #main .metric-card:nth-child(3) {
+  --metric-accent: #ffdfa9; --metric-solid: #85521a; --metric-outline: #8a6b42; --metric-surface: #443421;
+}
+[data-theme=dark] #main .category-panel > .category-group { border-color: #517e73; }
+[data-theme=dark] #main .category-panel > .category-group[data-access=blocked] { border-color: #865268; }
+[data-theme=dark] .app-group-option {
+  --group-ink: var(--success-ink); --group-border: #467b72; --group-surface: var(--success-bg);
+  --group-fill: #17665c;
+}
+[data-theme=dark] .app-group-option[data-group=games] {
+  --group-ink: var(--peach-ink); --group-border: #805844; --group-surface: var(--peach);
+  --group-fill: #8d4527;
+}
+[data-theme=dark] .app-group-tile::after { background: var(--surface); }
+[data-theme=dark] .app-group-option input:checked + .app-group-tile::after {
+  background: currentColor; box-shadow: inset 0 0 0 3px var(--surface);
+}
+[data-theme=dark] #webPolicyCategories > li { background: var(--canvas); }
+[data-theme=dark] #main .activity-lane[aria-labelledby=requestHistoryTitle],
+[data-theme=dark] #main .activity-lane[aria-labelledby=taskListTitle] {
+  --lane-accent: #afcaff; --lane-line: #4b6793; --lane-tint: #233858;
+}
+[data-theme=dark] #main .activity-lane[aria-labelledby=rewardHistoryTitle] {
+  --lane-accent: #a0e9d9; --lane-line: #42796f; --lane-tint: #1a393c;
+}
+[data-theme=dark] #profiles .preset-option[data-preset=strict] { --preset-accent: #ffc0d1; --preset-tint: #492a41; }
+[data-theme=dark] #profiles .preset-option[data-preset=balanced] { --preset-accent: #dcc9ff; --preset-tint: #352851; }
+[data-theme=dark] #profiles .preset-option[data-preset=relaxed] { --preset-accent: #a0e9d9; --preset-tint: #1a393c; }
+[data-theme=dark] #auditLog [data-action^="policy."] { --entry-accent: #dcc9ff; }
+[data-theme=dark] #auditLog [data-action^="quota."] { --entry-accent: #ffdfa9; }
+[data-theme=dark] #auditLog [data-action^="agent.request_"] { --entry-accent: #ffc0d5; }
+[data-theme=dark] #auditLog [data-action^="device."],
+[data-theme=dark] #auditLog [data-action^="enrollment."] { --entry-accent: #a0e9d9; }
+[data-theme=dark] #auditLog .audit-values > div:first-child { background: var(--canvas); }
+[data-theme=dark] #main #privacy .privacy-delete { border-color: #865268; }
+[data-theme=dark] #parentReportSlot .report-metrics > div:nth-child(2) { border-color: #8a6b42; }
+[data-theme=dark] #parentReportSlot .report-metrics > div:nth-child(3) { border-color: #865268; }
+
+[data-theme=dark] .child-view {
+  --child-violet: #dfceff; --child-violet-soft: #35294e; --child-violet-line: #665587;
+  --child-blue: #b5e4ff; --child-blue-soft: #203b54; --child-blue-line: #4f748e;
+  --child-teal: #aaead8; --child-teal-soft: #1e3b3d; --child-teal-line: #4c7a73;
+  --child-amber: #ffe0af; --child-amber-soft: #443420; --child-amber-line: #886b45;
+  --child-rose: #ffc8dc; --child-rose-soft: #462a41; --child-rose-line: #895a76;
+  --child-border: #495578; --child-shadow: var(--shadow);
+  background: radial-gradient(ellipse 65% 480px at 100% 0, #292443, transparent),
+    radial-gradient(ellipse 55% 460px at 0 0, #19384d, transparent), var(--canvas);
+}
+[data-theme=dark] .child-view .header-actions .icon-button { border-color: var(--child-violet-line); }
+[data-theme=dark] .child-view .header-actions .icon-button:hover { background: var(--primary-light); }
+[data-theme=dark] .child-hero { background: linear-gradient(118deg, #332651, #252e4c 58%, #1a3b51); border-color: var(--child-violet-line); }
+[data-theme=dark] .child-hero h1, [data-theme=dark] .child-stats dd { color: var(--child-violet); }
+[data-theme=dark] .child-date { color: var(--muted); }
+[data-theme=dark] .child-quota { background: var(--surface); border-color: var(--child-border); }
+[data-theme=dark] .child-ring { background: conic-gradient(#bca2ff var(--used, 0%), var(--child-violet-line) 0); }
+[data-theme=dark] #childCategories .category-group { border-color: var(--child-teal-line); }
+[data-theme=dark] #childCategories .category-group[data-access=blocked] { border-color: var(--child-amber-line); }
   </style>
 </head>
 <body>
@@ -762,6 +1383,13 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   </symbol>
   <symbol id="icon-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></symbol>
   <symbol id="icon-lock-open" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 9.7-1.7"></path></symbol>
+  <symbol id="icon-sun" viewBox="0 0 24 24">
+    <circle cx="12" cy="12" r="4"></circle>
+    <path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>
+  </symbol>
+  <symbol id="icon-moon" viewBox="0 0 24 24">
+    <path d="M20.9 13.3A9 9 0 0 1 10.7 3.1 9 9 0 1 0 20.9 13.3z"></path>
+  </symbol>
   <symbol id="icon-menu" viewBox="0 0 24 24">
   <line x1="4" x2="20" y1="12" y2="12" />
   <line x1="4" x2="20" y1="6" y2="6" />
@@ -834,6 +1462,11 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       <span id="connectionBadge" class="status-badge" data-tone="warning" role="status"><span class="status-dot" aria-hidden="true"></span><span id="connectionText">Đang kết nối</span></span>
       <a id="childPrivacyLink" class="action-link" href="#childPrivacy" hidden>Quyền riêng tư của em</a>
       <button id="childLogout" type="button" class="icon-button" hidden>Thoát chế độ xem</button>
+      <button id="themeToggle" class="icon-button" type="button" aria-pressed="false">
+        <svg class="icon theme-moon" aria-hidden="true"><use href="#icon-moon"></use></svg>
+        <svg class="icon theme-sun" aria-hidden="true"><use href="#icon-sun"></use></svg>
+        Chế độ tối
+      </button>
       <details id="notifications" hidden>
         <summary class="icon-button" aria-label="Thông báo"><svg class="icon" aria-hidden="true"><use href="#icon-bell"></use></svg><span id="notificationCount" class="status-badge notification-count" data-tone="warning" hidden></span></summary>
         <div class="header-popover">
@@ -917,9 +1550,11 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         <button id="reload" type="button" class="secondary"><svg class="icon" aria-hidden="true"><use href="#icon-refresh-cw"></use></svg> Tải lại dữ liệu</button>
       </div>
       <div id="overview" data-page="overview">
-        <div class="page-heading">
-          <h1 tabindex="-1">Tổng quan<span id="overviewProfile"></span></h1>
-          <p id="overviewDate" class="hint" hidden></p>
+        <div class="page-heading overview-hero">
+          <div>
+            <h1 tabindex="-1">Tổng quan<span id="overviewProfile"></span></h1>
+            <p id="overviewDate" class="hint" hidden></p>
+          </div>
           <div id="overviewFacts" class="overview-facts" hidden>
             <span id="overviewPresence" class="status-badge"></span>
             <span id="overviewLastSync" class="hint"></span>
@@ -1008,9 +1643,11 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         <button id="retryScope" type="button" class="secondary" hidden>Thử lại</button>
       </div>
       <div class="data-view" data-page="time" data-scoped hidden>
-        <div id="controls" class="page-heading">
-          <h1 tabindex="-1">Thời gian &amp; Lịch tuần</h1>
-          <p class="hint">Quản lý hạn mức và khung giờ dùng máy của hồ sơ đang chọn.</p>
+        <div id="controls">
+          <header class="page-banner">
+            <span class="banner-icon"><svg class="icon" aria-hidden="true"><use href="#icon-calendar-clock"></use></svg></span>
+            <div class="banner-copy"><h1 tabindex="-1">Thời gian &amp; Lịch tuần</h1><p class="hint">Quản lý hạn mức và khung giờ dùng máy của hồ sơ đang chọn.</p></div>
+          </header>
         </div>
         <div class="policy-meta">
           <span class="status-badge" data-policy-version></span>
@@ -1018,29 +1655,37 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         </div>
         <section id="timeQuota">
           <h2>Hạn mức mỗi ngày</h2>
-          <div class="time-summary">
-            <div class="time-ring" id="timePageRing"><strong id="timePageRemaining"></strong><small>Còn lại hôm nay</small></div>
-            <dl id="quotaToday" class="policy-stats"></dl>
+          <div class="quota-workspace">
+            <div class="time-summary">
+              <div class="time-ring" id="timePageRing"><strong id="timePageRemaining"></strong><small>Còn lại hôm nay</small></div>
+              <dl id="quotaToday" class="policy-stats"></dl>
+            </div>
+            <form id="quotaForm">
+              <fieldset id="quotaEdit">
+                <p class="hint" id="quotaHelp">Nhập số phút từ 0 đến 1440. Để trống nếu không giới hạn.</p>
+                <div class="policy-inputs">
+                  <label>Ngày thường (phút)<input id="weekday" aria-describedby="quotaHelp" type="number" min="0" max="1440" step="any"></label>
+                  <label>Cuối tuần (phút)<input id="weekend" aria-describedby="quotaHelp" type="number" min="0" max="1440" step="any"></label>
+                  <label>Ân hạn<select id="grace"><option value="within_quota">60 giây cuối trong hạn mức</option><option value="after_quota">Thêm 60 giây sau hạn mức</option><option value="disabled">Không có ân hạn</option></select></label>
+                </div>
+                <p class="hint">Hết khung giờ vẫn áp dụng ngay. Ân hạn trong hạn mức không kéo dài hạn mức.</p>
+                <div class="policy-actions"><button type="submit">Lưu hạn mức</button></div>
+              </fieldset>
+              <p id="quotaSaveState" class="policy-state" role="status"></p>
+            </form>
           </div>
-          <form id="quotaForm">
-            <fieldset id="quotaEdit">
-              <p class="hint" id="quotaHelp">Nhập số phút từ 0 đến 1440. Để trống nếu không giới hạn.</p>
-              <div class="policy-inputs">
-                <label>Ngày thường (phút)<input id="weekday" aria-describedby="quotaHelp" type="number" min="0" max="1440" step="any"></label>
-                <label>Cuối tuần (phút)<input id="weekend" aria-describedby="quotaHelp" type="number" min="0" max="1440" step="any"></label>
-                <label>Ân hạn<select id="grace"><option value="within_quota">60 giây cuối trong hạn mức</option><option value="after_quota">Thêm 60 giây sau hạn mức</option><option value="disabled">Không có ân hạn</option></select></label>
-              </div>
-              <p class="hint">Hết khung giờ vẫn áp dụng ngay. Ân hạn trong hạn mức không kéo dài hạn mức.</p>
-              <div class="policy-actions"><button type="submit">Lưu hạn mức</button></div>
-            </fieldset>
-            <p id="quotaSaveState" class="policy-state" role="status"></p>
-          </form>
         </section>
         <section id="schedulePanel">
           <h2>Lịch tuần</h2>
           <p class="hint" id="scheduleHelp">Mỗi ô là 30 phút. Ô được chọn là giờ được phép. Múi giờ <span id="timezone"></span>.</p>
           <fieldset id="scheduleEdit">
-            <label>Ngày hiển thị<select id="scheduleView"></select></label>
+            <div class="schedule-toolbar">
+              <label>Ngày hiển thị<select id="scheduleView"></select></label>
+              <div class="schedule-legend" role="group" aria-label="Chú giải lịch">
+                <span><i aria-hidden="true"></i> Được phép</span>
+                <span><i aria-hidden="true"></i> Đã chặn</span>
+              </div>
+            </div>
             <details class="schedule-tools">
               <summary>Sao chép lịch hoặc chọn nhiều ô</summary>
               <fieldset>
@@ -1080,12 +1725,18 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
           </fieldset>
           <p id="scheduleSaveState" class="policy-state" role="status"></p>
         </section>
-        <section id="timeGroups">
-          <h2>Hạn mức theo nhóm ứng dụng</h2>
-          <dl id="timeGroupSummary" class="policy-stats"></dl>
-          <a class="action-link" href="#groupQuotas">Chỉnh hạn mức nhóm</a>
-        </section>
-        <section id="quotaBalances"><h2>Số dư và thời gian đã giữ chỗ</h2><div id="balances" class="scroll"></div><div id="reservations" class="hint"></div></section>
+        <div class="time-secondary">
+          <section id="timeGroups">
+            <h2>Hạn mức theo nhóm ứng dụng</h2>
+            <dl id="timeGroupSummary" class="policy-stats"></dl>
+            <a class="action-link" href="#groupQuotas">Chỉnh hạn mức nhóm</a>
+          </section>
+          <section id="quotaBalances">
+            <h2 id="quotaBalancesTitle">Số dư và thời gian đã giữ chỗ</h2>
+            <div id="balances" class="scroll" tabindex="0" role="region" aria-labelledby="quotaBalancesTitle"></div>
+            <div id="reservations" class="hint"></div>
+          </section>
+        </div>
         <section>
           <h2>Ngân sách offline riêng cho thiết bị</h2>
           <p class="hint">Khoản cấp được giữ chỗ theo phạm vi đã chọn. Mất mạng hoặc lease hết hạn chưa đối soát không tự hoàn khoản này. Có thể chuẩn bị cho hôm nay và hai ngày tiếp theo.</p>
@@ -1096,16 +1747,18 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
             <label>Phạm vi<select id="offlineGroup">
               <option value="">Ứng dụng không có nhóm</option>
               <option id="offlineEducation" value="education">Học tập + hạn mức chung</option>
-              <option value="games">Trò chơi + hạn mức chung</option>
+              <option value="games">Giải trí + hạn mức chung</option>
             </select></label>
             <div class="policy-actions full"><button type="submit">Cấp ngân sách offline</button></div>
           </form>
         </section>
       </div>
       <div class="data-view" data-page="applications" data-scoped hidden>
-        <div id="applicationPanel" class="page-heading">
-          <h1 tabindex="-1">Ứng dụng</h1>
-          <p class="hint">Chọn ứng dụng được phép dùng và quản lý ngân sách học tập, trò chơi.</p>
+        <div id="applicationPanel">
+          <header class="page-banner">
+            <span class="banner-icon"><svg class="icon" aria-hidden="true"><use href="#icon-blocks"></use></svg></span>
+            <div class="banner-copy"><h1 tabindex="-1">Ứng dụng</h1><p class="hint">Đặt quy tắc cho từng ứng dụng và hạn mức theo nhóm.</p></div>
+          </header>
         </div>
         <div class="policy-meta">
           <span class="status-badge" data-policy-version></span>
@@ -1114,12 +1767,39 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         <section aria-labelledby="appRulesTitle">
           <h2 id="appRulesTitle">Quy tắc ứng dụng</h2>
           <fieldset id="appRulesEdit">
-            <div class="policy-actions">
-              <button id="addApp" type="button">Thêm quy tắc</button>
-              <label>Danh sách<select id="appListFilter">
-                <option value="">Tất cả</option><option value="allow">Cho phép · Allowlist</option><option value="block">Chặn · Blocklist</option>
+            <fieldset id="appGroupPicker" class="app-group-picker">
+              <legend>Nhóm ứng dụng</legend>
+              <div class="app-group-options">
+                <label class="app-group-option" data-group="education">
+                  <input class="visually-hidden" type="radio" id="appGroupEducation" name="appGroupView" value="education" aria-controls="apps" checked>
+                  <span class="app-group-tile">
+                    <span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-blocks"></use></svg></span>
+                    <span><strong>Học tập</strong><small id="educationAppCount"></small></span>
+                  </span>
+                </label>
+                <label class="app-group-option" data-group="games">
+                  <input class="visually-hidden" type="radio" id="appGroupEntertainment" name="appGroupView" value="games" aria-controls="apps">
+                  <span class="app-group-tile">
+                    <span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-gamepad"></use></svg></span>
+                    <span><strong>Giải trí</strong><small id="gamesAppCount"></small></span>
+                  </span>
+                </label>
+              </div>
+            </fieldset>
+            <div class="policy-actions app-rule-toolbar">
+              <label>Trạng thái quy tắc<select id="appListFilter">
+                <option value="">Tất cả</option><option value="allow">Cho phép</option><option value="block">Chặn</option>
               </select></label>
+              <button id="addApp" type="button">Thêm quy tắc</button>
             </div>
+            <p id="appEmpty" class="hint app-rule-empty" role="status" hidden></p>
+            <ul id="apps" class="rule-list" role="list"></ul>
+            <details id="legacyAppRules" hidden>
+              <summary id="legacyAppTitle">Quy tắc cũ</summary>
+              <p class="hint">Mở một quy tắc để chuyển ứng dụng sang Học tập hoặc Giải trí.</p>
+              <p id="legacyAppEmpty" class="hint" hidden>Không có quy tắc cũ khớp bộ lọc.</p>
+              <ul id="legacyApps" class="rule-list" role="list"></ul>
+            </details>
             <form id="appDefaultForm">
               <div class="policy-actions">
                 <label>Ứng dụng chưa có quy tắc<select id="defaultAppAction">
@@ -1128,26 +1808,24 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
                 <button type="submit" class="secondary">Lưu chế độ mặc định</button>
               </div>
             </form>
-            <p id="appEmpty" class="hint" hidden></p>
-            <ul id="apps" class="rule-list"></ul>
           </fieldset>
           <p id="appSaveState" class="policy-state" role="status"></p>
         </section>
         <section id="groupQuotas">
-          <h2>Hạn mức học tập và trò chơi</h2>
-          <p class="hint" id="groupQuotaHelp">Để trống số phút nếu nhóm ứng dụng chỉ cần dùng hạn mức chung. Quy tắc website được đặt trong mục Lọc web.</p>
+          <h2>Hạn mức học tập và giải trí</h2>
+          <p class="hint" id="groupQuotaHelp">Để trống số phút để nhóm dùng hạn mức chung. Quy tắc website được đặt trong mục Lọc website.</p>
           <form id="groupQuotaForm">
             <fieldset id="groupQuotaEdit">
               <label class="toggle"><input id="studySeparate" type="checkbox" class="visually-hidden" role="switch"><span class="toggle-track" aria-hidden="true"></span>Học tập dùng hạn mức riêng</label>
               <div class="policy-inputs">
                 <label>Học tập (phút mỗi ngày)<input id="education" aria-describedby="groupQuotaHelp" type="number" min="0" max="1440" step="any"></label>
-                <label>Trò chơi (phút mỗi ngày)<input id="games" aria-describedby="groupQuotaHelp" type="number" min="0" max="1440" step="any"></label>
+                <label>Giải trí (phút mỗi ngày)<input id="games" aria-describedby="groupQuotaHelp" type="number" min="0" max="1440" step="any"></label>
               </div>
               <div id="studyWindow" hidden>
-                <p class="hint">Đặt số phút học mỗi ngày. Khung giờ học vẫn nằm trong lịch dùng máy. Để trống hai mốc để dùng lịch chung.</p>
+                <p class="hint" id="studyWindowHelp">Chọn “Theo lịch chung” ở cả hai mốc để dùng lịch tuần. Nếu để trống cả số phút Học tập, ứng dụng học sẽ dùng hạn mức chung. Khung giờ học riêng cần có số phút Học tập và thời gian bắt đầu, kết thúc.</p>
                 <div class="policy-inputs">
-                  <label>Giờ học từ<select id="studyStart"></select></label>
-                  <label>Giờ học đến<select id="studyEnd"></select></label>
+                  <label>Giờ học từ<select id="studyStart" aria-describedby="studyWindowHelp"></select></label>
+                  <label>Giờ học đến<select id="studyEnd" aria-describedby="studyWindowHelp"></select></label>
                 </div>
                 <p class="hint">Giờ học riêng áp dụng cho ứng dụng học đã duyệt bằng SHA-256 và website học tập đang được xem trong Chrome hoặc Edge có tiện ích OpenGuard Kids · Giờ học. Khi chuyển sang tab hay ứng dụng khác, máy tính theo hạn mức chung.</p>
                 <a class="action-link" href="#applicationPanel">Chỉnh quy tắc ứng dụng</a>
@@ -1160,15 +1838,19 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         </section>
       </div>
       <div class="data-view" data-page="filtering" data-scoped hidden>
-        <section id="filterPanel">
-          <div class="feature-header"><h2>Lọc web theo danh mục</h2><span class="status-badge" data-policy-version></span></div>
-          <p class="hint">Quy tắc áp dụng khi thiết bị phân giải tên miền qua DNS Proxy. Quy tắc theo tên miền được xét trước danh mục mặc định.</p>
+        <section id="filterPanel" class="page-content feature-stack">
+          <header class="page-banner">
+            <span class="banner-icon"><svg class="icon" aria-hidden="true"><use href="#icon-globe"></use></svg></span>
+            <div class="banner-copy"><h1 tabindex="-1">Lọc website</h1><p class="hint">Quản lý danh mục nội dung, ngoại lệ tên miền và tìm kiếm an toàn.</p></div>
+            <span class="status-badge" data-policy-version></span>
+          </header>
           <fieldset id="filterEdit" class="feature-stack">
             <div class="card filter-categories">
               <div class="feature-line">
                 <h3>Danh mục nội dung</h3>
                 <label class="toggle"><input id="categoryFilterEnabled" class="visually-hidden" type="checkbox" role="switch"><span class="toggle-track" aria-hidden="true"></span>Bật lọc theo danh mục</label>
               </div>
+              <p class="hint">Quy tắc tên miền được xét trước danh mục khi thiết bị phân giải qua DNS Proxy.</p>
               <p class="hint">Chọn “Theo lịch” để đặt giờ bắt đầu và kết thúc mỗi ngày. Để trống cả hai để dùng lịch chung. Khung giờ riêng vẫn áp dụng trong lịch và hạn mức dùng máy chung. Khi tắt bộ lọc, quy tắc tên miền và SafeSearch vẫn hoạt động.</p>
               <a class="action-link" href="#groupQuotas">Chỉnh hạn mức nhóm ứng dụng</a>
               <fieldset id="categoryRules">
@@ -1217,10 +1899,13 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
               <h3>Ngoại lệ an toàn</h3>
               <p class="hint">Tổng đài 111, Cổng Cảnh sát PCCC/CNCH, máy chủ OpenGuard Kids và cổng trường đã xác minh được ưu tiên khi lọc DNS.</p>
               <ul id="safetyExceptions" class="feature-list" hidden></ul>
-              <label for="schools">Cổng trường học đã xác minh (mỗi dòng một tên miền)</label>
-              <textarea id="schools" rows="3"></textarea>
+              <div class="school-exceptions-field">
+                <label for="schools">Cổng trường học đã xác minh</label>
+                <p id="schoolsHelp" class="hint">Nhập mỗi tên miền trên một dòng.</p>
+                <textarea id="schools" rows="4" placeholder="school.example" aria-describedby="schoolsHelp" autocapitalize="off" spellcheck="false"></textarea>
+              </div>
             </div>
-            <div class="feature-actions"><button id="saveFilters" type="button">Lưu bộ lọc</button></div>
+            <div class="feature-actions filter-save"><button id="saveFilters" type="button">Lưu bộ lọc</button></div>
           </fieldset>
           <p id="filterSaveState" class="policy-state" role="status"></p>
         </section>
@@ -1233,22 +1918,32 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         <div id="parentReportSlot"></div>
       </div>
       <div class="data-view" data-page="requests" data-scoped hidden>
-        <section id="requests">
-          <h2>Yêu cầu từ con</h2>
-          <p class="hint">Duyệt hoặc từ chối yêu cầu của hồ sơ đang chọn và gửi phản hồi cho con.</p>
+        <section id="requests" class="page-content feature-stack">
+          <header class="page-banner">
+            <span class="banner-icon"><svg class="icon" aria-hidden="true"><use href="#icon-messages-square"></use></svg></span>
+            <div class="banner-copy"><h1 tabindex="-1">Yêu cầu của trẻ</h1><p class="hint">Duyệt yêu cầu và gửi phản hồi cho con.</p></div>
+          </header>
           <div id="requestLoadState" class="state feature-state" hidden><p id="requestStatusText" role="status"></p><button id="retryRequests" class="secondary" type="button" hidden>Thử tải lại</button></div>
-          <div id="childRequests" class="feature-stack" hidden>
-            <div><h3 id="pendingRequestTitle" tabindex="-1">Đang chờ</h3><div id="pendingRequestCards"></div></div>
-            <div><h3 id="requestHistoryTitle" tabindex="-1">Lịch sử xử lý</h3><div id="requestHistoryCards"></div></div>
+          <div id="childRequests" class="activity-board" hidden>
+            <section class="activity-lane" aria-labelledby="pendingRequestTitle">
+              <h2 id="pendingRequestTitle" tabindex="-1">Chờ xử lý</h2>
+              <div id="pendingRequestCards"></div>
+            </section>
+            <section class="activity-lane" aria-labelledby="requestHistoryTitle">
+              <h2 id="requestHistoryTitle" tabindex="-1">Đã xử lý</h2>
+              <div id="requestHistoryCards"></div>
+            </section>
           </div>
         </section>
       </div>
       <div class="data-view" data-page="tasks" data-scoped hidden>
-        <section id="tasksPanel">
-          <h2>Nhiệm vụ &amp; Thưởng giờ</h2>
-          <p class="hint">Trẻ gửi kết quả qua Tray. Khi duyệt, phút thưởng được ghi vào hạn mức chung của ngày duyệt.</p>
+        <section id="tasksPanel" class="page-content feature-stack">
+          <header class="page-banner">
+            <span class="banner-icon"><svg class="icon" aria-hidden="true"><use href="#icon-gift"></use></svg></span>
+            <div class="banner-copy"><h1 tabindex="-1">Nhiệm vụ &amp; Thưởng giờ</h1><p class="hint">Giao nhiệm vụ cho con. Giờ thưởng được cộng vào hạn mức chung của ngày bạn duyệt.</p></div>
+          </header>
           <details id="taskEditor" class="card">
-            <summary>Tạo nhiệm vụ</summary>
+            <summary><span class="summary-icon"><svg class="icon" aria-hidden="true"><use href="#icon-gift"></use></svg></span> Tạo nhiệm vụ</summary>
             <form id="taskForm">
               <fieldset id="taskFields" class="feature-form">
                 <label class="full">Tên nhiệm vụ<input id="taskTitle" maxlength="80" required></label>
@@ -1262,16 +1957,29 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
             </form>
           </details>
           <div id="taskLoadState" class="state feature-state" hidden><p id="taskStatusText" role="status"></p><button id="retryTasks" class="secondary" type="button" hidden>Thử tải lại</button></div>
-          <div id="tasks" class="feature-stack" hidden>
-            <div><h3 id="submittedTaskTitle" tabindex="-1">Chờ duyệt</h3><div id="submittedTaskCards"></div></div>
-            <div><h3 id="taskListTitle" tabindex="-1">Danh sách nhiệm vụ</h3><div id="activeTaskCards"></div></div>
-            <div><h3 id="rewardHistoryTitle" tabindex="-1">Lịch sử thưởng</h3><div id="rewardHistoryCards"></div></div>
+          <div id="tasks" class="activity-board" hidden>
+            <section class="activity-lane" aria-labelledby="taskListTitle">
+              <h2 id="taskListTitle" tabindex="-1">Danh sách nhiệm vụ</h2>
+              <div id="activeTaskCards"></div>
+            </section>
+            <section class="activity-lane" aria-labelledby="submittedTaskTitle">
+              <h2 id="submittedTaskTitle" tabindex="-1">Chờ duyệt</h2>
+              <div id="submittedTaskCards"></div>
+            </section>
+            <section class="activity-lane" aria-labelledby="rewardHistoryTitle">
+              <h2 id="rewardHistoryTitle" tabindex="-1">Lịch sử thưởng</h2>
+              <div id="rewardHistoryCards"></div>
+            </section>
           </div>
         </section>
       </div>
       <div class="data-view" data-page="remote" data-scoped hidden>
-        <section id="remotePanel" class="feature-stack">
-          <div class="feature-header"><div><h2>Điều khiển từ xa</h2><p class="hint">Chọn thiết bị nhận lệnh. Kết quả chỉ được xác nhận khi Agent phản hồi.</p></div><a class="action-link" href="#devices">Quản lý thiết bị</a></div>
+        <section id="remotePanel" class="page-content feature-stack">
+          <header class="page-banner">
+            <span class="banner-icon"><svg class="icon" aria-hidden="true"><use href="#icon-radio-tower"></use></svg></span>
+            <div class="banner-copy"><h1 tabindex="-1">Điều khiển từ xa</h1><p class="hint">Chọn thiết bị nhận lệnh. Kết quả chỉ được xác nhận khi Agent phản hồi.</p></div>
+            <a class="action-link" href="#devices">Quản lý thiết bị</a>
+          </header>
           <div class="management-card">
             <label>Thiết bị nhận lệnh<select id="remoteDevice" aria-describedby="remoteDeviceStatus" disabled></select></label>
             <p class="hint" id="remoteDeviceStatus" role="status">Đang tải thiết bị…</p>
@@ -1285,8 +1993,12 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         </section>
       </div>
       <div class="data-view" data-page="devices" data-scoped hidden>
-        <section id="devices" class="feature-stack">
-          <div class="feature-header"><div><h2>Thiết bị và đồng bộ</h2><p class="hint">Theo dõi liên lạc của Agent và phiên bản chính sách trên từng máy.</p></div><button id="refreshDevices" type="button" class="secondary">Cập nhật thiết bị</button></div>
+        <section id="devices" class="page-content feature-stack">
+          <header class="page-banner">
+            <span class="banner-icon"><svg class="icon" aria-hidden="true"><use href="#icon-monitor"></use></svg></span>
+            <div class="banner-copy"><h1 tabindex="-1">Thiết bị và đồng bộ</h1><p class="hint">Theo dõi liên lạc của Agent và phiên bản chính sách trên từng máy.</p></div>
+            <button id="refreshDevices" type="button" class="secondary">Cập nhật thiết bị</button>
+          </header>
           <div id="deviceStatus" class="feature-stack" aria-live="polite"></div>
           <div class="management-card" id="enrollmentPanel">
             <h3>Ghép đôi thiết bị</h3><p class="hint">Nhập mã 8 ký tự trên ứng dụng OpenGuard Kids của thiết bị trong vòng 10 phút.</p>
@@ -1299,14 +2011,20 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         </section>
       </div>
       <div class="data-view" data-page="profiles" hidden>
-        <section id="profiles" class="feature-stack">
-          <div class="feature-header"><div><h2>Hồ sơ &amp; Quy tắc</h2><p class="hint">Chọn mức kiểm soát phù hợp và điều chỉnh khi con lớn lên.</p></div></div>
-          <div id="profileDetails" class="management-card" hidden>
-            <h3 id="profileName"></h3><dl id="profileFacts" class="management-facts"></dl>
-            <p id="profileDevices"></p><p id="profileConsent" class="state feature-state" role="status"></p>
-            <div class="feature-actions"><a class="action-link" href="#timeQuota">Chỉnh thời gian và lịch</a><a class="action-link" href="#devices">Xem thiết bị</a></div>
-            <form id="editProfile" class="profile-form"><label>Biệt danh của hồ sơ<input id="editNickname" maxlength="64" required></label><button id="saveNickname" class="secondary">Lưu biệt danh</button></form>
-            <form id="editPreset" class="feature-stack preset-form">
+        <section id="profiles" class="page-content feature-stack">
+          <header class="page-banner">
+            <span class="banner-icon"><svg class="icon" aria-hidden="true"><use href="#icon-users-round"></use></svg></span>
+            <div class="banner-copy"><h1 tabindex="-1">Hồ sơ &amp; Quy tắc</h1><p class="hint">Cập nhật thông tin và chọn mức kiểm soát phù hợp với con.</p></div>
+          </header>
+          <div id="profileDetails" class="profile-workspace" hidden>
+            <div class="card profile-identity">
+              <div class="profile-nameplate"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-users-round"></use></svg></span><h2 id="profileName"></h2></div>
+              <dl id="profileFacts" class="management-facts"></dl>
+              <p id="profileDevices"></p><p id="profileConsent" class="state feature-state" role="status"></p>
+              <div class="feature-actions"><a class="action-link" href="#timeQuota">Chỉnh thời gian và lịch</a><a class="action-link" href="#devices">Xem thiết bị</a></div>
+              <form id="editProfile" class="profile-form"><label>Biệt danh của hồ sơ<input id="editNickname" maxlength="64" required></label><button id="saveNickname" class="secondary">Lưu biệt danh</button></form>
+            </div>
+            <form id="editPreset" class="card feature-stack preset-form">
               <fieldset id="editPresetOptions" class="preset-options"><legend>Mức kiểm soát</legend></fieldset>
               <div class="feature-actions"><button id="savePreset" type="submit">Áp dụng mức kiểm soát</button></div>
               <p id="presetSaveState" class="policy-state" role="status"></p>
@@ -1323,13 +2041,28 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         </section>
       </div>
       <div class="data-view" data-page="audit" data-scoped hidden>
-        <section id="changes" class="feature-stack"><div class="feature-header"><div><h2>Nhật ký thay đổi</h2><p id="auditProfile" class="hint"></p></div><button id="refreshAudit" type="button" class="secondary">Cập nhật nhật ký</button></div><p id="auditStatus" class="hint" role="status"></p><div id="auditLog"></div><button id="moreAudit" type="button" class="secondary" hidden>Xem thay đổi cũ hơn</button></section>
+        <section id="changes" class="page-content feature-stack">
+          <header class="page-banner">
+            <span class="banner-icon"><svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg></span>
+            <div class="banner-copy"><h1 tabindex="-1">Nhật ký thay đổi</h1></div>
+            <button id="refreshAudit" type="button" class="secondary">Cập nhật nhật ký</button>
+          </header>
+          <div class="card audit-panel">
+            <div class="feature-line"><h2>Lịch sử hoạt động</h2><p id="auditProfile" class="hint"></p></div>
+            <p id="auditStatus" class="hint" role="status"></p>
+            <div id="auditLog"></div>
+            <button id="moreAudit" type="button" class="secondary" hidden>Xem thay đổi cũ hơn</button>
+          </div>
+        </section>
       </div>
       <div class="data-view" data-page="security" hidden>
-        <section id="security" class="feature-stack">
-          <div class="feature-header"><div><h2>Bảo mật &amp; Quyền riêng tư</h2><p class="hint">Quản lý xác thực, phiên hiện tại, thiết bị và dữ liệu của trẻ.</p></div></div>
-          <div class="management-card">
-            <div class="feature-line"><h3>Xác thực hai bước</h3><span id="totpStatus" class="status-badge" role="status">Đang kiểm tra…</span></div>
+        <section id="security" class="page-content feature-stack">
+          <header class="page-banner">
+            <span class="banner-icon"><svg class="icon" aria-hidden="true"><use href="#icon-shield-check"></use></svg></span>
+            <div class="banner-copy"><h1 tabindex="-1">Bảo mật &amp; Quyền riêng tư</h1><p class="hint">Quản lý xác thực, phiên đăng nhập, thiết bị và dữ liệu của trẻ.</p></div>
+          </header>
+          <div class="management-card security-auth">
+            <div class="feature-line"><h2>Xác thực hai bước</h2><span id="totpStatus" class="status-badge" role="status">Đang kiểm tra…</span></div>
             <div class="feature-actions"><button type="button" id="startTotp" hidden>Thiết lập TOTP</button><button type="button" class="secondary" id="stopTotp" hidden>Tắt TOTP</button></div>
             <form id="totpVerify" hidden><p>Quét mã QR bằng ứng dụng xác thực rồi nhập mã 6 chữ số. Phiên thiết lập có hiệu lực trong 5 phút.</p>
               <img id="totpQr" alt="Mã QR thiết lập TOTP"><p id="totpQrStatus" class="hint" role="status"></p>
@@ -1343,9 +2076,12 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
             <div class="management-card"><h3>Thiết bị đã ghép</h3><p id="securityDevices"></p><a id="securityDevicesLink" class="action-link" href="#devices">Quản lý thiết bị của hồ sơ</a></div>
           </div>
         </section>
-        <section id="privacy" class="feature-stack">
-          <div class="management-card"><h3>Lưu trữ dữ liệu</h3><p>Dữ liệu hoạt động và nhật ký được lưu tối đa 90 ngày theo chính sách lưu trữ.</p><a class="action-link" href="/privacy">Đọc chính sách quyền riêng tư</a></div>
-          <div class="management-card"><h3>Xóa toàn bộ dữ liệu của trẻ</h3><p id="deletionScope" class="hint"></p><button type="button" id="deleteProfile" class="danger" disabled>Xóa dữ liệu hồ sơ này</button></div>
+        <section id="privacy" class="page-content feature-stack">
+          <h2>Quyền riêng tư của trẻ</h2>
+          <div class="feature-grid">
+            <div class="management-card"><h3>Lưu trữ dữ liệu</h3><p>Dữ liệu hoạt động và nhật ký được lưu tối đa 90 ngày theo chính sách lưu trữ.</p><a class="action-link" href="/privacy">Đọc chính sách quyền riêng tư</a></div>
+            <div class="management-card privacy-delete"><h3>Xóa toàn bộ dữ liệu của trẻ</h3><p id="deletionScope" class="hint"></p><button type="button" id="deleteProfile" class="danger" disabled>Xóa dữ liệu hồ sơ này</button></div>
+          </div>
           <div class="management-card"><div class="feature-line"><h3>Tiến độ xóa</h3><button type="button" id="refreshPrivacy" class="secondary">Cập nhật tiến độ</button></div><p id="deletionStatus" class="hint" role="status"></p><ul id="deletionJobs" class="feature-list"></ul></div>
         </section>
       </div>
@@ -1375,6 +2111,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       <div id="childQuickActions" class="child-actions" role="group" aria-label="Thao tác nhanh">
         <button id="moreTime" type="button"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-clock-3"></use></svg></span>Xin thêm giờ</button>
         <a id="childReportMistake" class="action-link" href="#childRequestsPanel"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-messages-square"></use></svg></span>Báo trang bị chặn nhầm</a>
+        <a id="childInboxShortcut" class="action-link" href="#childResponses"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-messages-square"></use></svg></span>Yêu cầu và phản hồi</a>
         <a id="childReportShortcut" class="action-link" href="#reports"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-chart-no-axes-column"></use></svg></span>Báo cáo của em</a>
       </div>
       <p id="childRequestResult" role="status"></p>
@@ -1401,45 +2138,84 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       <p id="childAppNote" class="hint"></p>
       <ul id="childApps" class="child-apps"></ul>
     </details>
-    <nav class="child-quick" aria-label="Quy tắc và phản hồi">
-      <a class="action-link" href="#childRulesPanel"><svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg>Xem quy tắc</a>
-      <a class="action-link" href="#childResponses"><svg class="icon" aria-hidden="true"><use href="#icon-messages-square"></use></svg>Xem phản hồi của bố mẹ</a>
-      <a class="action-link" href="#childAuditPanel"><svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg>Xem thay đổi quy tắc</a>
+    <nav class="child-quick" aria-label="Quy tắc và quyền riêng tư">
+      <a class="action-link" href="#childRulesPanel"><svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg>Quy tắc dùng máy</a>
+      <a class="action-link" href="#childAuditPanel"><svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg>Thay đổi quy tắc</a>
+      <a class="action-link" href="#childPrivacy"><svg class="icon" aria-hidden="true"><use href="#icon-shield-check"></use></svg>Quyền riêng tư</a>
     </nav>
   </section>
   <section id="childRequestsPanel" class="child-panel" tabindex="-1" aria-labelledby="childRequestsTitle">
-    <h2 id="childRequestsTitle" class="child-panel-title"><svg class="icon" aria-hidden="true"><use href="#icon-messages-square"></use></svg>Báo trang bị chặn nhầm</h2>
+    <header class="child-section-head">
+      <span class="child-emblem"><svg class="icon" aria-hidden="true"><use href="#icon-globe"></use></svg></span>
+      <div><h2 id="childRequestsTitle">Báo trang bị chặn nhầm</h2><p>Nếu trang em cần bị chặn, em có thể nhờ ba mẹ xem lại.</p></div>
+    </header>
     <form id="falseBlock" class="feature-form">
       <label>Tên miền website<input id="reportedDomain" maxlength="253" required placeholder="school.example" aria-describedby="childDomainHelp" autocapitalize="none" spellcheck="false"></label>
       <div><button id="sendFalseBlock" type="submit">Gửi cho bố mẹ</button></div>
       <p id="childDomainHelp" class="hint full">Em chỉ cần nhập tên miền, ví dụ school.example.</p>
     </form>
     <p id="falseBlockResult" role="status"></p>
-    <h3 id="childResponses" tabindex="-1">Yêu cầu và phản hồi của bố mẹ</h3>
-    <ul id="childHistory" class="feature-list"></ul>
+  </section>
+  <section id="childResponses" class="child-panel" tabindex="-1" aria-labelledby="childResponsesTitle">
+    <header class="child-section-head">
+      <span class="child-emblem"><svg class="icon" aria-hidden="true"><use href="#icon-messages-square"></use></svg></span>
+      <div><h2 id="childResponsesTitle">Yêu cầu và phản hồi của ba mẹ</h2><p>Xem yêu cầu em đã gửi, yêu cầu đang chờ và lời nhắn từ ba mẹ.</p></div>
+    </header>
+    <p id="childHistoryStatus" class="hint" role="status">Đang tải yêu cầu của em…</p>
+    <ul id="childHistory" class="child-history" role="list"></ul>
   </section>
   <div id="childReportSlot"></div>
   <section id="childRulesPanel" class="child-panel" tabindex="-1" aria-labelledby="childRulesTitle">
-    <h2 id="childRulesTitle" class="child-panel-title"><svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg>Quy tắc dùng máy của em</h2>
-    <ul id="childRules"></ul>
-    <p>Thời gian được tính chung cho các máy của em. Dùng hai máy cùng lúc trong 10 phút sẽ tính 20 phút.</p>
-    <p>Khi máy chặn một ứng dụng hoặc website, thông báo ở khay OpenGuard Kids cho em biết vì sao và ai đặt quy tắc.</p>
+    <header class="child-section-head">
+      <span class="child-emblem"><svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg></span>
+      <div><h2 id="childRulesTitle">Quy tắc dùng máy của em</h2><p>Xem mỗi ngày em được dùng máy bao lâu và vào khung giờ nào.</p></div>
+    </header>
+    <p id="childRulesStatus" class="hint" role="status">Đang tải quy tắc của em…</p>
+    <dl id="childRuleQuota" class="child-rule-quota"></dl>
+    <div id="childRuleCalendar" hidden>
+      <h3>Lịch dùng máy trong tuần</h3>
+      <ul id="childRules" class="child-week" role="list"></ul>
+    </div>
+    <div id="childWebRules" hidden>
+      <h3>Website ba mẹ đã đặt quy tắc chặn</h3>
+      <ul id="childBlockedSites" class="feature-list"></ul>
+    </div>
+    <div class="child-rule-help">
+      <span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-monitor"></use></svg></span>
+      <div><p>Hạn mức dùng chung cho các máy của em. Nếu dùng hai máy cùng lúc trong 10 phút, hệ thống tính 20 phút.</p>
+      <p>Khi có ứng dụng hoặc website bị chặn, thông báo OpenGuard Kids trên máy cho em biết lý do và ai đặt quy tắc.</p></div>
+    </div>
   </section>
   <section id="childAuditPanel" class="child-panel" tabindex="-1" aria-labelledby="childAuditTitle">
-    <h2 id="childAuditTitle" class="child-panel-title"><svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg>Quy tắc nào đã thay đổi?</h2>
+    <header class="child-section-head">
+      <span class="child-emblem"><svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg></span>
+      <div><h2 id="childAuditTitle">Quy tắc nào đã thay đổi?</h2><p>Mở từng mục để xem ai đã thay đổi và điều gì mới.</p></div>
+    </header>
     <p id="childAuditStatus" role="status"></p><div id="childAudit"></div>
     <button id="childMoreAudit" type="button" class="secondary" hidden>Xem thay đổi cũ hơn</button>
   </section>
   <section id="childPrivacy" class="child-panel" tabindex="-1" aria-labelledby="childPrivacyTitle">
-    <h2 id="childPrivacyTitle" class="child-panel-title"><svg class="icon" aria-hidden="true"><use href="#icon-shield-check"></use></svg>Ứng dụng này ghi nhận gì về em?</h2>
-    <p>OpenGuard Kids giúp em và bố mẹ cùng xem thời gian dùng máy.</p>
+    <header class="child-section-head">
+      <span class="child-emblem"><svg class="icon" aria-hidden="true"><use href="#icon-shield-check"></use></svg></span>
+      <div><h2 id="childPrivacyTitle">Ứng dụng này ghi nhận gì về em?</h2><p>OpenGuard Kids giúp em và ba mẹ cùng xem thời gian dùng máy.</p></div>
+    </header>
     <div class="child-columns">
-      <div><h3>Ứng dụng ghi nhận</h3><ul><li>Tên phần mềm em dùng.</li><li>Tên miền website, ví dụ school.example.</li><li>Em dùng máy vào lúc nào.</li><li>Em dùng máy trong bao lâu.</li></ul></div>
-      <div><h3>Ứng dụng không làm</h3><ul><li>Đọc tin nhắn, email hay tài liệu.</li><li>Chụp màn hình hoặc ghi phím em gõ.</li><li>Theo dõi em bí mật.</li></ul></div>
+      <div>
+        <h3><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-chart-no-axes-column"></use></svg></span>Ứng dụng ghi nhận</h3>
+        <ul><li>Tên phần mềm em dùng.</li><li>Tên miền website, ví dụ school.example.</li><li>Em dùng máy vào lúc nào.</li><li>Em dùng máy trong bao lâu.</li></ul>
+      </div>
+      <div>
+        <h3><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-lock"></use></svg></span>Ứng dụng không làm</h3>
+        <ul><li>Đọc tin nhắn, email hay tài liệu.</li><li>Chụp màn hình hoặc ghi phím em gõ.</li><li>Theo dõi em bí mật.</li></ul>
+      </div>
     </div>
-    <p>Em có thể <a href="#childRequestsPanel">gửi yêu cầu cho bố mẹ</a> và <a href="#reports">xem báo cáo của mình</a>.</p>
-    <p>Nếu cần giúp đỡ, em có thể gọi Tổng đài bảo vệ trẻ em <a href="tel:111">111</a>.</p>
-    <div class="feature-actions"><a class="action-link" href="/privacy/child">Đọc thêm về quyền riêng tư của em</a></div>
+    <div class="child-privacy-help">
+      <p>Nếu cần giúp đỡ, em có thể gọi Tổng đài bảo vệ trẻ em <a href="tel:111">111</a>.</p>
+      <div class="feature-actions">
+        <a class="action-link" href="/privacy/child">Đọc thêm về quyền riêng tư</a>
+        <a class="action-link" href="#childResponses">Yêu cầu và phản hồi</a>
+      </div>
+    </div>
   </section>
 </main>
   <div id="toast" class="notification-toast" hidden>
@@ -1449,10 +2225,10 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 </div>
 
 <section id="reports" hidden>
-  <div class="feature-header report-heading">
-    <div><h2 id="reportTitle">Hôm nay em đã dùng gì?</h2><p id="reportZone" class="hint"></p></div>
-    <div class="report-toolbar"><label>Ngày trong tuần báo cáo<input id="week" type="date"></label><a id="downloadCsv" class="action-link" download hidden>Xuất CSV</a></div>
-  </div>
+  <header class="feature-header report-heading page-banner">
+    <div class="report-title-group"><span class="banner-icon"><svg class="icon" aria-hidden="true"><use href="#icon-chart-no-axes-column"></use></svg></span><div><h2 id="reportTitle">Hôm nay em đã dùng gì?</h2><p id="reportZone" class="hint"></p></div></div>
+    <div class="report-toolbar"><label><span id="reportWeekLabel">Ngày trong tuần báo cáo</span><input id="week" type="date"></label><a id="downloadCsv" class="action-link" download hidden>Xuất CSV</a></div>
+  </header>
   <div id="reportLoadState" class="state feature-state" hidden><p id="reportStatusText" role="status"></p><button id="retryReport" class="secondary" type="button" hidden>Thử tải lại</button></div>
   <div id="reportData" class="feature-stack" hidden>
     <div class="report-today">
@@ -1462,8 +2238,8 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     <p id="weekBlockCounts" class="hint"></p>
     <dl id="reportPeriodMetrics" class="report-metrics parent-report-only"></dl>
     <div id="reportCharts" class="report-grid">
-      <div><h3>Thời lượng theo ngày</h3><p class="hint parent-report-only">Trong tuần đã chọn · giờ:phút</p><ul id="dailyChart" class="chart"></ul></div>
-      <div><h3>Thời lượng theo tuần</h3><p class="hint parent-report-only">Bốn tuần kết thúc ở tuần đã chọn</p><ul id="weeklyChart" class="chart"></ul></div>
+      <div><h3 id="dailyChartTitle">Thời lượng theo ngày</h3><p class="hint parent-report-only">Trong tuần đã chọn · giờ:phút</p><ul id="dailyChart" class="chart"></ul></div>
+      <div><h3 id="weeklyChartTitle">Thời lượng theo tuần</h3><p class="hint parent-report-only">Bốn tuần kết thúc ở tuần đã chọn</p><ul id="weeklyChart" class="chart"></ul></div>
     </div>
     <div id="reportRankings" class="report-grid">
       <div><h3 id="appRankingTitle">Ứng dụng dùng nhiều</h3><ol id="appRanking"></ol></div>
@@ -1477,7 +2253,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         <p class="hint">Số lượt thiết bị hỏi địa chỉ tên miền trong tuần đã chọn.</p>
         <ol id="domainRanking"></ol>
       </div>
-      <div><h3>Truy vấn DNS theo nhóm hôm nay</h3><ul id="webCategories"></ul></div>
+      <div><h3 id="reportWebCategoriesTitle">Truy vấn DNS theo nhóm hôm nay</h3><ul id="webCategories"></ul></div>
       <div class="report-recent-blocks"><h3>Các lần chặn gần đây hôm nay</h3><ul id="recentBlocks" class="feature-list"></ul></div>
     </div>
   </div>
@@ -1576,6 +2352,10 @@ async function init(selected) {
     $('childReportSlot').append($('reports'));
     $('reports').hidden = false;
     $('reportTitle').textContent = 'Báo cáo của em';
+    $('reportWeekLabel').textContent = 'Chọn tuần em muốn xem';
+    $('dailyChartTitle').textContent = 'Mỗi ngày em dùng máy bao lâu?';
+    $('weeklyChartTitle').textContent = 'Thời gian dùng máy qua từng tuần';
+    $('reportWebCategoriesTitle').textContent = 'Nhóm website máy hỏi địa chỉ hôm nay';
     $('reports').tabIndex = -1;
     $('downloadCsv').hidden = true;
     setSessionView(actor.role);
@@ -1595,7 +2375,6 @@ async function init(selected) {
   $('child').replaceChildren(...children.map(child => {
     const option = node('option', child.nickname);
     option.value = child.id;
-    option.dataset.ageBand = child.age_band;
     option.dataset.timezone = child.timezone;
     return option;
   }));
@@ -1655,16 +2434,23 @@ async function refresh() {
   if (version !== scopeVersion || id !== $('child').value) return;
   renderQuotaPools(quota.data.pools);
   renderGroupDuration(quota.data);
-  const table = node('table'), head = node('tr');
-  for (const title of ['Ngân sách','Hạn mức','Thưởng','Đã dùng','Giữ chỗ','Còn có thể cấp']) head.append(node('th', title));
-  table.append(head);
+  const table = node('table');
+  const headers = table.createTHead().insertRow();
+  for (const title of ['Ngân sách', 'Hạn mức', 'Thưởng', 'Đã dùng', 'Giữ chỗ', 'Còn có thể cấp']) {
+    const heading = node('th', title);
+    heading.scope = 'col';
+    headers.append(heading);
+  }
+  const body = table.createTBody();
   for (const [pool, row] of Object.entries(quota.data.pools)) {
-    const line = node('tr');
+    const line = body.insertRow();
     const name = pool === 'common' ? 'Hạn mức chung' : pool === 'study' ? 'Học tập riêng' : groupLabel(pool.slice(6));
-    for (const value of [name, ...['base','reward','consumed','reserved','available'].map(key => duration(row[key]))]) {
-      line.append(node('td', value));
+    const heading = node('th', name);
+    heading.scope = 'row';
+    line.append(heading);
+    for (const key of ['base', 'reward', 'consumed', 'reserved', 'available']) {
+      line.append(node('td', duration(row[key])));
     }
-    table.append(line);
   }
   $('balances').replaceChildren(table);
   renderPause(quota.data.pause_until);
@@ -1708,6 +2494,6 @@ $('logout').onclick = () => run(async () => {
 $('offlineForm').onsubmit=e=>{e.preventDefault();run(async()=>{let body={device_id:$('device').value,day:$('offlineDay').value,group_id:$('offlineGroup').value||null,requested_sec:seconds('offlineMinutes')};body.operation_id=operation('offline',body);let result=(await api('/quota/offline-grants','POST',body)).data;pending.delete('offline');await refresh();message('Đã giữ chỗ '+clockDuration(result.payload.seconds)+' cho thiết bị.');})};
 </script>
 <script src="/dashboard.js"></script>
-<script>bootstrap();</script>
+<script>themePreference.bind(); bootstrap();</script>
 </body>
 </html>

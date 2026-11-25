@@ -23,6 +23,27 @@ def test_parent_policy_editors_and_overview_are_served_at_both_routes(client):
         assert {"overviewWeek", "studyRemainingNote", "overviewBlocks", "recentRequests",
                 "studySeparate", "studyStart", "studyEnd"} <= markup.ids.keys()
         assert "gamesRemaining" not in markup.ids
+        assert markup.ids["balances"][1]["aria-labelledby"] == "quotaBalancesTitle"
+        assert markup.ids["schools"][1]["aria-describedby"] == "schoolsHelp"
+        assert "required" not in markup.ids["education"][1]
+
+
+def test_app_group_picker_exposes_two_choices_and_hides_legacy_section(client):
+    markup = DashboardMarkup()
+    markup.feed(client.get("/").text)
+
+    assert markup.ids["appGroupPicker"][0] == "fieldset"
+    for control, value in (("appGroupEducation", "education"), ("appGroupEntertainment", "games")):
+        tag, attributes = markup.ids[control]
+        assert tag == "input"
+        assert attributes["type"] == "radio"
+        assert attributes["name"] == "appGroupView"
+        assert attributes["value"] == value
+        assert attributes["aria-controls"] == "apps"
+        assert ("checked" in attributes) == (value == "education")
+
+    assert markup.ids["legacyAppRules"][0] == "details"
+    assert "hidden" in markup.ids["legacyAppRules"][1]
 
 
 def test_ui3_policy_round_trip_and_write_scope(client, app):
@@ -49,6 +70,20 @@ def test_ui3_policy_round_trip_and_write_scope(client, app):
         "group_id": "games",
         "action": "allow",
         "reason": "Quy tắc kiểm thử",
+    }, {
+        "id": str(uuid4()),
+        "name": "sample-study.exe",
+        "sha256": None,
+        "group_id": "education",
+        "action": "allow",
+        "reason": None,
+    }, {
+        "id": str(uuid4()),
+        "name": "sample-legacy.exe",
+        "sha256": None,
+        "group_id": None,
+        "action": "block",
+        "reason": None,
     }]
 
     headers = {"If-Match": before.headers["etag"], "Idempotency-Key": str(uuid4())}
@@ -67,7 +102,9 @@ def test_ui3_policy_round_trip_and_write_scope(client, app):
     assert saved["quota"] == update["quota"]
     assert saved["schedule"] == update["schedule"]
     assert saved["group_budgets"] == update["group_budgets"]
-    assert {k: v for k, v in saved["application_rules"][0].items() if k != "actor"} == update["application_rules"][0]
+    assert {row["id"]: {k: v for k, v in row.items() if k != "actor"} for row in saved["application_rules"]} == {
+        row["id"]: row for row in update["application_rules"]
+    }
     assert saved["warnings"] == original["warnings"]
     assert saved["freshness"] == original["freshness"]
 
@@ -86,3 +123,36 @@ def test_ui3_policy_round_trip_and_write_scope(client, app):
     expect(mutation(client, "POST", "/auth/child-session", {"child_id": child_id}), 201)
     expect(client.get(API + path), 200)
     expect(mutation(client, "PUT", path, update, headers={"If-Match": response.headers["etag"]}), 403)
+
+
+def test_clearing_group_quotas_restores_common_pool_and_keeps_weekly_schedule(client):
+    parent(client)
+    profile = child(client)
+    path = f"/policy/{profile['id']}"
+    original = client.get(API + path)
+    update = draft(expect(original, 200)["payload"])
+    update["access"] = {**(update.get("access") or {}), "study": "shared_schedule"}
+    update["group_budgets"] = [
+        {"group_id": "education", "daily_limit_sec": 1800},
+        {"group_id": "games", "daily_limit_sec": 900},
+    ]
+    configured = mutation(client, "PUT", path, update, headers={"If-Match": original.headers["etag"]})
+    expect(configured, 200)
+
+    saved = client.get(API + path)
+    common = draft(expect(saved, 200)["payload"])
+    common["access"]["study"] = None
+    for group in common["group_budgets"]:
+        group["daily_limit_sec"] = None
+    expect(mutation(client, "PUT", path, common, headers={"If-Match": saved.headers["etag"]}), 200)
+
+    final = expect(client.get(API + path), 200)["payload"]
+    assert (final.get("access") or {}).get("study") is None
+    assert final["schedule"] == update["schedule"]
+    assert final["quota"] == update["quota"]
+    pools = expect(client.get(API + f"/quota/{profile['id']}"), 200)["pools"]
+    assert "study" not in pools
+    assert pools["common"]["base"] in final["quota"].values()
+    for key in ("group:education", "group:games"):
+        assert pools[key]["base"] is None
+        assert pools[key]["available"] is None

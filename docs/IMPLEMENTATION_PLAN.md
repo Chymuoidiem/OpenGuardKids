@@ -410,3 +410,19 @@ Hai giao diện dùng cùng dữ liệu báo cáo để hiển thị danh mục 
 Kiểm tra riêng khung giờ website và số dư hạn mức ứng dụng, gồm trường hợp hạn mức chung không giới hạn và trường hợp hạn mức chung hết trước khi khung giờ đóng. [Kết quả kiểm tra](PROGRESS.md#phân-biệt-khung-giờ-website-và-hạn-mức-ứng-dụng-2026-11-23)
 
 Trong P07, P09–P11, mở rộng pool học riêng cho tab HTTPS do tiện ích Chrome/Edge xác nhận. Kiểm tra chuyển tab, chuyển cửa sổ, tín hiệu hết hạn, hạn mức chung đã hết và quy tắc tên miền. Nghiệm thu Windows guest với Agent đã ghép đôi và hai trình duyệt đã cài tiện ích. [Tiến độ kiểm thử](PROGRESS.md#giờ-học-riêng-cho-tab-website-2026-11-23)
+
+## Nhóm ứng dụng và giao diện phụ huynh (2026-11-25)
+
+Trong UI-3, thao tác thêm ứng dụng dùng hai nhóm Học tập và Giải trí. Bộ lọc trạng thái áp dụng theo nhóm đang xem. Khi sửa quy tắc cũ, phụ huynh có thể giữ mã nhóm hiện tại hoặc gán một trong hai nhóm. Quy tắc cũ chỉ thay đổi khi được lưu. Trong UI-7, kiểm tra lưu và tải lại nhóm, điều hướng bàn phím và bố cục responsive. [Kết quả kiểm tra](PROGRESS.md#nhóm-ứng-dụng-và-giao-diện-phụ-huynh-25112026)
+
+## Thiết kế lại giao diện phụ huynh (2026-11-25)
+
+Trong UI-7, kiểm tra ô Tổng quan sau khi gỡ lối tắt, điều hướng từ 320 đến 1440 CSS px và chức năng chính của từng màn hình phụ huynh. Các tác vụ dùng API trong UI-3 đến UI-5. [Tiến độ kiểm thử](PROGRESS.md#thiết-kế-lại-giao-diện-phụ-huynh-25112026)
+
+## Chế độ màu và giao diện trẻ (2026-11-25)
+
+Trong UI-6 và UI-7, kiểm tra chế độ sáng tối của dashboard và lưu lựa chọn khi tải lại hoặc chuyển vai trò. Kiểm tra điều hướng trẻ giữa biểu mẫu báo chặn nhầm, lịch sử yêu cầu, báo cáo, quy tắc, nhật ký và quyền riêng tư. [Tiến độ kiểm thử](PROGRESS.md#chế-độ-sáng-tối-và-giao-diện-trẻ-25112026)
+
+## Hạn mức nhóm và tinh chỉnh dashboard (2026-11-26)
+
+Trong UI-3 và UI-7, kiểm tra chuyển từ hạn mức học riêng sang hạn mức chung mà vẫn dùng lịch tuần. Kiểm tra riêng giá trị 0 và khung giờ học có hai mốc. Hồi quy các nhãn, bảng số dư và bố cục lọc web trên điện thoại. [Tiến độ](PROGRESS.md#hạn-mức-nhóm-và-tinh-chỉnh-dashboard-phụ-huynh-26112026)

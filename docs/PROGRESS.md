@@ -1,5 +1,38 @@
 # Tiến độ OpenGuard Kids
 
+## Hạn mức nhóm và tinh chỉnh dashboard phụ huynh (26/11/2026)
+
+- Bỏ dòng nhóm tuổi khỏi thẻ hồ sơ, tăng cỡ số trong ô hạn mức mỗi ngày, giữ nguyên từ Thưởng trên một dòng và Việt hóa nhãn phiên bản chính sách.
+- Danh mục lọc website dùng một cột. Ô nhập cổng trường đã xác minh dùng toàn chiều rộng của thẻ, có nhãn và hướng dẫn gắn với trường nhập.
+- Khi cả hai mốc dùng lịch tuần, số phút Học tập bỏ trống lưu theo hạn mức chung. Nếu có số phút và bật hạn mức riêng, Học tập dùng hạn mức riêng theo lịch tuần. Khung giờ riêng vẫn cần số phút và hai mốc giờ hợp lệ.
+- Thay đổi ở [HTML](../dashboard/index.html), [JavaScript](../dashboard/dashboard.js) và [kiểm thử UI-3](../tests/test_dashboard_ui3.py).
+- Pytest đạt 55 ca hồi quy trên Bright. Kiểm tra cú pháp JavaScript và git diff --check đều đạt.
+- Chrome với HTTPS thử nghiệm xác nhận lưu và tải lại hạn mức chung, hạn mức riêng bằng 0, khung giờ riêng và danh sách cổng trường. Bảng số dư và danh mục được kiểm tra trên cả hai chế độ màu ở 320, 390, 768, 1024 và 1440 CSS px. Nghiệm thu Agent xem [checklist Windows](WINDOWS_E2E_CHECKLIST.md).
+
+## Chế độ sáng tối và giao diện trẻ (25/11/2026)
+
+- Dashboard dùng chế độ màu của hệ điều hành khi chưa có lựa chọn. Nút Chế độ tối lưu lựa chọn riêng trên trình duyệt và áp dụng cho đăng nhập, phụ huynh và trẻ.
+- Child-view có thẻ số liệu và biểu đồ báo cáo, lịch theo ngày, nhật ký so sánh quy tắc trước và sau khi đổi, cùng các thẻ giải thích dữ liệu ghi nhận. Yêu cầu và phản hồi của ba mẹ có mục riêng, truy cập từ thao tác nhanh. Biểu mẫu báo chặn nhầm gửi qua API của hồ sơ trẻ như trước.
+- Thay đổi ở [HTML](../dashboard/index.html), [JavaScript](../dashboard/dashboard.js) và [kiểm thử child-view](../tests/test_dashboard_ui6.py).
+- Pytest đạt 46 ca hồi quy trên Bright. Kiểm tra cú pháp JavaScript và git diff --check đều đạt.
+- Kiểm tra trên Chrome với FastAPI HTTPS và SQLite thử nghiệm. Đã thử chọn chế độ bằng bàn phím, tải lại, chuyển vai trò, gửi báo chặn nhầm, xem lịch sử và phản hồi, đọc lịch, báo cáo và nhật ký. Các mục trẻ được kiểm tra ở cả hai chế độ tại 320, 390, 768, 1024 và 1440 CSS px. Bước nghiệm thu Agent trên máy Windows theo [checklist](WINDOWS_E2E_CHECKLIST.md).
+
+## Thiết kế lại giao diện phụ huynh (25/11/2026)
+
+- Ô Tổng quan giữ thông tin hồ sơ, ngày và trạng thái đồng bộ. Ba lối tắt trong ô được gỡ theo yêu cầu. Thanh điều hướng dùng nền xanh đậm, mỗi màn hình dùng màu nhấn riêng và trạng thái có nhãn đi kèm.
+- Thời gian và Lịch tuần dùng bố cục hạn mức và chú giải ô lịch. Lọc website trình bày danh mục theo thẻ. Báo cáo tách thẻ số liệu, biểu đồ và bảng xếp hạng. Yêu cầu và nhiệm vụ được chia theo tiến độ. Hồ sơ tách thông tin khỏi mức kiểm soát. Nhật ký phân biệt loại thao tác và dữ liệu trước/sau. Bảo mật tách xác thực, thiết bị và thao tác xóa dữ liệu.
+- Thay đổi ở [HTML](../dashboard/index.html), [JavaScript](../dashboard/dashboard.js) và [kiểm thử dashboard](../tests/test_dashboard_shell.py).
+- Pytest đạt 46 ca trên Bright cho dashboard, báo cáo, hồ sơ và bảo mật. Cú pháp JavaScript và git diff --check đều đạt.
+- Kiểm tra Chrome trên máy chủ HTTPS thử nghiệm với 12 màn hình ở 320, 390, 768, 1024 và 1440 CSS px. Đã thử lưu lịch, đặt lịch lọc website, xuất CSV, duyệt yêu cầu, giao và thưởng nhiệm vụ, sửa biệt danh, mở chi tiết nhật ký, gọi xác thực lại để thiết lập TOTP và chuyển sang chế độ xem của trẻ. Bước nghiệm thu Agent trên máy Windows tiếp tục theo [checklist](WINDOWS_E2E_CHECKLIST.md).
+
+## Nhóm ứng dụng và giao diện phụ huynh (25/11/2026)
+
+- Màn hình Ứng dụng hiển thị Học tập và Giải trí với bộ lọc trạng thái và số quy tắc của từng nhóm. Phụ huynh có thể mở mục Quy tắc cũ để chỉnh quy tắc chưa gán nhóm hoặc dùng mã nhóm khác. Màn hình Tổng quan có lối tắt tới ứng dụng, lịch tuần và yêu cầu.
+- Thay đổi nằm trong [HTML](../dashboard/index.html), [JavaScript](../dashboard/dashboard.js) và [kiểm thử UI-3](../tests/test_dashboard_ui3.py).
+- Trên Chrome với FastAPI HTTPS và SQLite thử nghiệm, đã kiểm tra chọn nhóm bằng bàn phím, bộ lọc, tạo quy tắc, chuyển nhóm, focus sau khi lưu và kết quả sau khi tải lại. Hai màn hình không tràn ngang ở 320, 390, 768, 1024 và 1440 CSS px. Đã xem ảnh màn hình Ứng dụng ở 390 và 1440 px.
+- Pytest đạt 67 ca hồi quy giao diện, hạn mức và chính sách trên bản kiểm thử. Chạy lại 18 ca dashboard trên Bright sau khi áp dụng, cả 18 đều đạt. Kiểm tra cú pháp JavaScript và git diff --check đều đạt.
+- Bước tiếp theo trong kế hoạch dự án là nghiệm thu hạn mức với Agent đã ghép đôi trên Windows. [Kế hoạch nghiệm thu](WINDOWS_E2E_CHECKLIST.md)
+
 ## Trình cài đặt và file `.bat` riêng cho máy trẻ (25/11/2026)
 
 - Bổ sung [`install_child_agent.py`](../install_child_agent.py) và [`install_child_agent.bat`](../install_child_agent.bat) để hỗ trợ cài đặt và kiểm tra OpenGuard Kids Agent trên máy của trẻ (Windows 10/11 x64).

@@ -19,12 +19,20 @@ def test_child_dashboard_entry_points(client):
         assert ids["childQuickActions"][1]["role"] == "group"
         assert ids["childQuickActions"][1]["aria-label"] == "Thao tác nhanh"
         assert ids["moreTime"][0] == "button"
-        for action, destination in (("childReportMistake", "childRequestsPanel"), ("childReportShortcut", "reports")):
+        for action, destination in (("childReportMistake", "childRequestsPanel"), ("childReportShortcut", "reports"),
+                                    ("childInboxShortcut", "childResponses")):
             tag, attrs = ids[action]
             assert tag == "a"
             assert attrs["href"] == "#" + destination
             assert destination in ids
-        for field in ("childRequestResult", "falseBlockResult", "childAuditStatus"):
+        assert ids["childResponses"][0] == "section"
+        assert ids["childResponses"][1]["aria-labelledby"] == "childResponsesTitle"
+        assert ids["childRequestsPanel"][1]["aria-labelledby"] == "childRequestsTitle"
+        assert ids["childHistory"][1]["role"] == "list"
+        assert ids["childRuleQuota"][0] == "dl"
+        assert ids["themeToggle"][0] == "button"
+        assert ids["themeToggle"][1]["aria-pressed"] == "false"
+        for field in ("childRequestResult", "falseBlockResult", "childAuditStatus", "childHistoryStatus"):
             assert ids[field][1]["role"] == "status"
 
 

@@ -352,7 +352,7 @@ function renderCategoryStatuses(id, {allowed_categories_today:rows, timezone:zon
     const item = node('li');
     const title = node('p');
     title.className = 'category-name';
-    title.append(node('strong', entry.uses_study ? name + ' (có tiện ích xác nhận)' : name));
+    title.append(node('strong', name));
     if (labels[entry.state]) title.append(badge(labels[entry.state]));
     item.append(featureIcon(icon, 'neutral'), title);
 
@@ -415,13 +415,15 @@ let reportedPolicyVersion = null;
 
 function renderPolicyStatus() {
   const version = policy.version;
-  for (const badge of document.querySelectorAll('[data-policy-version]')) badge.textContent = 'Policy v' + version;
-  $('overviewVersion').textContent = 'Policy v' + version;
+  for (const badge of document.querySelectorAll('[data-policy-version], #overviewVersion')) {
+    badge.textContent = 'Phiên bản chính sách ' + version;
+  }
   const active = reportedDevices?.filter(device => device.status === 'active');
   const behind = active?.filter(device => device.applied_version < version);
   const newer = reportedPolicyVersion > version;
-  const label = newer ? 'Máy chủ đã có v' + reportedPolicyVersion + ' · Tải lại dữ liệu' : !active ? 'Đang kiểm tra đồng bộ' : !active.length ? 'Chưa ghép đôi thiết bị' :
-    behind.length ? behind.length + ' thiết bị chưa áp dụng v' + version : 'Thiết bị đã áp dụng v' + version;
+  const label = newer ? 'Máy chủ đã có phiên bản ' + reportedPolicyVersion + ' · Tải lại dữ liệu' :
+    !active ? 'Đang kiểm tra đồng bộ' : !active.length ? 'Chưa ghép đôi thiết bị' :
+    behind.length ? behind.length + ' thiết bị chưa áp dụng phiên bản ' + version : 'Thiết bị đã áp dụng phiên bản ' + version;
   const tone = newer || behind?.length ? 'warning' : active?.length ? 'success' : 'neutral';
   for (const badge of document.querySelectorAll('[data-policy-sync], #overviewPolicyBadge')) statusText(badge, label, tone);
   const online = active?.filter(device => device.online).length;
@@ -666,7 +668,6 @@ function renderProfile() {
   $('savePreset').disabled = !policy.access?.preset;
   $('auditProfile').textContent = 'Hồ sơ · ' + name + ' · ' + policy.timezone;
   $('profileFacts').replaceWith(factList('profileFacts', [
-    ['Nhóm tuổi trong hồ sơ', profile.dataset.ageBand.replace('-', '–') + ' tuổi'],
     ['Múi giờ hồ sơ', profile.dataset.timezone],
     ['Mức đã áp dụng', presetChoices.find(choice => choice[0] === policy.access?.preset)?.[1] || 'Tùy chỉnh'],
     ['Hạn mức ngày thường', duration(policy.quota.weekday_sec)],
@@ -946,7 +947,7 @@ function activityCard(title, icon, state, status) {
   const body = node('div');
   const header = node('div');
   header.className = 'feature-line';
-  header.append(node('h4', title), badge(status, decisionTone(state)));
+  header.append(node('h3', title), badge(status, decisionTone(state)));
   body.append(header);
   card.append(featureIcon(icon, card.dataset.tone), body);
   return {card, body};
@@ -1359,9 +1360,9 @@ function renderGroupDuration({day, pools}) {
 
 function renderReport(data, childMode, childId) {
   const day = data.today;
-  $('reportZone').textContent = childMode ? 'Múi giờ hồ sơ ' + data.timezone +
-    (data.pause_until ? ' · Đang tạm dừng giới hạn' : '') :
-    civilDate(data.days[0].day) + ' – ' + civilDate(data.days.at(-1).day) + ' · ' + data.timezone;
+  const period = civilDate(data.days[0].day) + ' – ' + civilDate(data.days.at(-1).day);
+  $('reportZone').textContent = childMode ? 'Tuần ' + period + ' · ' + data.timezone +
+    (data.pause_until ? ' · Đang tạm dừng giới hạn' : '') : period + ' · ' + data.timezone;
   $('week').value = data.week;
   const oldest = moveDate(day.day, -90);
   $('week').min = moveDate(oldest, -((new Date(oldest + 'T00:00:00Z').getUTCDay() + 6) % 7));
@@ -1399,7 +1400,7 @@ function renderReport(data, childMode, childId) {
     ]);
     horizontalBars('appRanking', data.top_apps, 'seconds', clockDuration, {icon:'monitor'});
   }
-  $('domainRankingTitle').textContent = childMode ? 'Tên miền trong tuần' : 'Top 10 tên miền trong tuần';
+  $('domainRankingTitle').textContent = childMode ? 'Tên miền máy đã hỏi địa chỉ trong tuần' : 'Top 10 tên miền trong tuần';
   horizontalBars('domainRanking', data.top_domains, 'queries', queries, {icon:'globe'});
   const totalQueries = data.today_categories.reduce((total, row) => total + row.queries, 0);
   horizontalBars('webCategories', data.today_categories, 'queries',
@@ -1459,14 +1460,32 @@ function schedulePeriods(day) {
   return periods;
 }
 
-function ruleSummary(payload) {
-  const slots = payload.schedule.days.map((day, i) =>
-    days[i] + ' · ' + (schedulePeriods(day).join(', ') || 'Ngày nghỉ dùng máy'));
-  const blocks = payload.domain_rules.filter(rule => rule.action === 'block').map(rule =>
-    'Bố mẹ đặt quy tắc chặn ' + rule.domain + (rule.include_subdomains ? ' và các tên miền con.' : '.') +
-    (rule.reason ? ' ' + rule.reason : ''));
-  return ['Ngày thường · ' + duration(payload.quota.weekday_sec),
-    'Cuối tuần · ' + duration(payload.quota.weekend_sec), ...slots, ...blocks];
+function renderChildRules(payload) {
+  $('childRulesStatus').textContent = '';
+  renderStats('childRuleQuota', [
+    ['Ngày thường', childDuration(payload.quota.weekday_sec)],
+    ['Cuối tuần', childDuration(payload.quota.weekend_sec)],
+  ]);
+  $('childRules').replaceChildren(...payload.schedule.days.map((day, index) => {
+    const item = node('li');
+    const periods = schedulePeriods(day);
+    item.append(node('strong', days[index]), node('p', periods.join(', ') || 'Ngày nghỉ dùng máy'));
+    if (index >= 5) item.dataset.weekend = 'true';
+    return item;
+  }));
+  $('childRuleCalendar').hidden = false;
+  const blocked = payload.domain_rules.filter(rule => rule.action === 'block');
+  $('childWebRules').hidden = blocked.length === 0;
+  $('childBlockedSites').replaceChildren(...blocked.map(rule => {
+    const item = node('li');
+    item.className = 'feature-item';
+    const details = node('div');
+    details.append(node('strong', rule.domain));
+    if (rule.include_subdomains) details.append(node('small', 'Áp dụng cả tên miền con.'));
+    if (rule.reason) details.append(node('p', rule.reason));
+    item.append(featureIcon('globe', 'warning'), details);
+    return item;
+  }));
 }
 
 const auditActions = {
@@ -1552,20 +1571,36 @@ function auditEntry(row, childMode) {
   const actor = row.actor === currentActor.user_id ? (childMode ? 'Bố mẹ' : 'Phụ huynh') :
     childMode ? 'Thiết bị của em' : actorDevice ? deviceLabel(actorDevice) :
     row.action === 'agent.request_created' ? 'Người gửi yêu cầu' : 'Agent';
-  box.append(node('summary', auditActions[row.action] + ' · ' + when),
+  const summary = node('summary');
+  const stamp = node('time', when);
+  stamp.dateTime = row.timestamp;
+  const heading = node('span');
+  heading.className = 'audit-entry-heading';
+  heading.append(node('strong', auditActions[row.action]), ' ', stamp);
+  if (childMode) summary.append(featureIcon(row.action.startsWith('policy.') ? 'shield-check' : 'messages-square', 'info'));
+  summary.append(heading);
+  box.dataset.action = row.action;
+  box.append(summary,
     node('p', 'Người thực hiện · ' + actor + ' · Hồ sơ · ' + (childMode ? childProfileName : selectedProfileName())));
   const columns = node('div');
   columns.className = 'audit-values';
-  for (const [label, data] of [[childMode ? 'Trước khi đổi' : 'Giá trị cũ', row.old],
-    [childMode ? 'Sau khi đổi' : 'Giá trị mới', row.new]]) {
+  let before = auditValues(row.action, row.old);
+  let after = auditValues(row.action, row.new);
+  if (childMode && row.action === 'policy.updated') {
+    const beforeSet = new Set(before);
+    const afterSet = new Set(after);
+    before = before.filter(value => !afterSet.has(value));
+    after = after.filter(value => !beforeSet.has(value));
+  }
+  for (const [label, values] of [[childMode ? 'Trước khi đổi' : 'Giá trị cũ', before],
+    [childMode ? 'Sau khi đổi' : 'Giá trị mới', after]]) {
     const column = node('div');
     column.append(node('strong', label));
-    const values = auditValues(row.action, data);
     if (values.length) {
       const items = node('ul');
       items.append(...values.map(value => node('li', value)));
       column.append(items);
-    } else column.append(node('p', 'Chưa có giá trị ghi nhận.'));
+    } else column.append(node('p', childMode ? 'Không có mục cần xem.' : 'Chưa có giá trị ghi nhận.'));
     columns.append(column);
   }
   box.append(columns);
@@ -1586,7 +1621,9 @@ async function showAudit(id, childMode, cursor) {
     const rows = data.items.filter(row => Object.prototype.hasOwnProperty.call(auditActions, row.action));
     if (!cursor) box.replaceChildren();
     box.append(...rows.map(row => auditEntry(row, childMode)));
-    if (!box.childElementCount && !data.next_cursor) box.append(node('p', empty));
+    if (!box.childElementCount && !data.next_cursor) {
+      box.append(node('p', childMode ? 'Chưa có thay đổi nào để xem.' : empty));
+    }
     if (childMode) {
       childAuditCursor = data.next_cursor;
       $('childMoreAudit').hidden = !childAuditCursor;
@@ -1812,7 +1849,12 @@ function renderChildRequests(rows) {
       requestKinds[row.kind]?.[1] || 'messages-square', row.status, requestState(row));
     const when = timestampLabel(row.created_at, childTimeZone);
     body.append(node('small', when));
-    if (row.feedback) body.append(node('p', 'Bố mẹ nhắn em · ' + row.feedback));
+    if (row.feedback) {
+      const reply = node('div');
+      reply.className = 'child-reply';
+      reply.append(node('strong', 'Ba mẹ nhắn em'), node('p', row.feedback));
+      body.append(reply);
+    }
     item.append(card);
     return item;
   });
@@ -1833,7 +1875,10 @@ function renderChildRequests(rows) {
 async function loadChildRequests(id) {
   const sequence = ++childRequestRead;
   const {data} = await api('/children/' + id + '/agent-requests');
-  if (sequence === childRequestRead && id === childScope) renderChildRequests(data.items);
+  if (sequence === childRequestRead && id === childScope) {
+    renderChildRequests(data.items);
+    $('childHistoryStatus').textContent = '';
+  }
 }
 
 async function loadChildOverview(id) {
@@ -1848,7 +1893,7 @@ async function loadChildOverview(id) {
   childTimeZone = profile.data.timezone;
   childProfileName = profile.data.nickname;
   $('childGreeting').textContent = 'Xin chào, ' + childProfileName + ' 👋';
-  list('childRules', ruleSummary(payload), value => value);
+  renderChildRules(payload);
   renderChildOverview(report.data, payload, balance?.data, report.serverTime || new Date());
   if ($('week').value === week) await loadReport(week, !week || week === report.data.week ? report : null);
 }
@@ -1861,12 +1906,13 @@ async function refreshChild(includeAudit = true) {
     $('childApps').replaceChildren();
     clearChildCategories();
     $('childAppNote').textContent = 'Chưa kiểm tra được quy tắc mới nhất.';
+    $('childRulesStatus').textContent = 'Chưa cập nhật được quy tắc. Em có thể bấm Cập nhật để thử lại.';
     $('childNoticePanel').hidden = true;
     if ($('reportData').hidden) featureState('report', 'error', 'Chưa tải được báo cáo. ' + errorText(error));
   });
   await Promise.all([overview, overview.then(() => loadChildRequests(id)).catch(error => {
     if (error.status === 401) throw error;
-    if (!childRequests.length) list('childHistory', [], null, 'Chưa tải được yêu cầu của em.');
+    if (id === childScope) $('childHistoryStatus').textContent = 'Chưa cập nhật được yêu cầu. Em có thể bấm Cập nhật để thử lại.';
   }), includeAudit ? overview.then(() => showAudit(id, true)) : null]);
 }
 
@@ -2216,11 +2262,11 @@ let appDialogOpener;
 let policySaving = false;
 
 function groupLabel(group) {
-  return group === 'education' ? 'Học tập' : group === 'games' ? 'Trò chơi' : group;
+  return group === 'education' ? 'Học tập' : group === 'games' ? 'Giải trí' : group;
 }
 
 function groupBalance(row) {
-  return row?.available == null ? 'Không giới hạn nhóm' : 'Còn có thể cấp ' + clockDuration(row.available);
+  return row?.available == null ? 'Dùng hạn mức chung' : 'Còn có thể cấp ' + clockDuration(row.available);
 }
 
 function renderQuotaPools(pools) {
@@ -2263,7 +2309,6 @@ function renderGroupFields() {
 
 function updateStudyControls() {
   $('studyWindow').hidden = !$('studySeparate').checked;
-  $('education').required = $('studySeparate').checked;
 }
 
 function initializePolicyEditors() {
@@ -2344,7 +2389,7 @@ async function saveEditor(state, update, renderSaved, {refreshData = false, pres
     const draft = preset ? {preset} : policyDraft();
     if (update) update(draft);
     setPolicySaving(true);
-    setPolicyFeedback(state, 'Đang lưu policy…');
+    setPolicyFeedback(state, 'Đang lưu chính sách…');
     for (const rules of [draft.application_rules, draft.domain_rules]) {
       for (const rule of rules || []) delete rule.actor;
     }
@@ -2352,7 +2397,8 @@ async function saveEditor(state, update, renderSaved, {refreshData = false, pres
       'If-Match':etag, 'Idempotency-Key':operation(key, {etag, draft}),
     });
     versionSaved = result.data.version;
-    setPolicyFeedback(state, 'Đã lưu v' + versionSaved + '. Đang tải lại policy…');
+    const savedLabel = 'Đã lưu chính sách phiên bản ' + versionSaved + '.';
+    setPolicyFeedback(state, savedLabel + ' Đang tải lại dữ liệu…');
     const current = await api('/policy/' + childId + '?version=' + versionSaved);
     pending.delete(key);
     if (!isCurrent()) return;
@@ -2361,14 +2407,14 @@ async function saveEditor(state, update, renderSaved, {refreshData = false, pres
     renderSaved();
     renderPolicyStatus();
     renderProfile();
-    setPolicyFeedback(state, 'Đã lưu policy v' + versionSaved + '.');
-    if (state === 'appDialogState') setPolicyFeedback('appSaveState', 'Đã lưu policy v' + versionSaved + '.');
+    setPolicyFeedback(state, savedLabel);
+    if (state === 'appDialogState') setPolicyFeedback('appSaveState', savedLabel);
     const week = $('week').value;
     const currentReport = api('/reports/' + childId);
     await Promise.all([loadReport(week, week ? undefined : currentReport), loadDevices(currentReport),
       showAudit(childId, false), refreshData ? refresh() : null]);
     if (isCurrent() && state !== 'appDialogState') {
-      setPolicyFeedback(state, 'Đã lưu policy v' + versionSaved + '. ' + $('overviewPolicyBadge').textContent + '.');
+      setPolicyFeedback(state, savedLabel + ' ' + $('overviewPolicyBadge').textContent + '.');
     }
   } catch (error) {
     if (!isCurrent()) return;
@@ -2377,9 +2423,9 @@ async function saveEditor(state, update, renderSaved, {refreshData = false, pres
       return;
     }
     const failure = error.status === 412 ?
-      'Policy đã được cập nhật ở nơi khác. Tải lại dữ liệu trước khi lưu.' : errorText(error);
+      'Chính sách đã được cập nhật ở nơi khác. Tải lại dữ liệu trước khi lưu.' : errorText(error);
     const status = versionSaved ?
-      'Máy chủ đã lưu v' + versionSaved + '. Chưa tải lại được dữ liệu. ' + failure : failure;
+      'Máy chủ đã lưu phiên bản ' + versionSaved + '. Chưa tải lại được dữ liệu. ' + failure : failure;
     setPolicyFeedback(state === 'appDialogState' && !$('appDialog').open ? 'appSaveState' : state, status, 'danger');
   } finally {
     setPolicySaving(false);
@@ -2420,10 +2466,16 @@ $('groupQuotaForm').onsubmit = event => {
     const end = $('studyEnd').value;
     let study = null;
     if ($('studySeparate').checked) {
-      if ((start || end) && (!start || !end || Number(start) >= Number(end))) {
-        throw Error('Đặt đủ giờ học từ và đến. Giờ kết thúc phải sau giờ bắt đầu.');
+      const educationLimit = draft.group_budgets.find(row => row.group_id === 'education')?.daily_limit_sec ?? null;
+      if (start || end) {
+        if (!start || !end || Number(start) >= Number(end)) {
+          throw Error('Đặt đủ giờ học từ và đến. Giờ kết thúc phải sau giờ bắt đầu.');
+        }
+        if (educationLimit === null) throw Error('Nhập số phút Học tập để dùng khung giờ học riêng.');
+        study = {start_slot:Number(start), end_slot:Number(end)};
+      } else if (educationLimit !== null) {
+        study = 'shared_schedule';
       }
-      study = start ? {start_slot:Number(start), end_slot:Number(end)} : 'shared_schedule';
     }
     if (study !== null || draft.access) draft.access = {...draft.access, study};
   }, () => {
@@ -2583,78 +2635,114 @@ function ruleIcon(group) {
   return tile;
 }
 
+function activeAppGroup() {
+  return $('appGroupPicker').querySelector('input:checked').value;
+}
+
 function renderApps() {
   const filter = $('appListFilter').value;
-  const rules = policy.application_rules.filter(rule => !filter || rule.action === filter);
-  $('appEmpty').hidden = rules.length > 0;
-  $('appEmpty').textContent = filter ? 'Danh sách này chưa có quy tắc.' : 'Chưa có quy tắc riêng cho ứng dụng.';
-  $('apps').replaceChildren(...rules.map(rule => {
-    const item = node('li');
-    item.className = 'rule-row';
-    const identity = node('div');
-    identity.className = 'rule-identity';
-    const info = node('div');
-    info.append(node('strong', rule.name));
-    if (rule.sha256) info.append(node('code', 'SHA-256 ' + rule.sha256.slice(0, 8) + '…' + rule.sha256.slice(-6)));
-    identity.append(ruleIcon(rule.group_id), info);
+  const group = activeAppGroup();
+  const rules = policy.application_rules;
+  const matchesAction = rule => !filter || rule.action === filter;
+  const visible = rules.filter(rule => rule.group_id === group && matchesAction(rule));
+  for (const id of quotaGroups) {
+    $(id + 'AppCount').textContent = rules.filter(rule => rule.group_id === id).length + ' quy tắc';
+  }
+  $('addApp').textContent = 'Thêm quy tắc ' + groupLabel(group);
+  $('appEmpty').hidden = visible.length !== 0;
+  $('appEmpty').textContent = filter
+    ? 'Không có quy tắc khớp bộ lọc trong nhóm ' + groupLabel(group) + '.'
+    : 'Nhóm ' + groupLabel(group) + ' chưa có quy tắc.';
+  $('apps').setAttribute('aria-label', 'Quy tắc nhóm ' + groupLabel(group));
+  $('apps').replaceChildren(...visible.map(renderAppRule));
 
-    const details = node('div');
-    const badge = node('span');
-    badge.className = 'status-badge';
-    statusText(badge, actionName(rule.action), rule.action === 'allow' ? 'success' : 'danger');
-    const group = rule.group_id ? groupLabel(rule.group_id) : 'Không có nhóm';
-    const limit = policy.group_budgets.find(row => row.group_id === rule.group_id)?.daily_limit_sec;
-    const schedule = node('div', group + ' · ');
-    schedule.className = 'rule-detail';
-    if (rule.action === 'block') schedule.append('Bị chặn cả ngày');
-    else {
-      const link = node('a', 'Theo lịch chung của hồ sơ');
-      link.href = '#schedulePanel';
-      schedule.append(link);
+  const legacy = rules.filter(rule => !quotaGroups.includes(rule.group_id));
+  const visibleLegacy = legacy.filter(matchesAction);
+  $('legacyAppRules').hidden = legacy.length === 0;
+  $('legacyAppTitle').textContent = 'Quy tắc cũ (' + legacy.length + ')';
+  $('legacyAppEmpty').hidden = visibleLegacy.length !== 0;
+  $('legacyApps').replaceChildren(...visibleLegacy.map(renderAppRule));
+}
+
+function focusAppRule(id) {
+  const row = $('appRulesEdit').querySelector('[data-rule-id="' + CSS.escape(id) + '"]');
+  if (row && $('legacyApps').contains(row)) $('legacyAppRules').open = true;
+  (row?.querySelector('button') || $('addApp')).focus();
+}
+
+function renderAppRule(rule) {
+  const item = node('li');
+  item.className = 'rule-row';
+  const identity = node('div');
+  identity.className = 'rule-identity';
+  const info = node('div');
+  info.append(node('strong', rule.name));
+  if (rule.sha256) info.append(node('code', 'SHA-256 ' + rule.sha256.slice(0, 8) + '…' + rule.sha256.slice(-6)));
+  identity.append(ruleIcon(rule.group_id), info);
+
+  const details = node('div');
+  const badge = node('span');
+  badge.className = 'status-badge';
+  statusText(badge, actionName(rule.action), rule.action === 'allow' ? 'success' : 'danger');
+  const limit = policy.group_budgets.find(row => row.group_id === rule.group_id)?.daily_limit_sec;
+  const schedule = node('div');
+  schedule.className = 'rule-detail';
+  if (rule.action === 'block') schedule.append('Bị chặn cả ngày');
+  else {
+    const link = node('a', 'Theo lịch chung của hồ sơ');
+    link.href = '#schedulePanel';
+    schedule.append(link);
+  }
+  const quota = node('div', limit == null ? 'Chỉ áp dụng hạn mức chung' : 'Hạn mức nhóm ' + clockDuration(limit) + '/ngày');
+  quota.className = 'rule-detail';
+  details.append(badge);
+  if (!quotaGroups.includes(rule.group_id)) {
+    const legacyGroup = node('div', rule.group_id ? groupLabel(rule.group_id) : 'Chưa gán nhóm');
+    legacyGroup.className = 'rule-detail';
+    details.append(legacyGroup);
+  }
+  details.append(schedule);
+  details.append(quota);
+  if (rule.reason) details.append(node('small', rule.reason));
+
+  const actions = node('div');
+  actions.className = 'rule-actions';
+  const target = rule.action === 'allow' ? 'block' : 'allow';
+  const toggle = button(actionName(target), () => {
+    return saveEditor('appSaveState', draft => {
+      draft.application_rules.find(row => row.id === rule.id).action = target;
+    }, renderApps).then(() => focusAppRule(rule.id));
+  });
+  toggle.setAttribute('aria-label', actionName(target) + ' ' + rule.name);
+  const edit = button('Sửa', () => openAppDialog(rule, edit));
+  edit.setAttribute('aria-label', 'Sửa ' + rule.name);
+  const remove = button('Xóa', async () => {
+    if (await confirmAction('Xóa quy tắc ứng dụng?', 'Xóa quy tắc của ' + rule.name + '.', 'Xóa quy tắc', true)) {
+      await saveEditor('appSaveState', draft => {
+        draft.application_rules = draft.application_rules.filter(row => row.id !== rule.id);
+      }, renderApps);
+      $('addApp').focus();
     }
-    const quota = node('div', limit == null ? 'Chỉ áp dụng hạn mức chung' : 'Hạn mức nhóm ' + clockDuration(limit) + '/ngày');
-    quota.className = 'rule-detail';
-    details.append(badge, schedule);
-    details.append(quota);
-    if (rule.reason) details.append(node('small', rule.reason));
-
-    const actions = node('div');
-    actions.className = 'rule-actions';
-    const target = rule.action === 'allow' ? 'block' : 'allow';
-    const toggle = button(actionName(target), () => {
-      return saveEditor('appSaveState', draft => {
-        draft.application_rules.find(row => row.id === rule.id).action = target;
-      }, renderApps).then(() => {
-        const row = $('apps').querySelector('[data-rule-id="' + rule.id + '"]');
-        (row?.querySelector('button') || $('addApp')).focus();
-      });
-    });
-    toggle.setAttribute('aria-label', actionName(target) + ' ' + rule.name);
-    const edit = button('Sửa', () => openAppDialog(rule, edit));
-    edit.setAttribute('aria-label', 'Sửa ' + rule.name);
-    const remove = button('Xóa', async () => {
-      if (await confirmAction('Xóa quy tắc ứng dụng?', 'Xóa quy tắc của ' + rule.name + '.', 'Xóa quy tắc', true)) {
-        await saveEditor('appSaveState', draft => {
-          draft.application_rules = draft.application_rules.filter(row => row.id !== rule.id);
-        }, renderApps);
-        $('addApp').focus();
-      }
-    });
-    remove.setAttribute('aria-label', 'Xóa ' + rule.name);
-    actions.append(toggle, edit, remove);
-    item.dataset.ruleId = rule.id;
-    item.append(identity, details, actions);
-    return item;
-  }));
+  });
+  remove.setAttribute('aria-label', 'Xóa ' + rule.name);
+  actions.append(toggle, edit, remove);
+  item.dataset.ruleId = rule.id;
+  item.append(identity, details, actions);
+  return item;
 }
 
 function openAppDialog(rule, opener) {
   appEditingId = rule?.id || crypto.randomUUID();
   appDialogOpener = opener;
   $('appDialogTitle').textContent = rule ? 'Chỉnh quy tắc ứng dụng' : 'Thêm quy tắc ứng dụng';
-  const groups = new Set([...quotaGroups, ...policy.group_budgets.map(row => row.group_id), rule?.group_id].filter(Boolean));
-  $('appGroup').replaceChildren(...options([['', 'Không có nhóm'], ...[...groups].map(group => [group, groupLabel(group)])]));
-  $('appGroup').value = rule?.group_id || '';
+  const groups = quotaGroups.map(group => [group, groupLabel(group)]);
+  const selectedGroup = rule ? rule.group_id || '' : activeAppGroup();
+  if (rule && !quotaGroups.includes(selectedGroup)) {
+    groups.push([selectedGroup, selectedGroup ? 'Nhóm cũ · ' + groupLabel(selectedGroup) : 'Chưa gán nhóm']);
+  }
+  $('appGroup').replaceChildren(...options(groups));
+  $('appGroup').required = selectedGroup !== '';
+  $('appGroup').value = selectedGroup;
   $('appName').value = rule?.name || '';
   $('appHash').value = rule?.sha256 || '';
   $('appReason').value = rule?.reason || '';
@@ -2664,6 +2752,7 @@ function openAppDialog(rule, opener) {
   $('appDialog').showModal();
 }
 
+$('appGroupPicker').onchange = renderApps;
 $('appListFilter').onchange = renderApps;
 $('addApp').onclick = () => openAppDialog(null, $('addApp'));
 $('cancelApp').onclick = () => $('appDialog').close();
@@ -2694,12 +2783,12 @@ $('appForm').onsubmit = event => {
     $('appDialog').close();
     const filter = $('appListFilter');
     if (filter.value && filter.value !== rule.action) filter.value = rule.action;
+    if (quotaGroups.includes(rule.group_id)) {
+      $('appGroupPicker').querySelector('input[value="' + rule.group_id + '"]').checked = true;
+    }
     renderApps();
   }).then(() => {
-    if (!$('appDialog').open) {
-      const row = $('apps').querySelector('[data-rule-id="' + rule.id + '"]');
-      (row?.querySelector('button') || $('addApp')).focus();
-    }
+    if (!$('appDialog').open) focusAppRule(rule.id);
   });
 };
 
@@ -2745,6 +2834,7 @@ for (const id of ['newPresetOptions', 'editPresetOptions']) {
   $(id).append(...presetChoices.map(([value, title, age, description]) => {
     const label = node('label');
     label.className = 'preset-option';
+    label.dataset.preset = value;
     const choice = node('input');
     choice.type = 'radio';
     choice.name = id;
