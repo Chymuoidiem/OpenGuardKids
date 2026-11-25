@@ -151,6 +151,7 @@ class Agent:
         self.state = self.store.read()
         self.boot = str(uuid4())
         self.sequence = 0
+        self.last_heartbeat_state = None
         self.anchor = None
         self.server_floor = 0
         self.access_deadline = 0
@@ -380,9 +381,12 @@ class Agent:
         data = {"device_id": credentials["device_id"], "nonce": nonce}
         if heartbeat:
             self.sequence += 1
+            sent_state = self.publish()
             data.update(boot_id=self.boot, sequence=self.sequence, policy_version=self.state.get("highest_version", 0),
-                        agent_state=self.publish(), tray_present=self.bridge.presence()[0],
+                        agent_state=sent_state, tray_present=self.bridge.presence()[0],
                         queued_events=self.store.count())
+        else:
+            sent_state = None
         started = self.clock()
         response = Control.model_validate(self._api("POST", "/heartbeat" if heartbeat else "/agent/control", data))
         if (response.nonce != nonce or str(response.device_id) != credentials["device_id"]
@@ -421,6 +425,8 @@ class Agent:
                 self.fetch_policy()
             self._tick_lock()
             self._ack_policy()
+        if heartbeat:
+            self.last_heartbeat_state = sent_state
 
     def _command(self, command):
         command_id = str(command.id)
@@ -938,7 +944,11 @@ class Agent:
                 try:
                     if current >= heartbeat_due:
                         self._controls(heartbeat=True)
-                        heartbeat_due = current + HEARTBEAT_SECONDS
+                        next_state = self.publish()
+                        if self.last_heartbeat_state in ("fail_open", "waiting_policy") and next_state in ("active", "locked"):
+                            heartbeat_due = 0
+                        else:
+                            heartbeat_due = current + HEARTBEAT_SECONDS
                         poll_due = current + (25 if self.ws_ready.is_set() else POLL_SECONDS)
                     elif current >= poll_due or self.changed.is_set():
                         self.changed.clear()
