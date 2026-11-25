@@ -3,9 +3,13 @@ import ast
 import datetime as dt
 import json
 from pathlib import Path
+import site
+import socket
 import ssl
 import subprocess
 import sys
+import time
+from uuid import uuid4
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -16,7 +20,7 @@ import trustme
 
 import install_child_agent as installer
 from agent.transport import spki_pin
-from conftest import ROOT
+from conftest import API, ROOT, child, create_code, expect, mutation, parent
 from test_windows_agent import tls_server
 
 
@@ -316,4 +320,260 @@ def test_cli_main_subcommands_and_gui_smoke(app, tmp_path, monkeypatch, capsys):
         if "no display" in str(exc).lower():
             pytest.skip(f"Tk display unavailable: {exc}")
         raise
+
+
+def test_two_machines_export_pair_and_sync_without_host_changes(app, client, tmp_path):
+    """Simulate 1 server + 2 separate child machines running solely from exported bundles in tmp_path."""
+    app.state.clock = time.time
+    parent(client)
+    kid = child(client, "Bé An")
+    code1 = create_code(client, kid["id"])
+    code2 = create_code(client, kid["id"])
+
+    server_dir = tmp_path / "server_machine"
+    server_dir.mkdir()
+    site_dir = next(p for p in site.getsitepackages() if Path(p).name == "site-packages")
+
+    child_worker = tmp_path / "run_isolated_child.py"
+    child_worker.write_text(
+        """
+import json, site, sys
+from pathlib import Path
+from threading import Event
+
+bundle = Path(sys.argv[1]).resolve()
+data_dir = Path(sys.argv[2]).resolve()
+code = sys.argv[3]
+site_pkg = sys.argv[4]
+
+site.addsitedir(site_pkg)
+sys.path = [str(bundle), *[p for p in sys.path if Path(p).resolve() != bundle]]
+
+import install_child_agent as inst
+import agent.runtime as rt
+from agent.runtime import Agent, TrayBridge
+from agent.storage import DPAPI, Store
+from agent.transport import Transport
+
+# Verify code is imported strictly from the exported child bundle, not repo root.
+assert Path(inst.__file__).resolve().is_relative_to(bundle)
+assert Path(rt.__file__).resolve().is_relative_to(bundle)
+
+defaults = inst.detect_local_defaults(bundle)
+chk = inst.check_server_connection(defaults["origin"], defaults["pins"], Path(defaults["ca_pem"]))
+assert chk["ok"] and chk["status"] == 200, chk
+
+class MemProtector:
+    def protect(self, raw): return raw
+    def unprotect(self, raw): return raw
+
+protector = DPAPI() if sys.platform == "win32" else MemProtector()
+store = Store(data_dir, protector)
+bridge = TrayBridge()
+bridge.attach(1)
+bridge.receive(1, {"op": "pulse"})
+transport = Transport(defaults["origin"], defaults["pins"], Path(defaults["ca_pem"]))
+agent = Agent(store, transport, bridge, Event())
+agent.enroll(code)
+bridge.receive(1, {"op": "pulse"})
+agent._controls(heartbeat=True)
+assert agent.policy["version"] == 1
+print(json.dumps({
+    "device_id": agent.credentials["device_id"],
+    "child_id": agent.credentials["child_id"],
+    "policy_version": agent.policy["version"],
+}))
+""".strip(),
+        encoding="utf-8",
+    )
+
+    with tls_server(app, server_dir) as (origin, pin, ca_path):
+        leaf_path = server_dir / "leaf.pem"
+        bundle1 = tmp_path / "child_machine_1"
+        bundle2 = tmp_path / "child_machine_2"
+        for dest in (bundle1, bundle2):
+            installer.export_child_bundle(dest, origin=origin, ca_pem=ca_path, cert_pem=leaf_path, source_root=ROOT)
+
+        results = []
+        for idx, (bundle, code) in enumerate(((bundle1, code1), (bundle2, code2)), start=1):
+            data_dir = tmp_path / f"child_data_{idx}"
+            data_dir.mkdir()
+            proc = subprocess.run(
+                [sys.executable, "-I", "-S", str(child_worker), str(bundle), str(data_dir), code, site_dir],
+                cwd=str(bundle),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            assert proc.returncode == 0, proc.stdout + "\n" + proc.stderr
+            results.append(json.loads(proc.stdout.strip().splitlines()[-1]))
+
+        dev1, dev2 = results[0]["device_id"], results[1]["device_id"]
+        assert dev1 != dev2
+        assert results[0]["child_id"] == results[1]["child_id"] == kid["id"]
+
+        # Reusing an already consumed pairing code on another installation must fail.
+        bundle3 = tmp_path / "child_machine_reuse"
+        installer.export_child_bundle(bundle3, origin=origin, ca_pem=ca_path, cert_pem=leaf_path, source_root=ROOT)
+        data3 = tmp_path / "child_data_3"
+        data3.mkdir()
+        reuse = subprocess.run(
+            [sys.executable, "-I", "-S", str(child_worker), str(bundle3), str(data3), code1, site_dir],
+            cwd=str(bundle3),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert reuse.returncode != 0
+
+        # Parent server sees both paired child devices under the child profile.
+        listed = expect(client.get(f"{API}/devices?child_id={kid['id']}"), 200)["items"]
+        assert {item["id"] for item in listed} == {dev1, dev2}
+        assert all(item["status"] == "active" for item in listed)
+
+        # Grant +15 min on device 1 and verify shared child quota & device 2 receives it.
+        cmd_body = {"operation_id": str(uuid4()), "device_id": dev1, "kind": "add_15_minutes"}
+        expect(mutation(client, "POST", "/commands", cmd_body), 201)
+
+        # Run a second isolated check on device 1 & device 2 to verify command delivery and shared quota.
+        verify_script = tmp_path / "verify_sync.py"
+        verify_script.write_text(
+            """
+import json, site, sys
+from pathlib import Path
+from threading import Event
+
+bundle = Path(sys.argv[1]).resolve()
+data_dir = Path(sys.argv[2]).resolve()
+site_pkg = sys.argv[3]
+site.addsitedir(site_pkg)
+sys.path = [str(bundle), *[p for p in sys.path if Path(p).resolve() != bundle]]
+
+import install_child_agent as inst
+from agent.runtime import Agent, TrayBridge
+from agent.storage import DPAPI, Store
+from agent.transport import Transport
+
+defaults = inst.detect_local_defaults(bundle)
+class MemProtector:
+    def protect(self, raw): return raw
+    def unprotect(self, raw): return raw
+protector = DPAPI() if sys.platform == "win32" else MemProtector()
+store = Store(data_dir, protector)
+bridge = TrayBridge()
+bridge.attach(1)
+bridge.receive(1, {"op": "pulse"})
+transport = Transport(defaults["origin"], defaults["pins"], Path(defaults["ca_pem"]))
+agent = Agent(store, transport, bridge, Event())
+agent._controls(heartbeat=True)
+agent._send_pending()
+transparency = agent._api("GET", f"/children/{agent.credentials['child_id']}/transparency")
+print(json.dumps({"bonus_seconds_today": transparency["bonus_seconds_today"], "last_credit": agent.last_credit}))
+""".strip(),
+            encoding="utf-8",
+        )
+        p1 = subprocess.run(
+            [sys.executable, "-I", "-S", str(verify_script), str(bundle1), str(tmp_path / "child_data_1"), site_dir],
+            cwd=str(bundle1), capture_output=True, text=True, timeout=30,
+        )
+        assert p1.returncode == 0, p1.stdout + "\n" + p1.stderr
+        assert json.loads(p1.stdout.strip().splitlines()[-1]) == {"bonus_seconds_today": 900, "last_credit": 900}
+
+        p2 = subprocess.run(
+            [sys.executable, "-I", "-S", str(verify_script), str(bundle2), str(tmp_path / "child_data_2"), site_dir],
+            cwd=str(bundle2), capture_output=True, text=True, timeout=30,
+        )
+        assert p2.returncode == 0, p2.stdout + "\n" + p2.stderr
+        assert json.loads(p2.stdout.strip().splitlines()[-1])["bonus_seconds_today"] == 900
+
+        assert expect(client.get(f"{API}/commands/{cmd_body['operation_id']}"), 200)["status"] == "applied"
+
+
+def test_lan_server_prep_multi_san_reuse_and_bundle_tls(app, tmp_path):
+    import uvicorn
+    from threading import Thread
+    import run_lan_server as lan
+    from server.app.serve import tls_config
+
+    assert lan.build_lan_origin("192.168.1.50", 8443) == "https://192.168.1.50:8443"
+    assert lan.build_lan_origin("OGK-Lab.Local", 443) == "https://ogk-lab.local"
+    for bad in ("", "https://192.168.1.50", "192.168.1.50:8443", "0.0.0.0"):
+        with pytest.raises(ValueError):
+            lan.normalize_public_host(bad)
+
+    srv_root = tmp_path / "srv"
+    pkg_dir = tmp_path / "child_pkg"
+    first = lan.prepare_lan_environment("192.168.1.50", port=8443, root=srv_root, export_dir=pkg_dir)
+    assert first["reused_cert"] is False
+    assert first["origin"] == "https://192.168.1.50:8443"
+    assert {"localhost", "127.0.0.1", "192.168.1.50"} <= set(first["sans"])
+    assert not (pkg_dir / "lan.key").exists()
+
+    # Same host must reuse existing cert & preserve the SPKI pin.
+    second = lan.prepare_lan_environment("192.168.1.50", port=8443, root=srv_root, export_dir=pkg_dir)
+    assert second["reused_cert"] is True
+    assert second["pin"] == first["pin"]
+
+    # Changed host must reissue cert covering the new SAN and refresh child-setup.json.
+    third = lan.prepare_lan_environment("ogk-lab.local", port=8443, root=srv_root, export_dir=pkg_dir)
+    assert third["reused_cert"] is False
+    assert third["origin"] == "https://ogk-lab.local:8443"
+    assert {"localhost", "127.0.0.1", "ogk-lab.local"} <= set(third["sans"])
+
+    setup_json = json.loads((pkg_dir / "child-setup.json").read_text(encoding="utf-8"))
+    assert setup_json["origin"] == "https://ogk-lab.local:8443"
+    assert setup_json["pins"] == [third["pin"]]
+
+    # Multi-SAN cert issued by prepare_lan_environment works for both 127.0.0.1 and localhost over real TLS.
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        _, port = listener.getsockname()
+        server = uvicorn.Server(tls_config(app, "127.0.0.1", port, Path(third["cert_path"]), Path(third["key_path"])))
+        worker = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        worker.start()
+        try:
+            deadline = time.monotonic() + 8
+            while not server.started and worker.is_alive() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert server.started
+            ca_bundle = pkg_dir / "lab-ca.pem"
+            for host in ("127.0.0.1", "localhost"):
+                res = installer.check_server_connection(f"https://{host}:{port}", [third["pin"]], ca_bundle)
+                assert res["ok"] is True and res["status"] == 200, res
+        finally:
+            server.should_exit = True
+            worker.join(timeout=8)
+            assert not worker.is_alive()
+
+    for item in lan.detect_local_ipv4_candidates():
+        assert not item["ip"].startswith(("127.", "169.254."))
+    assert lan._is_virtual_or_vpn("Radmin VPN", "26.96.172.216") is True
+    assert lan._is_virtual_or_vpn("Wi-Fi", "192.168.1.15") is False
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows launcher and PowerShell syntax check")
+def test_lan_launcher_bat_and_run_app_ps1_syntax():
+    proc = subprocess.run(
+        ["cmd.exe", "/c", str(ROOT / "run_lan_server.bat"), "--help"],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=20,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "--prepare-only" in proc.stdout
+
+    ps_check = (
+        "$errors = $null; $tokens = $null; "
+        f"[System.Management.Automation.Language.Parser]::ParseFile({installer.quote_ps_literal(ROOT / 'run_app.ps1')}, [ref]$tokens, [ref]$errors) | Out-Null; "
+        "if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }"
+    )
+    code, out = installer.run_ps_encoded(ps_check, cwd=ROOT)
+    assert code == 0, out
+
+
 
