@@ -390,3 +390,9 @@ Chrome trên HTTPS loopback kiểm tra 12 mục phụ huynh, menu tài khoản v
 Giao diện trẻ có lời chào và đồng hồ thời gian nổi bật, ba thao tác nhanh phân biệt bằng tím, vàng và xanh dương, hai nhóm website phân biệt bằng biểu tượng, nhãn và màu nền. Báo cáo, quy tắc và quyền riêng tư dùng cùng kiểu thẻ. Ở màn hình hẹp, các thao tác xếp dọc và nút cập nhật dùng biểu tượng có tên trợ năng. [Dashboard](../dashboard/index.html) · [Kiểm thử giao diện trẻ](../tests/test_dashboard_ui6.py)
 
 Chrome trên HTTPS loopback với hồ sơ demo kiểm tra bố cục ở 320, 390, 768, 1024 và 1440 px. Đã thử gửi xin thêm giờ và báo chặn nhầm tới API, mở báo cáo và quyền riêng tư, điều hướng bằng bàn phím, chế độ màu tương phản và mất kết nối rồi tải lại.
+
+## Tích hợp server LAN/VM với giao diện trẻ (2026-11-25)
+
+Tích hợp trình khởi chạy LAN, tham số PowerShell, tài liệu và kiểm thử từ nhánh Adding-Lan-Conection-Suport vào bản có giao diện trẻ 7485280. Chế độ LAN hỗ trợ HTTPS IPv4/IPv6, gói cài đặt cho máy trẻ cùng SPKI pin, cơ sở dữ liệu và mật khẩu demo riêng. [Hướng dẫn LAN](../README.md#chạy-server-cho-máy-ảo-hoặc-máy-trẻ-trong-mạng-lanlab)
+
+Kiểm thử trên Windows với HTTPS loopback đã xác minh chứng chỉ đa SAN, xuất gói cài đặt, ghép đôi hai client mô phỏng, đồng bộ hạn mức và hành vi hiện tại của giao diện trẻ. Kết nối từ máy trẻ qua mạng LAN vật lý vẫn chờ thử với hai thiết bị.

@@ -25,7 +25,8 @@ Nếu đã tải ZIP, giải nén và mở thư mục chứa `pyproject.toml` v�
 | Tệp | Chức năng |
 |---|---|
 | [`run_app.bat`](run_app.bat) | Nhấp đúp để chạy `run_app.ps1` và mở dashboard. |
-| [`run_app.ps1`](run_app.ps1) | Đồng bộ thư viện, chuẩn bị khóa và chứng chỉ HTTPS lab, cập nhật SQLite, tạo dữ liệu demo và chạy server. |
+| [`run_app.ps1`](run_app.ps1) | Đồng bộ thư viện, chuẩn bị khóa và chứng chỉ HTTPS lab, cập nhật SQLite, tạo dữ liệu demo và chạy server (hỗ trợ tham số LAN). |
+| [`run_lan_server.bat`](run_lan_server.bat) | Nhấp đúp trên máy chủ để chọn IP LAN/VM, tạo chứng chỉ đa SAN (`lan-*.pem`), xuất sẵn gói cài máy trẻ và chạy server HTTPS cho máy khác trong LAN/VM. |
 | [`install_child_agent.bat`](install_child_agent.bat) | Nhấp đúp trên máy trẻ để mở [`install_child_agent.py`](install_child_agent.py) cài đặt Agent, kiểm tra kết nối hoặc xuất gói cài sạch. |
 | [`run_python_test.bat`](run_python_test.bat) | Nhấp đúp để mở menu Python. Ưu tiên trình thông dịch trong `.venv`. |
 | [`run_openguardkids.py`](run_openguardkids.py) | Menu để mở dashboard, chạy pytest hoặc chạy test rồi mở dashboard. |
@@ -125,17 +126,21 @@ uv run --locked --no-install-project python -m pytest -q tests/test_task6.py::te
 
 Lần kiểm tra đầy đủ gần nhất trên Windows đạt **176 ca** trong khoảng 5 phút 47 giây. [Tiến độ](docs/PROGRESS.md#sửa-cổng-dns-thử-nghiệm-của-m4-2026-11-23) · [Kế hoạch kiểm thử](docs/TEST_PLAN.md)
 
-## Chạy server cho máy ảo trong mạng lab
+## Chạy server cho máy ảo hoặc máy trẻ trong mạng LAN/lab
 
-Mặc định server chỉ nghe `127.0.0.1`. Để agent trong VM kết nối, tạo chứng chỉ có SAN đúng tên máy/IP mà VM dùng, đặt `OGK_ORIGIN` khớp tên đó và chạy:
+Mặc định `run_app.bat` chỉ nghe `127.0.0.1` (`https://localhost:8443`). Để máy trẻ hoặc VM kết nối từ máy khác:
+
+- **Cách nhanh:** nhấp đúp **[`run_lan_server.bat`](run_lan_server.bat)** (hoặc chạy `run_lan_server.py`) trên máy chủ, chọn IP LAN/VM hiển thị sẵn (ví dụ `192.168.x.x` hoặc tên `ogk-lab.local`). Chương trình tự tạo/kiểm tra chứng chỉ đa SAN (`lan-ca.pem`, `lan-cert.pem`, `lan.key`), tự cập nhật thư mục gói cài sạch `OpenGuardKids-ChildInstaller` với sẵn `origin`, `SPKI pin` và `lab-ca.pem`, rồi khởi động server trên IPv4 hoặc IPv6 theo địa chỉ đã chọn và mở dashboard đúng địa chỉ đó.
+- **Tài khoản LAN.** Chế độ LAN dùng `lan.sqlite3` và `lan-master.key` riêng. Lần đầu chạy, cửa sổ in mật khẩu mới cho `demo.parent`. Lưu mật khẩu đó để đăng nhập các lần sau. Có thể đặt `OGK_DEMO_PASSWORD` với mật khẩu riêng trước lần chạy đầu tiên.
+- **Cách thủ công:** tạo chứng chỉ có SAN đúng tên máy/IP mà VM/máy trẻ dùng, chạy migration/seed với `OGK_ORIGIN='https://localhost:8443'`, sau đó đổi `OGK_ORIGIN` khớp tên LAN và chạy:
 
 ```powershell
-uv run --locked --no-install-project python -c "import trustme; ca=trustme.CA(); leaf=ca.issue_cert('ogk-lab.local'); ca.cert_pem.write_to_path('lab-ca.pem'); leaf.cert_chain_pems[0].write_to_path('lab-cert.pem'); leaf.private_key_pem.write_to_path('lab.key')"
+uv run --locked --no-install-project python -c "import trustme; ca=trustme.CA(); leaf=ca.issue_cert('localhost', '127.0.0.1', 'ogk-lab.local'); ca.cert_pem.write_to_path('lab-ca.pem'); leaf.cert_chain_pems[0].write_to_path('lab-cert.pem'); leaf.private_key_pem.write_to_path('lab.key')"
 $env:OGK_ORIGIN = 'https://ogk-lab.local:8443'
 uv run --locked --no-install-project python -m server.app.serve --host 0.0.0.0 --cert lab-cert.pem --key lab.key
 ```
 
-Chỉ mở cổng 8443 trong mạng lab. Không đưa `lab.key` hoặc `demo-master.key` ra khỏi máy chủ.
+Chỉ mở cổng 8443 trong mạng LAN/lab (trình khởi chạy **không** tự sửa Windows Firewall). Không đưa `lab.key`, `lan.key`, `demo-master.key` hoặc `lan-master.key` ra khỏi máy chủ.
 
 ## Windows Agent (trong VM được ủy quyền)
 
