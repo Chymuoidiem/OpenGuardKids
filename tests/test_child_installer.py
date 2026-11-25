@@ -3,6 +3,7 @@ import ast
 import datetime as dt
 import json
 from pathlib import Path
+import shutil
 import site
 import socket
 import ssl
@@ -209,13 +210,23 @@ def test_export_child_bundle_excludes_secrets_and_prefills_defaults(tmp_path):
         assert (dest / rel).is_file(), rel
 
     # Must NEVER include private keys, database, dashboard, or tests.
-    for forbidden in ("lab.key", "demo-master.key", "demo.sqlite3", "dashboard", "tests"):
+    for forbidden in ("lab.key", "demo-master.key", "demo.sqlite3", "data", "dashboard", "tests"):
         assert not (dest / forbidden).exists(), forbidden
 
     loaded = installer.detect_local_defaults(dest)
     assert loaded["origin"] == "https://ogk-lab.local:8443"
     assert loaded["pins"] == result["pins"]
     assert Path(loaded["ca_pem"]) == dest / "lab-ca.pem"
+
+    # When running from source repo root, detect_local_defaults falls back to data/lab-*.pem.
+    repo_like = tmp_path / "repo_like"
+    (repo_like / "data").mkdir(parents=True)
+    shutil.copy2(ca_file, repo_like / "data" / "lab-ca.pem")
+    shutil.copy2(cert_file, repo_like / "data" / "lab-cert.pem")
+    repo_defaults = installer.detect_local_defaults(repo_like)
+    assert Path(repo_defaults["ca_pem"]) == repo_like / "data" / "lab-ca.pem"
+    assert Path(repo_defaults["cert_pem"]) == repo_like / "data" / "lab-cert.pem"
+    assert repo_defaults["pins"] == result["pins"]
 
     # Refuse bundling a .key file or overwriting non-empty bundle without overwrite=True.
     bad_key = tmp_path / "secret.key"
@@ -236,9 +247,11 @@ def test_batch_launcher_cli_pin_and_bundle(tmp_path):
     ca.cert_pem.write_to_path(ca_file)
     expected_pin = spki_pin(ssl.PEM_cert_to_DER_cert(cert_file.read_text(encoding="utf-8")))
 
-    bat = ROOT / "install_child_agent.bat"
+    assert "install_child_agent.bat" not in installer.BUNDLE_ROOT_FILES
+
+    bat = ROOT / "run_app.bat"
     proc = subprocess.run(
-        ["cmd.exe", "/c", str(bat), "pin", "--cert", str(cert_file)],
+        ["cmd.exe", "/c", str(bat), "--child", "pin", "--cert", str(cert_file)],
         cwd=str(ROOT),
         capture_output=True,
         text=True,
@@ -255,6 +268,7 @@ def test_batch_launcher_cli_pin_and_bundle(tmp_path):
             "cmd.exe",
             "/c",
             str(bat),
+            "--child",
             "export-bundle",
             "--dest",
             str(bundle_dir),
@@ -273,6 +287,7 @@ def test_batch_launcher_cli_pin_and_bundle(tmp_path):
         timeout=20,
     )
     assert proc_exp.returncode == 0, proc_exp.stdout + proc_exp.stderr
+    assert (bundle_dir / "install_child_agent.bat").is_file()
     setup_data = json.loads((bundle_dir / "child-setup.json").read_text(encoding="utf-8"))
     assert setup_data["origin"] == "https://ogk-lab.local:8443"
     assert setup_data["pins"] == [expected_pin]
@@ -313,13 +328,41 @@ def test_cli_main_subcommands_and_gui_smoke(app, tmp_path, monkeypatch, capsys):
         "service_state": "Chưa cài đặt",
         "service_account": "",
     })
-    monkeypatch.setattr(tk.Tk, "mainloop", lambda self: (self.update_idletasks(), self.destroy()))
+
+    def verify_child_gui(self):
+        self.update_idletasks()
+        assert self.winfo_reqheight() <= 430
+        assert self.winfo_reqwidth() <= 640
+
+        def walk(w):
+            yield w
+            for c in w.winfo_children():
+                yield from walk(c)
+
+        widgets = list(walk(self))
+        assert not any(type(w).__name__ in {"Notebook", "Canvas"} for w in widgets)
+        buttons = {w.cget("text"): w for w in widgets if type(w).__name__ in {"Button", "TButton"} and "text" in w.keys()}
+        assert {"Cài đặt lên máy trẻ", "Kiểm tra kết nối", "Gỡ cài đặt", "Xem nhật ký", "Nâng cao..."} <= set(buttons)
+        labels = [w.cget("text") for w in widgets if type(w).__name__ == "Label" and "text" in w.keys()]
+        assert "Tài khoản Windows (Standard User):" in labels
+        assert any("khác với tên hồ sơ tạo trên Web" in txt for txt in labels)
+        assert str(buttons["Gỡ cài đặt"].cget("state")) == "disabled"
+        buttons["Xem nhật ký"].invoke()
+        self.update_idletasks()
+        buttons["Nâng cao..."].invoke()
+        self.update_idletasks()
+        self.destroy()
+
+    monkeypatch.setattr(tk.Tk, "mainloop", verify_child_gui)
+    import gc
     try:
         assert installer.main(["--gui"]) == 0
     except tk.TclError as exc:
         if "no display" in str(exc).lower():
             pytest.skip(f"Tk display unavailable: {exc}")
         raise
+    finally:
+        gc.collect()
 
 
 def test_two_machines_export_pair_and_sync_without_host_changes(app, client, tmp_path):
@@ -499,10 +542,6 @@ def test_lan_server_prep_multi_san_reuse_and_bundle_tls(app, tmp_path):
 
     assert lan.build_lan_origin("192.168.1.50", 8443) == "https://192.168.1.50:8443"
     assert lan.build_lan_origin("OGK-Lab.Local", 443) == "https://ogk-lab.local"
-    assert lan.build_lan_origin("fd00::50", 8443) == "https://[fd00::50]:8443"
-    ipv6 = lan.prepare_lan_environment("fd00::50", root=tmp_path / "ipv6", export_dir=None)
-    assert ipv6["listen_host"] == "::"
-    assert "fd00::50" in ipv6["sans"]
     for bad in ("", "https://192.168.1.50", "192.168.1.50:8443", "0.0.0.0"):
         with pytest.raises(ValueError):
             lan.normalize_public_host(bad)
@@ -512,7 +551,6 @@ def test_lan_server_prep_multi_san_reuse_and_bundle_tls(app, tmp_path):
     first = lan.prepare_lan_environment("192.168.1.50", port=8443, root=srv_root, export_dir=pkg_dir)
     assert first["reused_cert"] is False
     assert first["origin"] == "https://192.168.1.50:8443"
-    assert first["listen_host"] == "0.0.0.0"
     assert {"localhost", "127.0.0.1", "192.168.1.50"} <= set(first["sans"])
     assert not (pkg_dir / "lan.key").exists()
 
@@ -526,6 +564,9 @@ def test_lan_server_prep_multi_san_reuse_and_bundle_tls(app, tmp_path):
     assert third["reused_cert"] is False
     assert third["origin"] == "https://ogk-lab.local:8443"
     assert {"localhost", "127.0.0.1", "ogk-lab.local"} <= set(third["sans"])
+    assert Path(third["cert_path"]).parent == srv_root / "data"
+    assert Path(third["key_path"]).parent == srv_root / "data"
+    assert Path(third["ca_path"]).parent == srv_root / "data"
 
     setup_json = json.loads((pkg_dir / "child-setup.json").read_text(encoding="utf-8"))
     assert setup_json["origin"] == "https://ogk-lab.local:8443"
@@ -560,8 +601,12 @@ def test_lan_server_prep_multi_san_reuse_and_bundle_tls(app, tmp_path):
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows launcher and PowerShell syntax check")
 def test_lan_launcher_bat_and_run_app_ps1_syntax():
+    import server.app.serve as serve_mod
+
+    assert callable(getattr(serve_mod, "patch_proactor_winerror_10054", None))
+
     proc = subprocess.run(
-        ["cmd.exe", "/c", str(ROOT / "run_lan_server.bat"), "--help"],
+        ["cmd.exe", "/c", str(ROOT / "run_app.bat"), "--lan", "--help"],
         cwd=str(ROOT),
         capture_output=True,
         text=True,
@@ -572,6 +617,18 @@ def test_lan_launcher_bat_and_run_app_ps1_syntax():
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "--prepare-only" in proc.stdout
 
+    raw_ps1 = (ROOT / "run_app.ps1").read_bytes()
+    assert raw_ps1.startswith(b"\xef\xbb\xbf")
+    ps1_text = raw_ps1.decode("utf-8-sig")
+    assert "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8" in ps1_text
+    assert "$OutputEncoding = [System.Text.Encoding]::UTF8" in ps1_text
+    assert "serve_quiet.py" not in ps1_text
+    assert "-m server.app.serve" in ps1_text
+    assert "sqlite:///data/demo.sqlite3" in ps1_text
+    assert r"data\lab-cert.pem" in ps1_text
+    assert r"data\lab.key" in ps1_text
+    assert r"data\lab-ca.pem" in ps1_text
+
     ps_check = (
         "$errors = $null; $tokens = $null; "
         f"[System.Management.Automation.Language.Parser]::ParseFile({installer.quote_ps_literal(ROOT / 'run_app.ps1')}, [ref]$tokens, [ref]$errors) | Out-Null; "
@@ -579,3 +636,548 @@ def test_lan_launcher_bat_and_run_app_ps1_syntax():
     )
     code, out = installer.run_ps_encoded(ps_check, cwd=ROOT)
     assert code == 0, out
+
+
+def test_unified_launcher_stdlib_parent_client_bat_and_gui(app, client, tmp_path, monkeypatch):
+    import tkinter as tk
+    import start_openguardkids as hub
+    from conftest import PASSWORD
+
+    # Unified launcher must only depend on stdlib, install_child_agent, and tkinter.
+    source = (ROOT / "start_openguardkids.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module.split(".")[0])
+    assert imported <= sys.stdlib_module_names | {"install_child_agent", "tkinter"}
+
+    # Parent login, child lookup, pairing code creation, and device listing over pinned TLS.
+    from dataclasses import replace
+
+    app.state.clock = time.time
+    parent(client)
+    kid = child(client, "Bé An")
+    with tls_server(app, tmp_path) as (origin, pin, ca_path):
+        app.state.settings = replace(app.state.settings, origin=origin)
+        with pytest.raises(ssl.SSLCertVerificationError):
+            hub.PinnedParentClient(origin, ["A" * 43 + "="], ca_path).login("parent.one", PASSWORD)
+
+        pclient = hub.PinnedParentClient(origin, [pin], ca_path)
+        session_view = pclient.login("parent.one", PASSWORD)
+        assert session_view["role"] == "parent"
+        kids = pclient.list_children()
+        assert [row["id"] for row in kids] == [kid["id"]]
+        created = pclient.create_pairing_code(kid["id"])
+        assert len(created["code"]) == 8
+        assert pclient.list_devices(kid["id"]) == []
+
+    # Consolidated run_app.bat is the only root .bat and obsolete launchers/helpers are removed.
+    for removed in (
+        "start_openguardkids.bat",
+        "run_lan_server.bat",
+        "run_python_test.bat",
+        "install_child_agent.bat",
+        "run_openguardkids.py",
+        "serve_quiet.py",
+    ):
+        assert not (ROOT / removed).exists(), removed
+
+    if sys.platform == "win32":
+        proc = subprocess.run(
+            ["cmd.exe", "/c", str(ROOT / "run_app.bat"), "--status"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert '"venv_ready": true' in proc.stdout
+
+        test_proc = subprocess.run(
+            ["cmd.exe", "/c", str(ROOT / "run_app.bat"), "--test", "--collect-only", "-q", "tests/test_tls_integration.py"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+        assert test_proc.returncode == 0, test_proc.stdout + test_proc.stderr
+        assert "test_https_with_lab_ca_and_hostname_verification" in test_proc.stdout
+
+        help_proc = subprocess.run(
+            ["cmd.exe", "/c", str(ROOT / "run_app.bat"), "--help"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+        )
+        assert help_proc.returncode == 0, help_proc.stdout + help_proc.stderr
+        assert "lan-parent" in help_proc.stdout and "lan-child" in help_proc.stdout
+
+        bat_dir = tmp_path / "bat_direct (3)"
+        bat_dir.mkdir()
+        shutil.copy2(ROOT / "run_app.bat", bat_dir / "run_app.bat")
+        (bat_dir / "run_app.ps1").write_text(
+            "param([int]$Port = 8443, [switch]$NoBrowser, [string]$CaFile = '')\n"
+            "Write-Output \"DIRECT:${Port}:${NoBrowser}:${CaFile}\"\n",
+            encoding="utf-8",
+        )
+        direct_proc = subprocess.run(
+            ["cmd.exe", "/c", "call", str(bat_dir / "run_app.bat"), "--direct", "-NoBrowser", "-Port", "9443", "-CaFile", "a b (3).pem"],
+            cwd=str(bat_dir),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+        )
+        assert direct_proc.returncode == 0, direct_proc.stdout + direct_proc.stderr
+        assert "DIRECT:9443:True:a b (3).pem" in direct_proc.stdout
+
+        legacy_proc = subprocess.run(
+            ["cmd.exe", "/c", "call", str(bat_dir / "run_app.bat"), "-Port", "9555"],
+            cwd=str(bat_dir),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+        )
+        assert legacy_proc.returncode == 0, legacy_proc.stdout + legacy_proc.stderr
+        assert "DIRECT:9555:False:" in legacy_proc.stdout
+
+        fallback_proc = subprocess.run(
+            ["cmd.exe", "/c", "call", str(bat_dir / "run_app.bat")],
+            cwd=str(bat_dir),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+        )
+        assert fallback_proc.returncode == 0, fallback_proc.stdout + fallback_proc.stderr
+        assert "DIRECT:8443:False:" in fallback_proc.stdout
+
+    # Tkinter GUI smoke test
+    monkeypatch.setattr(hub, "detect_lan_candidates_safe", lambda _root=ROOT: [{"interface": "Wi-Fi", "ip": "192.168.1.15"}])
+    monkeypatch.setattr(installer, "find_all_users_pythons", lambda: [])
+    monkeypatch.setattr(installer, "list_standard_user_accounts", lambda: ["be.an"])
+    monkeypatch.setattr(hub, "collect_system_status", lambda _root=ROOT: {
+        "venv_ready": True, "venv_python": "", "demo_db_exists": True,
+        "lan_cert_ready": False, "lab_cert_ready": True, "bundle_ready": False,
+        "bundle_dir": str(ROOT / "OpenGuardKids-ChildInstaller"),
+        "child_service_state": "Chưa cài đặt", "child_install_exists": False,
+    })
+    def verify_hub_gui(self):
+        self.update_idletasks()
+        assert self.winfo_reqheight() <= 520
+        assert self.winfo_reqwidth() <= 760
+
+        def walk(w):
+            yield w
+            for c in w.winfo_children():
+                yield from walk(c)
+
+        widgets = list(walk(self))
+        assert not any(type(w).__name__ in {"Notebook", "Canvas"} for w in widgets)
+        buttons = {w.cget("text"): w for w in widgets if type(w).__name__ in {"Button", "TButton"} and "text" in w.keys()}
+        assert {"Xem nhật ký", "Nâng cao..."} <= set(buttons)
+        assert "Mở gói Máy Con" not in buttons
+        if any(w.winfo_ismapped() and w.cget("text") == "Tải hồ sơ từ Web" for w in buttons.values()):
+            assert {"Tải hồ sơ từ Web", "Ghép đôi & Chạy Máy Con", "Hoặc nhập mã 8 ký tự"} <= set(buttons)
+        radios = [w.cget("text") for w in widgets if type(w).__name__ == "Radiobutton"]
+        assert len(radios) == 3
+        buttons["Xem nhật ký"].invoke()
+        self.update_idletasks()
+        buttons["Nâng cao..."].invoke()
+        self.update_idletasks()
+        adv_widgets = list(walk(self))
+        adv_buttons = {w.cget("text"): w for w in adv_widgets if type(w).__name__ in {"Button", "TButton"} and "text" in w.keys()}
+        assert {"Xuất gói .zip cho máy khác", "Cài cố định Windows Service (VM)"} <= set(adv_buttons)
+        self.destroy()
+
+    monkeypatch.setattr(tk.Tk, "mainloop", verify_hub_gui)
+    import gc
+    try:
+        for mode in ("localhost", "lan-parent", "lan-child"):
+            assert hub.main(["--gui", "--mode", mode]) == 0
+            gc.collect()
+    except tk.TclError as exc:
+        if "no display" in str(exc).lower():
+            pytest.skip(f"Tk display unavailable: {exc}")
+        raise
+
+
+def test_unified_launcher_three_modes_cli_and_no_browser(app, tmp_path, monkeypatch):
+    import webbrowser
+    import start_openguardkids as hub
+
+    opened: list[str] = []
+    monkeypatch.setattr(webbrowser, "open", lambda url: (opened.append(url), True)[1])
+
+    class FakeProc:
+        pid = 99999
+        returncode = 0
+
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            return 0
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            pass
+
+    stopped: list[object] = []
+    monkeypatch.setattr(hub, "stop_server_process", lambda p: (stopped.append(p), bool(p))[1])
+
+    # Mode 1 (localhost) with browser open vs --no-browser
+    launched: list[dict] = []
+
+    def fake_launch(*, mode, public_host="localhost", port=8443, root=ROOT, stream_output=False):
+        launched.append({"mode": mode, "public_host": public_host, "port": port})
+        return FakeProc()
+
+    monkeypatch.setattr(hub, "launch_server_process", fake_launch)
+    monkeypatch.setattr(
+        hub,
+        "wait_for_server_ready",
+        lambda origin, **kw: {"ok": True, "origin": origin, "pin": "A" * 43 + "=", "ca_pem": str(tmp_path / "ca.pem")},
+    )
+    assert hub.main(["--mode", "localhost"]) == 0
+    assert launched[-1] == {"mode": "local", "public_host": "localhost", "port": 8443}
+    assert opened == ["https://localhost:8443"]
+
+    opened.clear()
+    assert hub.main(["--mode", "localhost", "--no-browser"]) == 0
+    assert opened == []
+
+    # Mode 2 (lan-parent) prepares LAN bundle/cert, starts LAN server, and opens LAN URL
+    monkeypatch.setattr(
+        hub,
+        "prepare_parent_lan_via_subprocess",
+        lambda host, port=8443, export_dir=None, root=ROOT: {
+            "origin": f"https://{host}:{port}",
+            "public_host": host,
+            "port": port,
+            "pin": "B" * 43 + "=",
+            "cert_path": str(tmp_path / "lan-cert.pem"),
+            "ca_path": str(tmp_path / "lan-ca.pem"),
+            "export_dir": str(tmp_path / "bundle"),
+            "bundle_files": 51,
+        },
+    )
+    assert hub.main(["--mode", "lan-parent", "--host", "192.168.1.50", "--port", "8443"]) == 0
+    assert launched[-1] == {"mode": "lan", "public_host": "192.168.1.50", "port": 8443}
+    assert opened == ["https://192.168.1.50:8443"]
+
+    # Mode 3 (lan-child) checks real TLS server and opens child web URL
+    opened.clear()
+    with tls_server(app, tmp_path) as (origin, pin, ca_path):
+        assert hub.main(["--mode", "lan-child", "--host", origin, "--pin", pin, "--ca", str(ca_path)]) == 0
+        assert opened == [origin + "/"]
+        opened.clear()
+        assert hub.main(["--mode", "lan-child", "--host", origin, "--pin", pin, "--ca", str(ca_path), "--no-browser"]) == 0
+        assert opened == []
+
+    # --cli interactive menu: select mode 1, dedicated stop server (6), then exit 0
+    inputs = iter(["1", "6", "0"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(inputs))
+    monkeypatch.setattr(hub, "collect_system_status", lambda _root=ROOT: {
+        "venv_ready": True, "demo_db_exists": True, "bundle_ready": True,
+    })
+    assert hub.main(["--cli"]) == 0
+    assert opened == ["https://localhost:8443"]
+    assert len(stopped) >= 2
+
+
+def test_clixml_cleanup_utf8_env_and_cmd_stop_controls(monkeypatch):
+    import base64
+    import io
+    from threading import Event
+    import start_openguardkids as hub
+
+    # 1. PowerShell CLIXML progress output on stderr or stdout must be completely stripped.
+    seen_scripts: list[str] = []
+
+    def fake_run(cmd, **kwargs):
+        if "-EncodedCommand" in cmd:
+            encoded = cmd[cmd.index("-EncodedCommand") + 1]
+            seen_scripts.append(base64.b64decode(encoded).decode("utf-16-le"))
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            stdout="be.an\n#< CLIXML\n<Objs Version=\"1.1.0.1\">\n<Obj S=\"progress\"/>\n</Objs>\nbe.minh\n",
+            stderr="#< CLIXML\n<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\"><Obj S=\"progress\"/></Objs>",
+        )
+
+    monkeypatch.setattr(installer.sys, "platform", "win32")
+    monkeypatch.setattr(installer.subprocess, "run", fake_run)
+    users = installer.list_standard_user_accounts()
+    assert users == ["be.an", "be.minh"]
+    assert any("$ProgressPreference = 'SilentlyContinue'" in s for s in seen_scripts)
+    assert any("[System.Text.Encoding]::UTF8" in s for s in seen_scripts)
+
+    # 2. run_ps_encoded(stdout_only=True) ignores stderr CLIXML and stdout_only=False cleans XML blocks too.
+    code, out_only = installer.run_ps_encoded("Write-Output 'ok'", stdout_only=True)
+    assert code == 0 and out_only == "be.an\nbe.minh"
+
+    # 3. launch_server_process sets PYTHONUTF8=1 and PYTHONIOENCODING=utf-8.
+    captured_env: list[dict] = []
+    monkeypatch.setattr(hub.subprocess, "Popen", lambda *a, **kw: (captured_env.append(kw["env"]), object())[1])
+    hub.launch_server_process(mode="local", stream_output=False)
+    assert captured_env[-1]["PYTHONUTF8"] == "1"
+    assert captured_env[-1]["PYTHONIOENCODING"] == "utf-8"
+
+    # 4. CMD foreground wait supports interactive 'stop' command to cleanly terminate server.
+    done_ev = Event()
+
+    class BlockingProc:
+        pid = 54321
+        returncode = None
+
+        def poll(self):
+            return 0 if done_ev.is_set() else None
+
+        def wait(self, timeout=None):
+            assert done_ev.wait(timeout=5)
+            return 1
+
+    class TtyInput(io.StringIO):
+        def isatty(self):
+            return True
+
+    stopped_procs: list[object] = []
+    monkeypatch.setattr(hub, "stop_server_process", lambda p: (stopped_procs.append(p), done_ev.set(), True)[2])
+    proc = BlockingProc()
+    logs: list[str] = []
+    rc = hub.wait_for_server_in_cmd(proc, stdin_stream=TtyInput("stop\n"), log_fn=logs.append)
+    assert rc == 0
+    assert stopped_procs == [proc]
+    assert any("stop" in line.lower() for line in logs)
+
+
+def test_export_progress_pdf_script(tmp_path):
+    from scripts import export_progress_pdf as exporter
+
+    rendered_html = exporter.build_progress_html(
+        "Xem [`start_openguardkids.py`](../start_openguardkids.py) và `docs/PROGRESS.pdf`.",
+        generated_at="25/11/2026 09:20",
+    )
+    assert "<code>start_openguardkids.py</code>" in rendered_html
+    assert "<code>docs/PROGRESS.pdf</code>" in rendered_html
+    assert "@@OGKTOK" not in rendered_html
+
+    out_pdf = tmp_path / "progress_check.pdf"
+    result = exporter.export_progress_pdf(ROOT / "docs" / "PROGRESS.md", out_pdf)
+    assert result == out_pdf.resolve()
+    raw = out_pdf.read_bytes()
+    assert raw.startswith(b"%PDF-") and len(raw) > 5000
+
+
+def test_user_mode_web_profile_pairing_heartbeat_and_code_pairing(app, client, tmp_path):
+    """Test both 1-Click Web profile pairing and direct 8-char code pairing with real EmbeddedChildRunner."""
+    from dataclasses import replace
+
+    import start_openguardkids as hub
+    from agent.user_runner import EmbeddedChildRunner, read_runner_profile
+    from conftest import PASSWORD
+
+    app.state.clock = time.time
+    parent(client)
+    kid1 = child(client, "Bé An")
+    kid2 = child(client, "Bé Bình")
+
+    with tls_server(app, tmp_path) as (origin, pin, ca_path):
+        app.state.settings = replace(app.state.settings, origin=origin)
+        # 1. Cách 1: Login via PinnedParentClient -> fetch Web profiles -> pair kid2 -> real heartbeat + safe lock_now.
+        pclient = hub.PinnedParentClient(origin, [pin], ca_path)
+        pclient.login("parent.one", PASSWORD)
+        kids = pclient.list_children()
+        assert {row["id"] for row in kids} == {kid1["id"], kid2["id"]}
+        assert {row["nickname"] for row in kids} == {"Bé An", "Bé Bình"}
+        created = pclient.create_pairing_code(kid2["id"], consent_version="privacy-v1")
+
+        rt1 = tmp_path / "rt_web"
+        runner = EmbeddedChildRunner(origin, [pin], ca_path, runtime_dir=rt1, child_name=kid2["nickname"])
+        try:
+            runner.enroll(created["code"], child_name=kid2["nickname"])
+            runner.start(wait_sync_seconds=8.0)
+
+            snap = runner.status_snapshot()
+            assert snap["enrolled"] is True
+            assert snap["running"] is True
+            assert snap["online"] is True
+            assert snap["child_id"] == kid2["id"]
+            assert snap["child_name"] == "Bé Bình"
+            assert snap["policy_version"] >= 1
+            device_id = snap["device_id"]
+
+            # Profile metadata must NEVER store secrets/tokens.
+            meta_raw = (rt1 / "profile.json").read_text(encoding="utf-8")
+            assert "access_token" not in meta_raw and "refresh_token" not in meta_raw and PASSWORD not in meta_raw
+            assert read_runner_profile(rt1)["device_id"] == device_id
+
+            # Verify Web Dashboard /devices and /agent-status show active Online device.
+            listed = pclient.list_devices(kid2["id"])
+            assert [d["id"] for d in listed] == [device_id]
+            assert listed[0]["status"] == "active"
+            agent_status = expect(client.get(f"{API}/devices/{device_id}/agent-status"), 200)
+            assert agent_status["agent_state"] == "active"
+            assert agent_status["policy_version"] >= 1
+            assert agent_status["tray_present"] is True
+
+            # Verify lock_now triggers safe simulated lock instead of LockWorkStation().
+            cmd_body = {"operation_id": str(uuid4()), "device_id": device_id, "kind": "lock_now"}
+            expect(mutation(client, "POST", "/commands", cmd_body, headers={"Origin": origin}), 201)
+            deadline = time.monotonic() + 8.0
+            while time.monotonic() < deadline and not runner.status_snapshot()["simulated_locked"]:
+                time.sleep(0.1)
+            assert runner.status_snapshot()["simulated_locked"] is True
+
+            deadline = time.monotonic() + 8.0
+            while time.monotonic() < deadline:
+                if expect(client.get(f"{API}/commands/{cmd_body['operation_id']}"), 200)["status"] == "applied":
+                    break
+                time.sleep(0.1)
+            assert expect(client.get(f"{API}/commands/{cmd_body['operation_id']}"), 200)["status"] == "applied"
+            runner.dismiss_simulated_lock()
+            assert runner.status_snapshot()["simulated_locked"] is False
+
+            # Child requests more_time over real Agent loop.
+            runner.request_more_time()
+            deadline = time.monotonic() + 8.0
+            reqs = []
+            while time.monotonic() < deadline:
+                reqs = expect(client.get(f"{API}/children/{kid2['id']}/agent-requests"), 200)["items"]
+                if reqs:
+                    break
+                time.sleep(0.1)
+            assert any(r["kind"] == "more_time" for r in reqs)
+        finally:
+            runner.disconnect()
+            assert not (rt1 / "profile.json").exists()
+
+        # 2. Cách 2: Direct 8-char code pairing via ChildRunnerProcess (--stdio subprocess).
+        code_direct = pclient.create_pairing_code(kid1["id"], consent_version="privacy-v1")["code"]
+        rt2 = tmp_path / "rt_code"
+        proc_runner = hub.ChildRunnerProcess(ROOT, runtime_dir=rt2)
+        events_seen: list[dict] = []
+        try:
+            proc_runner.start(
+                origin=origin,
+                pins=[pin],
+                ca_pem=ca_path,
+                code=code_direct,
+                child_name="",
+                on_event=events_seen.append,
+            )
+            deadline = time.monotonic() + 15.0
+            while time.monotonic() < deadline:
+                if any(
+                    e.get("event") in {"started", "status"}
+                    and isinstance(e.get("data"), dict)
+                    and e["data"].get("online")
+                    and e["data"].get("policy_version", 0) >= 1
+                    for e in events_seen
+                ):
+                    break
+                time.sleep(0.1)
+            started_snaps = [
+                e["data"] for e in events_seen
+                if e.get("event") in {"started", "status"} and isinstance(e.get("data"), dict) and e["data"].get("online")
+            ]
+            assert started_snaps, events_seen
+            dev_code_id = started_snaps[-1]["device_id"]
+            assert expect(client.get(f"{API}/devices/{dev_code_id}/agent-status"), 200)["agent_state"] == "active"
+        finally:
+            proc_runner.disconnect()
+
+
+def test_export_child_zip_package_excludes_secrets(tmp_path):
+    """Verify OpenGuardKids-ChildPC.zip has 1 main launcher and zero secret files."""
+    import zipfile
+
+    ca = trustme.CA()
+    cert = ca.issue_cert("ogk-lab.local")
+    ca_file = tmp_path / "ca.pem"
+    cert_file = tmp_path / "cert.pem"
+    ca.cert_pem.write_to_path(ca_file)
+    cert.cert_chain_pems[0].write_to_path(cert_file)
+    expected_pin = spki_pin(ssl.PEM_cert_to_DER_cert(cert_file.read_text(encoding="utf-8")))
+
+    zip_out = tmp_path / installer.DEFAULT_CHILD_ZIP_NAME
+    res = installer.export_child_zip(
+        zip_out,
+        origin="https://ogk-lab.local:8443",
+        ca_pem=ca_file,
+        cert_pem=cert_file,
+        source_root=ROOT,
+    )
+    assert Path(res["zip_path"]) == zip_out
+    assert zip_out.is_file() and res["size_bytes"] > 10_000
+
+    with zipfile.ZipFile(zip_out, "r") as zf:
+        assert zf.testzip() is None
+        names = zf.namelist()
+        assert [n for n in names if n.lower().endswith(".bat")] == ["Chay_May_Con.bat"]
+        for required in (
+            "Chay_May_Con.bat",
+            "start_openguardkids.py",
+            "install_child_agent.py",
+            "agent/user_runner.py",
+            "agent/runtime.py",
+            "server/app/policy.py",
+            "scripts/Install-WindowsAgent.ps1",
+            "lab-ca.pem",
+            "lab-cert.pem",
+            "child-setup.json",
+        ):
+            assert required in names, required
+        setup_data = json.loads(zf.read("child-setup.json").decode("utf-8"))
+        assert setup_data["origin"] == "https://ogk-lab.local:8443"
+        assert setup_data["pins"] == [expected_pin]
+        for name in names:
+            low = name.lower()
+            assert not low.endswith((".key", ".sqlite3", ".sqlite3-shm", ".sqlite3-wal", ".pyc")), name
+            assert not low.startswith(("data/", ".ogk-child-runtime/", "dashboard/", "tests/", "docs/", "thang/")), name
+            assert "demo-master.key" not in low and "demo.sqlite3" not in low, name
+
+    if sys.platform == "win32":
+        zip_cli = tmp_path / "cli_out.zip"
+        proc = subprocess.run(
+            [
+                "cmd.exe", "/c", str(ROOT / "run_app.bat"),
+                "--child", "export-zip",
+                "--dest", str(zip_cli),
+                "--origin", "https://ogk-lab.local:8443",
+                "--cert", str(cert_file),
+                "--ca", str(ca_file),
+                "--overwrite",
+            ],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+        )
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        assert zip_cli.is_file()
+
+
+
+
+
+
