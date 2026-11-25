@@ -384,3 +384,9 @@ Chrome trên HTTPS loopback kiểm tra ba ô ở 320, 390, 768, 1024 và 1440 px
 Các liên kết thao tác trên dashboard phụ huynh và giao diện trẻ dùng chung kiểu nút viền bo góc, cỡ chữ gọn, biểu tượng nhỏ và vùng bấm cao tối thiểu 44 px. Áp dụng cùng kiểu cho các liên kết mở trang quyền riêng tư độc lập và tải báo cáo CSV. [Dashboard](../dashboard/index.html) · [Kiểm thử liên kết](../tests/test_dashboard_shell.py)
 
 Chrome trên HTTPS loopback kiểm tra 12 mục phụ huynh, menu tài khoản và giao diện trẻ ở 320, 390, 768, 1024 và 1440 px. Đã thử điều hướng bằng phím Enter, tải tệp CSV và mở trang quyền riêng tư cho hai vai trò.
+
+## Giao diện trẻ nhiều màu sắc (2026-11-24)
+
+Giao diện trẻ có lời chào và đồng hồ thời gian nổi bật, ba thao tác nhanh phân biệt bằng tím, vàng và xanh dương, hai nhóm website phân biệt bằng biểu tượng, nhãn và màu nền. Báo cáo, quy tắc và quyền riêng tư dùng cùng kiểu thẻ. Ở màn hình hẹp, các thao tác xếp dọc và nút cập nhật dùng biểu tượng có tên trợ năng. [Dashboard](../dashboard/index.html) · [Kiểm thử giao diện trẻ](../tests/test_dashboard_ui6.py)
+
+Chrome trên HTTPS loopback với hồ sơ demo kiểm tra bố cục ở 320, 390, 768, 1024 và 1440 px. Đã thử gửi xin thêm giờ và báo chặn nhầm tới API, mở báo cáo và quyền riêng tư, điều hướng bằng bàn phím, chế độ màu tương phản và mất kết nối rồi tải lại.
