@@ -26,6 +26,7 @@ Nếu đã tải ZIP, giải nén và mở thư mục chứa `pyproject.toml` v�
 |---|---|
 | [`run_app.bat`](run_app.bat) | Nhấp đúp để chạy `run_app.ps1` và mở dashboard. |
 | [`run_app.ps1`](run_app.ps1) | Đồng bộ thư viện, chuẩn bị khóa và chứng chỉ HTTPS lab, cập nhật SQLite, tạo dữ liệu demo và chạy server. |
+| [`install_child_agent.bat`](install_child_agent.bat) | Nhấp đúp trên máy trẻ để mở [`install_child_agent.py`](install_child_agent.py) cài đặt Agent, kiểm tra kết nối hoặc xuất gói cài sạch. |
 | [`run_python_test.bat`](run_python_test.bat) | Nhấp đúp để mở menu Python. Ưu tiên trình thông dịch trong `.venv`. |
 | [`run_openguardkids.py`](run_openguardkids.py) | Menu để mở dashboard, chạy pytest hoặc chạy test rồi mở dashboard. |
 
@@ -141,7 +142,8 @@ Chỉ mở cổng 8443 trong mạng lab. Không đưa `lab.key` hoặc `demo-mas
 Tóm tắt; chi tiết và cách lấy SPKI pin ở [WINDOWS_AGENT.md](docs/WINDOWS_AGENT.md).
 
 1. Trong guest, cài Python x64 **cho mọi người dùng** vào `Program Files` (có Tcl/Tk) và `uv`. Tạo một tài khoản **Standard User** cho trẻ.
-2. Mở Windows PowerShell 5.1 **nâng quyền** trong thư mục mã nguồn, xem trước rồi cài:
+2. **Cách nhanh (khuyên dùng):** trên máy chủ có thể chạy `install_child_agent.bat export-bundle --dest <thư_mục_đích> --origin https://ogk-lab.local:8443 --cert lab-cert.pem --ca lab-ca.pem` (hoặc mở `install_child_agent.bat` rồi bấm **Tạo gói cài đặt sạch cho máy trẻ**) để đóng gói chỉ các tệp Agent và chứng chỉ công khai (không có khóa bí mật). Chép thư mục đó sang máy trẻ, nhấp đúp **`install_child_agent.bat`** (hoặc chạy với quyền Administrator) để tự nhận diện Python, `uv`, SPKI pin, kiểm tra kết nối tới server và bấm **Cài đặt Agent lên máy trẻ**.
+   Hoặc mở Windows PowerShell 5.1 **nâng quyền** trong thư mục mã nguồn, xem trước rồi cài thủ công:
    ```powershell
    .\scripts\Install-WindowsAgent.ps1
    .\scripts\Install-WindowsAgent.ps1 -Apply -Origin $origin -Pins @($pin) -ChildAccount $childAccount -CaPem $caFile -PythonExe $pythonAllUsers -UvExe $uvExe
