@@ -226,20 +226,57 @@ def test_dns_fixed_port_preserves_bind_error(monkeypatch):
 
 def test_dns_udp_tcp_cache_ttl_and_policy_change(network):
     lab, now, policy, blocked, port = network
+    # The upstream TTL is 120 s; clients see at most ANSWER_TTL so new rules reach their caches soon.
     first = ask(port, "KHANACADEMY.org.")
-    assert first.answer[0].ttl == 120
+    assert first.answer[0].ttl == dns_proxy.ANSWER_TTL
     now[0] += 12
     second = ask(port, "khanacademy.org", tcp=True)
-    assert second.answer[0].ttl == 108
+    assert second.answer[0].ttl == dns_proxy.ANSWER_TTL
     assert len(lab.queries) == 1
     now[0] += 120
-    assert ask(port, "khanacademy.org").answer[0].ttl == 120
+    assert ask(port, "khanacademy.org").answer[0].ttl == dns_proxy.ANSWER_TTL
     assert len(lab.queries) == 2
     policy["domain_rules"] = [{"domain": "khanacademy.org", "include_subdomains": True, "action": "block",
                                 "category": "education"}]
     assert ask(port, "khanacademy.org", tcp=True).rcode() == dns.rcode.NXDOMAIN
     assert blocked[0][0] == "khanacademy.org"
     assert len(lab.queries) == 2
+
+
+def test_resolver_cache_ages_upstream_ttl():
+    lab = LabResolver()
+    lab.answer = lab.handle
+    upstream = DNSListeners(lab, 0)
+    now = [100]
+    try:
+        resolver = Resolver("127.0.0.1", upstream.port, timeout=.25, clock=lambda: now[0])
+        query = dns.message.make_query("khanacademy.org", "A")
+        assert resolver.resolve(query).answer[0].ttl == 120
+        now[0] += 12
+        assert resolver.resolve(query).answer[0].ttl == 108
+        assert len(lab.queries) == 1
+    finally:
+        upstream.close()
+
+
+def test_new_policy_version_flushes_system_dns_cache(tmp_path):
+    agent = Agent(Store(tmp_path, PlainProtector()), None, TrayBridge(), Signal(), clock=lambda: 5)
+    agent.state["credentials"] = {"child_id": str(uuid4()), "device_id": str(uuid4())}
+    versions = iter([1, 1, 2])
+    agent._api = lambda *_: {}
+    agent.verify = lambda *_, **__: {**policy(), "version": next(versions)}
+    flushes = []
+    agent.flush_dns = lambda: flushes.append(agent.policy["version"])
+    for _ in range(3):
+        agent.fetch_policy()
+    assert flushes == [1, 2]
+
+    def failing():
+        raise OSError("dnsapi unavailable")
+    agent.flush_dns = failing
+    agent.verify = lambda *_, **__: {**policy(), "version": 3}
+    agent.fetch_policy()
+    assert agent.policy["version"] == 3
 
 
 def test_dns_truncation_fallback(network):

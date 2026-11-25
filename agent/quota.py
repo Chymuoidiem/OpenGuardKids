@@ -201,6 +201,11 @@ class Counter:
             if self.segment and (not current_active or self.context != context or self.segment[2] != sample["app"]):
                 self.end_segment()
             if self.context and (self.context[0], self.context[2]) != (day, policy["version"]):
+                # Online grants are bound to one day and policy version (the server even ends
+                # them at midnight), so a new day or parent edit leaves an empty wallet until the
+                # next lease request settles: wait for it (bounded) instead of locking at once.
+                if any(r["grant"]["mode"] == "online" for r in self.data["leases"].values()):
+                    self.reseal_wait = 0
                 self.credit = 0
                 self.credit_key = None
                 self.remaining = None
@@ -212,10 +217,9 @@ class Counter:
                 p = row["grant"]
                 if not row["sealed"] and (p["expires_at"] <= stamp or p["version"] != policy["version"] or
                     (p["mode"] == "online" and not studying and p["pools"] != pools and STUDY_POOL not in p["pools"])):
-                    if p["version"] == policy["version"]:
-                        self.seal_unspent(row, stamp)
-                    else:
-                        self.seal(row)
+                    # A new policy version (any parent edit, e.g. a website rule) retires the
+                    # unspent grant too; wait for a grant under the new version instead of locking.
+                    self.seal_unspent(row, stamp)
             paid = self.data["leases"].get(self.credit_key)
             if paid and (paid["grant"]["expires_at"] <= stamp or paid["grant"]["version"] != policy["version"]):
                 self.credit = 0

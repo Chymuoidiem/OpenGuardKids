@@ -177,6 +177,7 @@ class Agent:
         self.browser_study = None
         self.tasks = []
         self.domain_filter = None
+        self.flush_dns = None
         self.website_balances = None
         self.block_guard = Lock()
         self.recent_blocks = {}
@@ -321,7 +322,14 @@ class Agent:
         payload = self.verify(env, network=True)
         version, digest = payload["version"], policy_digest(payload)
         self._save(envelope=env, highest_version=version, highest_digest=digest, policy_ack_pending=True)
-        self.policy = payload
+        previous, self.policy = self.policy, payload
+        if self.flush_dns and (previous is None or previous["version"] != version):
+            # Cached answers (and cached NXDOMAINs) would otherwise outlive the parent's change
+            # until the browser is restarted; the filter already decides with the new policy.
+            try:
+                self.flush_dns()
+            except OSError:
+                LOG.warning("Windows DNS cache could not be flushed after a policy change.")
 
     def _ack_policy(self):
         if self.policy and self.state.get("policy_ack_pending") and self.bridge.presence()[0]:

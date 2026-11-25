@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from agent import storage
-from agent.dns_proxy import DNSProxy, TIMED_TTL
+from agent.dns_proxy import ANSWER_TTL, DNSProxy, TIMED_TTL
 from agent.filter_policy import Decision, decide_app
 from agent.quota import Counter
 from agent.storage import DPAPI, Store
@@ -188,7 +188,7 @@ class StaticUpstream:
 
 
 @pytest.mark.parametrize("category, expected", [("games", TIMED_TTL), ("entertainment", TIMED_TTL),
-                                                ("education", 3600)])
+                                                ("education", ANSWER_TTL)])
 def test_budgeted_categories_get_short_dns_ttl(category, expected):
     decision = Decision("allow", "ok", "Lịch và ngân sách", "Phụ huynh", category)
     proxy = DNSProxy(StaticUpstream(), lambda _: decision, lambda *_: None)
