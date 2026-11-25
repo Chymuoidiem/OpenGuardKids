@@ -23,7 +23,6 @@ from install_child_agent import (
 ROOT = Path(__file__).resolve().parent
 DEFAULT_PORT = 8443
 DEFAULT_EXPORT_DIR = ROOT / "OpenGuardKids-ChildInstaller"
-DEFAULT_DATA_SUBDIR = "data"
 DEFAULT_CA_NAME = "lan-ca.pem"
 DEFAULT_CERT_NAME = "lan-cert.pem"
 DEFAULT_KEY_NAME = "lan.key"
@@ -113,6 +112,8 @@ def normalize_public_host(raw: str) -> str:
         return host.lower()
     if addr.is_unspecified:
         raise ValueError("Không thể dùng địa chỉ 0.0.0.0 / :: làm địa chỉ kết nối cho máy trẻ.")
+    if getattr(addr, "scope_id", None):
+        raise ValueError("Hãy dùng địa chỉ IPv6 không kèm mã giao diện hoặc nhập tên máy chủ.")
     return str(addr)
 
 
@@ -194,11 +195,9 @@ def prepare_lan_environment(
     """Chuẩn bị chứng chỉ đa SAN, SPKI pin và tùy chọn xuất gói cài đặt sạch cho máy trẻ."""
     origin = build_lan_origin(public_host, port)
     normalized = normalize_public_host(public_host)
-    data_dir = root / DEFAULT_DATA_SUBDIR
-    data_dir.mkdir(parents=True, exist_ok=True)
-    ca_path = data_dir / DEFAULT_CA_NAME
-    cert_path = data_dir / DEFAULT_CERT_NAME
-    key_path = data_dir / DEFAULT_KEY_NAME
+    ca_path = root / DEFAULT_CA_NAME
+    cert_path = root / DEFAULT_CERT_NAME
+    key_path = root / DEFAULT_KEY_NAME
     cert_info = ensure_lan_certificates(normalized, ca_path=ca_path, cert_path=cert_path, key_path=key_path)
 
     bundle_info = None
@@ -213,10 +212,11 @@ def prepare_lan_environment(
             overwrite=True,
         )
 
+    listen_host = "::" if ":" in normalized else "0.0.0.0"
     return {
         "origin": origin,
         "public_host": normalized,
-        "listen_host": "0.0.0.0",
+        "listen_host": listen_host,
         "port": int(port),
         "pin": cert_info["pin"],
         "reused_cert": cert_info["reused"],
@@ -261,7 +261,7 @@ def build_run_app_ps_args(info: dict, *, root: Path = ROOT, no_browser: bool = F
 def firewall_hint_command(port: int = DEFAULT_PORT) -> str:
     return (
         f"New-NetFirewallRule -DisplayName 'OpenGuard Kids Lab HTTPS ({int(port)})' "
-        f"-Direction Inbound -Protocol TCP -LocalPort {int(port)} -Action Allow"
+        f"-Direction Inbound -Protocol TCP -LocalPort {int(port)} -Profile Domain,Private -RemoteAddress LocalSubnet -Action Allow"
     )
 
 
