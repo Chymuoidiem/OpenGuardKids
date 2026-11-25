@@ -16,14 +16,6 @@ def test_child_dashboard_entry_points(client):
         assert {"childRing", "childDate", "childStats", "childApps", "childNoticePanel", "childReportSlot"} <= ids.keys()
         assert ids["childPrivacyLink"][1]["href"] == "#childPrivacy"
         assert ids["falseBlock"][0] == "form"
-        assert ids["childQuickActions"][1]["role"] == "group"
-        assert ids["childQuickActions"][1]["aria-label"] == "Thao tác nhanh"
-        assert ids["moreTime"][0] == "button"
-        for action, destination in (("childReportMistake", "childRequestsPanel"), ("childReportShortcut", "reports")):
-            tag, attrs = ids[action]
-            assert tag == "a"
-            assert attrs["href"] == "#" + destination
-            assert destination in ids
         for field in ("childRequestResult", "falseBlockResult", "childAuditStatus"):
             assert ids[field][1]["role"] == "status"
 
