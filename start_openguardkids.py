@@ -3,19 +3,22 @@
 Luồng chính:
 1. Chọn phương thức chạy hệ thống (Localhost / LAN-Máy Mẹ / Máy Con)
 2. Tự động chuẩn bị môi trường & khởi chạy dịch vụ tương ứng
-3. Chạy Máy Con 1-Click theo hồ sơ Web hoặc đóng gói 1 tệp .zip sạch cho máy khác
+3. Chế độ Máy Con: bắt buộc ghép đôi bằng mã 8 ký tự, tự động khóa Trung Tâm Điều Khiển (cần mật khẩu phụ huynh để mở khóa hoặc tắt), hiển thị Bảng Điều Khiển Của Trẻ và tự mở Web của trẻ
 """
 from __future__ import annotations
 
 import argparse
 import atexit
 from datetime import datetime
+import hashlib
+import hmac
 from http.cookies import SimpleCookie
 import http.client
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import socket
 import ssl
@@ -41,7 +44,7 @@ MODES = ("localhost", "lan-parent", "lan-child")
 MODE_LABELS = {
     "localhost": "Chế độ 1 — Đơn máy (Localhost 127.0.0.1)",
     "lan-parent": "Chế độ 2 — 2 máy LAN/Wi-Fi/VM (Máy Mẹ · Parent Host)",
-    "lan-child": "Chế độ 3 — Máy Con (Ghép đôi & Chạy ngay)",
+    "lan-child": "Chế độ 3 — Máy Con (Ghép đôi bằng mã 8 ký tự & Chạy ngay)",
 }
 PAIR_CODE_RE = re.compile(r"^[23456789A-HJ-NP-Z]{8}$")
 REQUEST_STATUS_VI = {
@@ -116,11 +119,89 @@ def format_duration_vi(seconds: int | None) -> str:
     parts: list[str] = []
     if hours:
         parts.append(f"{hours} giờ")
-    if minutes:
+    if minutes or (hours and secs):
         parts.append(f"{minutes} phút")
-    if not parts:
+    if secs or not parts:
         parts.append(f"{secs} giây")
     return " ".join(parts)
+
+
+def format_countdown_clock(seconds: int | None) -> str:
+    if seconds is None:
+        return "Không giới hạn"
+    total = max(0, int(seconds))
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d}"
+
+
+def format_child_detail_lines(history: list[dict] | None, tasks: list[dict] | None) -> list[str]:
+    lines: list[str] = ["=== Yêu cầu & Phản hồi từ phụ huynh ==="]
+    rows = history or []
+    if not rows:
+        lines.append("Chưa có yêu cầu nào.")
+    for row in rows:
+        title = "Xin thêm giờ" if row.get("kind") == "more_time" else f"Báo chặn nhầm ({row.get('domain', '')})"
+        st_lbl = REQUEST_STATUS_VI.get(row.get("status", ""), row.get("status", ""))
+        fb = f" — Phụ huynh: {row['feedback']}" if row.get("feedback") else ""
+        lines.append(f"• {title}: {st_lbl}{fb}")
+
+    lines.extend(["", "=== Nhiệm vụ thưởng giờ ==="])
+    task_rows = tasks or []
+    if not task_rows:
+        lines.append("Chưa có nhiệm vụ nào.")
+    for t in task_rows:
+        st_lbl = TASK_STATE_VI.get(t.get("state", ""), t.get("state", ""))
+        lines.append(f"• {t.get('title', '')} ({st_lbl}, +{format_duration_vi(t.get('reward_sec', 0))})")
+    return lines
+
+
+def make_session_parent_verifier(username: str, password: str) -> dict:
+    """Tạo bộ kiểm tra mật khẩu phụ huynh trong RAM (PBKDF2-HMAC-SHA256) dùng khi máy chủ tạm ngoại tuyến."""
+    salt = secrets.token_bytes(16)
+    normalized_user = username.strip().lower()
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 200_000)
+    return {"user": normalized_user, "salt": salt.hex(), "digest": digest.hex()}
+
+
+def check_session_parent_verifier(verifier: dict | None, username: str, password: str) -> bool:
+    if not isinstance(verifier, dict):
+        return False
+    if username.strip().lower() != str(verifier.get("user", "")):
+        return False
+    try:
+        salt = bytes.fromhex(str(verifier["salt"]))
+        expected = bytes.fromhex(str(verifier["digest"]))
+    except (KeyError, ValueError):
+        return False
+    actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 200_000)
+    return hmac.compare_digest(actual, expected)
+
+
+def verify_parent_unlock(
+    *,
+    origin: str,
+    pins: list[str] | tuple[str, ...],
+    ca_pem: Path | None,
+    username: str,
+    password: str,
+    otp: str = "",
+    offline_verifier: dict | None = None,
+) -> tuple[bool, str]:
+    """Xác thực tài khoản phụ huynh qua HTTPS+SPKI pin trên Máy Mẹ; chỉ fallback RAM khi mất kết nối mạng."""
+    cleaned_user = username.strip()
+    if not cleaned_user or not password:
+        return False, "Hãy nhập đầy đủ tài khoản và mật khẩu phụ huynh."
+    try:
+        client = PinnedParentClient(origin, pins, ca_pem)
+        client.login(cleaned_user, password, otp)
+        return True, "Xác thực phụ huynh thành công."
+    except OSError as exc:
+        if check_session_parent_verifier(offline_verifier, cleaned_user, password):
+            return True, "Máy chủ đang ngoại tuyến — đã mở khóa bằng xác thực phụ huynh của phiên hiện tại."
+        return False, f"Không kết nối được Máy Mẹ để xác thực ({exc}). Hãy kiểm tra kết nối tới Máy Mẹ."
+    except Exception as exc:
+        return False, str(exc)
 
 
 def collect_system_status(root: Path = ROOT) -> dict:
@@ -675,13 +756,13 @@ def run_export_progress_pdf(root: Path = ROOT) -> Path:
 
 
 # ---------------------------------------------------------------------------
-# Giao diện đồ họa Tkinter: Thẻ chọn trực quan, nút phân cấp & 1-Click Máy Con
+# Giao diện đồ họa Tkinter: Khóa Trung Tâm Điều Khiển ở chế độ Máy Con
 # ---------------------------------------------------------------------------
 
 GUI_MODE_OPTIONS = (
     ("localhost", "Chạy đơn máy (Localhost)", "Chạy nhanh Server & mở Web Dashboard ngay trên máy này."),
     ("lan-parent", "Máy Mẹ — LAN / VM", "Bật Server LAN, xuất gói .zip cho Máy Con rồi mở Web."),
-    ("lan-child", "Máy Con — Child PC", "Ghép đôi qua hồ sơ Web hoặc mã 8 ký tự và chạy ngay."),
+    ("lan-child", "Máy Con — Child PC", "Bắt buộc nhập mã ghép đôi 8 ký tự, khóa Trung Tâm & chạy ngay."),
 )
 
 
@@ -712,17 +793,27 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         "primary": {
             "bg": ACCENT, "fg": "#ffffff", "hover": ACCENT_HOVER, "active": ACCENT_ACTIVE,
             "border": ACCENT, "dis_bg": "#a5b4fc", "dis_fg": "#f8fafc", "dis_border": "#a5b4fc",
-            "font": ("Segoe UI", 10, "bold"), "padx": 15, "pady": 7,
+            "font": ("Segoe UI", 10, "bold"), "padx": 14, "pady": 7,
         },
         "secondary": {
             "bg": "#f8fafc", "fg": INK, "hover": "#eef2ff", "active": "#e0e7ff",
             "border": "#cbd5e1", "dis_bg": "#f1f5f9", "dis_fg": "#94a3b8", "dis_border": "#e2e8f0",
-            "font": ("Segoe UI", 10), "padx": 12, "pady": 7,
+            "font": ("Segoe UI", 10), "padx": 11, "pady": 7,
+        },
+        "ghost": {
+            "bg": "#eef2ff", "fg": ACCENT, "hover": "#e0e7ff", "active": "#c7d2fe",
+            "border": "#c7d2fe", "dis_bg": "#f1f5f9", "dis_fg": "#94a3b8", "dis_border": "#e2e8f0",
+            "font": ("Segoe UI", 10, "bold"), "padx": 11, "pady": 7,
+        },
+        "safety": {
+            "bg": OK_BG, "fg": OK_FG, "hover": "#d1fae5", "active": "#a7f3d0",
+            "border": OK_BORDER, "dis_bg": "#f1f5f9", "dis_fg": "#94a3b8", "dis_border": "#e2e8f0",
+            "font": ("Segoe UI", 10, "bold"), "padx": 11, "pady": 7,
         },
         "danger": {
             "bg": ERR_BG, "fg": ERR_FG, "hover": "#fee2e2", "active": "#fecaca",
             "border": ERR_BORDER, "dis_bg": "#f8fafc", "dis_fg": "#94a3b8", "dis_border": "#e2e8f0",
-            "font": ("Segoe UI", 10, "bold"), "padx": 12, "pady": 7,
+            "font": ("Segoe UI", 10, "bold"), "padx": 11, "pady": 7,
         },
         "compact": {
             "bg": "#ffffff", "fg": INK, "hover": "#eef2ff", "active": "#e0e7ff",
@@ -890,26 +981,32 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     defaults = infer_server_trust_defaults(ROOT)
     saved_profile = read_child_runner_profile(ROOT)
     initial_host = urlsplit(defaults.get("origin") or "https://localhost:8443").hostname or "localhost"
-    mode_var = tk.StringVar(value=initial_mode if initial_mode in MODES else "localhost")
-    lan_host_var = tk.StringVar(value=initial_host if initial_host not in {"localhost", "127.0.0.1"} else "")
-    port_var = tk.StringVar(value="8443")
-    origin_var = tk.StringVar(value=defaults.get("origin") or "https://localhost:8443")
-    pin_var = tk.StringVar(value=(defaults.get("pins") or [""])[0])
-    ca_var = tk.StringVar(value=defaults.get("ca_pem") or "")
-    open_browser_var = tk.BooleanVar(value=auto_open_browser)
-    export_bundle_var = tk.BooleanVar(value=True)
-    live_status_var = tk.StringVar(value="○ Chưa chạy")
-    header_pill_var = tk.StringVar(value="○ Sẵn sàng")
+    mode_var = tk.StringVar(master=root, value=initial_mode if initial_mode in MODES else "localhost")
+    lan_host_var = tk.StringVar(master=root, value=initial_host if initial_host not in {"localhost", "127.0.0.1"} else "")
+    port_var = tk.StringVar(master=root, value="8443")
+    origin_var = tk.StringVar(master=root, value=defaults.get("origin") or "https://localhost:8443")
+    pin_var = tk.StringVar(master=root, value=(defaults.get("pins") or [""])[0])
+    ca_var = tk.StringVar(master=root, value=defaults.get("ca_pem") or "")
+    open_browser_var = tk.BooleanVar(master=root, value=auto_open_browser)
+    export_bundle_var = tk.BooleanVar(master=root, value=True)
+    live_status_var = tk.StringVar(master=root, value="○ Chưa chạy")
+    header_title_var = tk.StringVar(master=root, value="OpenGuard Kids — Trung Tâm Điều Khiển")
+    header_sub_var = tk.StringVar(master=root, value="Công cụ đồng hành minh bạch · Khởi chạy Server hoặc ghép đôi Máy Con trên cùng ứng dụng")
+    header_pill_var = tk.StringVar(master=root, value="○ Sẵn sàng")
 
-    # Biến ghép đôi Máy Con
-    parent_login_var = tk.StringVar(value="demo.parent")
-    parent_pw_var = tk.StringVar()
-    child_pick_var = tk.StringVar()
-    pair_code_var = tk.StringVar()
-    child_pair_headline_var = tk.StringVar(value="● Chưa ghép đôi")
-    child_pair_detail_var = tk.StringVar(value="Chưa kết nối tới Máy Mẹ.")
+    # Biến ghép đôi Máy Con (bắt buộc mã 8 ký tự) & Bảng điều khiển của trẻ
+    parent_login_var = tk.StringVar(master=root, value="demo.parent")
+    pair_code_var = tk.StringVar(master=root)
+    child_pair_headline_var = tk.StringVar(master=root, value="● Chưa ghép đôi")
+    child_pair_detail_var = tk.StringVar(master=root, value="Chưa kết nối tới Máy Mẹ.")
+    child_rem_var = tk.StringVar(master=root, value="Đang tải...")
+    child_state_var = tk.StringVar(master=root, value="Đang kết nối với Máy Mẹ...")
+    child_notice_var = tk.StringVar(master=root, value="Ứng dụng đang chạy công khai theo quy tắc của phụ huynh.")
 
     child_runner = ChildRunnerProcess(ROOT)
+    already_paired = bool(saved_profile.get("device_id"))
+    start_locked_child = bool(mode_var.get() == "lan-child" and already_paired)
+
     state: dict = {
         "server_proc": None,
         "server_running": False,
@@ -917,34 +1014,38 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         "active_mode": mode_var.get(),
         "parent_client": None,
         "children": [],
-        "child_web_client": None,
-        "child_web_rows": [],
-        "child_pair_method": "web",  # "web" | "code"
         "child_busy": False,
+        "pending_pair_lock": False,
+        "child_locked": start_locked_child,
+        "offline_parent_verifier": None,
         "child_snapshot": {
             "running": False,
-            "enrolled": bool(saved_profile.get("device_id")),
+            "enrolled": already_paired,
             "child_name": saved_profile.get("child_name", ""),
             "device_id": saved_profile.get("device_id", ""),
             "policy_version": 0,
             "online": False,
             "remaining_sec": None,
+            "used_sec": 0,
             "simulated_locked": False,
             "lock_notice": "",
             "notice": "",
             "history": [],
             "tasks": [],
         },
-        "child_win": None,
-        "child_win_widgets": {},
         "lock_win": None,
+        "lock_notice_var": None,
+        "lock_header_var": None,
+        "unlock_win": None,
         "closing": False,
         "log_visible": False,
         "adv_win": None,
+        "child_detail_sig": None,
+        "last_child_panel_sig": None,
     }
 
     # ------------------------------------------------------------------
-    # HEADER BANNER
+    # HEADER BANNER CHUNG (Đổi nội dung theo chế độ Phụ huynh / Trẻ)
     # ------------------------------------------------------------------
     hdr_wrap = tk.Frame(root, bg=HEADER)
     hdr_wrap.pack(fill="x")
@@ -952,7 +1053,6 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     hdr = tk.Frame(hdr_wrap, bg=HEADER, padx=18, pady=12)
     hdr.pack(fill="x")
 
-    # Logo chiếc khiên vẽ bằng Canvas
     shield_cv = tk.Canvas(hdr, width=38, height=38, bg=HEADER, highlightthickness=0)
     shield_cv.pack(side="left", padx=(0, 12))
     shield_cv.create_polygon(
@@ -964,11 +1064,11 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     hdr_text = tk.Frame(hdr, bg=HEADER)
     hdr_text.pack(side="left", fill="x", expand=True)
     tk.Label(
-        hdr_text, text="OpenGuard Kids — Trung Tâm Điều Khiển",
+        hdr_text, textvariable=header_title_var,
         bg=HEADER, fg="#ffffff", font=("Segoe UI", 13, "bold"), anchor="w",
     ).pack(fill="x")
     tk.Label(
-        hdr_text, text="Công cụ đồng hành minh bạch · Khởi chạy Server hoặc ghép đôi Máy Con trên cùng ứng dụng",
+        hdr_text, textvariable=header_sub_var,
         bg=HEADER, fg=HEADER_SUB, font=("Segoe UI", 9), anchor="w",
     ).pack(fill="x", pady=(2, 0))
 
@@ -978,13 +1078,12 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     )
     header_pill.pack(side="right", padx=(10, 0))
 
-    # Vùng nội dung chính
+    # ==================================================================
+    # VÙNG A: TRUNG TÂM ĐIỀU KHIỂN (PHỤ HUYNH / ĐÃ MỞ KHÓA)
+    # ==================================================================
     main_area = tk.Frame(root, bg=CANVAS)
-    main_area.pack(fill="both", expand=True, padx=16, pady=(12, 10))
 
-    # ------------------------------------------------------------------
     # KHỐI 1: 3 THẺ CHỌN CHẾ ĐỘ NGANG TRỰC QUAN
-    # ------------------------------------------------------------------
     step1_outer, step1_body = make_card(
         main_area, badge="BƯỚC 1", title="Chọn phương thức chạy",
         subtitle="Bấm vào một thẻ để chuyển chế độ", pad=(14, 10),
@@ -999,7 +1098,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     CARD_META = {
         "localhost": ("💻", "Đơn máy (Localhost)", "Chạy nhanh Server & mở Web ngay trên máy này."),
         "lan-parent": ("📡", "Máy Mẹ (LAN / VM)", "Bật Server LAN, tạo gói .zip cho Máy Con & mở Web."),
-        "lan-child": ("🛡️", "Máy Con (Child PC)", "Ghép đôi qua hồ sơ Web hoặc mã 8 ký tự & chạy ngay."),
+        "lan-child": ("🛡️", "Máy Con (Child PC)", "Bắt buộc nhập mã ghép đôi 8 ký tự, khóa Trung Tâm & chạy ngay."),
     }
     mode_cards: dict[str, dict] = {}
 
@@ -1061,9 +1160,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         if mode_var.get() != key:
             _style_mode_card(key, selected=False, hovered=entering)
 
-    # ------------------------------------------------------------------
     # KHỐI 2: KHU VỰC THAO TÁC ĐỘNG THEO CHẾ ĐỘ ĐANG CHỌN
-    # ------------------------------------------------------------------
     step2_outer, step2_body = make_card(
         main_area, badge="BƯỚC 2", title="Khởi chạy & Thao tác", pad=(14, 11),
     )
@@ -1113,12 +1210,11 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     btn_lan_copy = StyledButton(lan_url_strip, text="📋 Sao chép", variant="compact")
     btn_lan_copy.pack(side="right")
 
-    # --- Panel 3: Máy Con (User-Mode tích hợp) ---
+    # --- Panel 3: Máy Con (BẮT BUỘC nhập mã ghép đôi 8 ký tự) ---
     lan_child_panel = tk.Frame(step2_body, bg=SURFACE)
     child_pair_frame = tk.Frame(lan_child_panel, bg=SURFACE)
     child_pair_frame.columnconfigure(1, weight=1)
 
-    # Hàng 0: Địa chỉ Máy Mẹ
     tk.Label(child_pair_frame, text="Địa chỉ Máy Mẹ (HTTPS):", bg=SURFACE, fg=INK, font=("Segoe UI", 9, "bold")).grid(
         row=0, column=0, sticky="w", pady=(0, 8),
     )
@@ -1126,62 +1222,28 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         row=0, column=1, sticky="ew", padx=(10, 0), pady=(0, 8),
     )
 
-    # Hàng 1: Thanh chuyển 2 phương thức ghép đôi dạng Segmented Pill
-    seg_row = tk.Frame(child_pair_frame, bg=SURFACE)
-    seg_row.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(0, 8))
-    seg_pill = tk.Frame(seg_row, bg="#e2e8f0", padx=3, pady=3)
-    seg_pill.pack(side="left")
-
-    tab_web_btn = tk.Button(
-        seg_pill, text="👤 Chọn hồ sơ từ Web", bd=0, relief="flat", padx=12, pady=4,
-        font=("Segoe UI", 9, "bold"), cursor="hand2", highlightthickness=0,
-    )
-    tab_web_btn.pack(side="left", padx=(0, 2))
-    tab_code_btn = tk.Button(
-        seg_pill, text="🔑 Nhập mã 8 ký tự", bd=0, relief="flat", padx=12, pady=4,
-        font=("Segoe UI", 9, "bold"), cursor="hand2", highlightthickness=0,
-    )
-    tab_code_btn.pack(side="left")
-
-    # Sub-panel Cách 1: Chọn hồ sơ Web
-    web_pair_sub = tk.Frame(child_pair_frame, bg=SUBTLE_BG, highlightbackground=BORDER, highlightthickness=1, padx=10, pady=8)
-    web_pair_sub.columnconfigure(1, weight=1)
-    web_pair_sub.columnconfigure(3, weight=1)
-    tk.Label(web_pair_sub, text="Tài khoản phụ huynh:", bg=SUBTLE_BG, fg=INK, font=("Segoe UI", 9)).grid(row=0, column=0, sticky="w", pady=3)
-    ttk.Entry(web_pair_sub, textvariable=parent_login_var, style="OGK.TEntry", width=16, font=("Segoe UI", 9)).grid(
-        row=0, column=1, sticky="ew", padx=(6, 10), pady=3,
-    )
-    tk.Label(web_pair_sub, text="Mật khẩu:", bg=SUBTLE_BG, fg=INK, font=("Segoe UI", 9)).grid(row=0, column=2, sticky="w", pady=3)
-    pw_wrap = tk.Frame(web_pair_sub, bg=SUBTLE_BG)
-    pw_wrap.grid(row=0, column=3, sticky="ew", padx=(6, 0), pady=3)
-    pw_wrap.columnconfigure(0, weight=1)
-    pw_entry = ttk.Entry(pw_wrap, textvariable=parent_pw_var, style="OGK.TEntry", show="*", width=16, font=("Segoe UI", 9))
-    pw_entry.grid(row=0, column=0, sticky="ew", padx=(0, 6))
-    btn_load_profiles = StyledButton(pw_wrap, text="↻ Tải hồ sơ", variant="compact_ghost")
-    btn_load_profiles.grid(row=0, column=1)
-
-    tk.Label(web_pair_sub, text="Chọn hồ sơ trẻ:", bg=SUBTLE_BG, fg=INK, font=("Segoe UI", 9)).grid(row=1, column=0, sticky="w", pady=3)
-    child_profile_combo = ttk.Combobox(web_pair_sub, textvariable=child_pick_var, state="readonly", style="OGK.TCombobox", font=("Segoe UI", 9))
-    child_profile_combo.grid(row=1, column=1, columnspan=3, sticky="ew", padx=(6, 0), pady=3)
-
-    # Sub-panel Cách 2: Nhập mã 8 ký tự
     code_pair_sub = tk.Frame(child_pair_frame, bg=SUBTLE_BG, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=10)
+    code_pair_sub.grid(row=1, column=0, columnspan=2, sticky="ew")
     code_pair_sub.columnconfigure(1, weight=1)
-    tk.Label(code_pair_sub, text="Mã ghép đôi (8 ký tự):", bg=SUBTLE_BG, fg=INK, font=("Segoe UI", 9, "bold")).grid(row=0, column=0, sticky="w", pady=2)
-    code_entry = ttk.Entry(code_pair_sub, textvariable=pair_code_var, style="OGK.TEntry", width=18, font=("Consolas", 11, "bold"))
+    tk.Label(code_pair_sub, text="Mã ghép đôi 8 ký tự (bắt buộc):", bg=SUBTLE_BG, fg=INK, font=("Segoe UI", 9, "bold")).grid(
+        row=0, column=0, sticky="w", pady=2,
+    )
+    code_entry = ttk.Entry(code_pair_sub, textvariable=pair_code_var, style="OGK.TEntry", width=18, font=("Consolas", 12, "bold"))
     code_entry.grid(row=0, column=1, sticky="w", padx=(10, 0), pady=2)
     tk.Label(
         code_pair_sub,
-        text="Lấy mã 8 ký tự (hiệu lực 10 phút) từ Web Dashboard phụ huynh hoặc mục Nâng cao...",
-        bg=SUBTLE_BG, fg=MUTED, font=("Segoe UI", 8), anchor="w",
-    ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(5, 0))
+        text="Phụ huynh tạo mã ghép đôi 8 ký tự (hiệu lực 10 phút) tại Web Dashboard → Thiết bị → Ghép đôi thiết bị, hoặc trong ⚙ Nâng cao...",
+        bg=SUBTLE_BG, fg=MUTED, font=("Segoe UI", 8), anchor="w", justify="left", wraplength=690,
+    ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
     child_pair_btn_row = tk.Frame(child_pair_frame, bg=SURFACE)
-    child_pair_btn_row.grid(row=3, column=0, columnspan=2, sticky="w", pady=(10, 0))
-    btn_pair_and_run = StyledButton(child_pair_btn_row, text="🔗  Ghép đôi & Chạy Máy Con", variant="primary")
-    btn_pair_and_run.pack(side="left")
+    child_pair_btn_row.grid(row=2, column=0, columnspan=2, sticky="w", pady=(10, 0))
+    btn_pair_and_run = StyledButton(child_pair_btn_row, text="🔗  Ghép đôi bằng mã & Chạy Máy Con", variant="primary")
+    btn_pair_and_run.pack(side="left", padx=(0, 8))
+    btn_pair_open_web = StyledButton(child_pair_btn_row, text="🌐  Mở Web của trẻ", variant="ghost")
+    btn_pair_open_web.pack(side="left")
 
-    # Thẻ trạng thái khi Máy Con đã ghép đôi / đang chạy
+    # Thẻ trạng thái Máy Con khi phụ huynh đã mở khóa Trung Tâm
     child_active_frame = tk.Frame(lan_child_panel, bg=SURFACE)
     child_status_box = tk.Frame(child_active_frame, bg=OK_BG, highlightbackground=OK_BORDER, highlightthickness=1, padx=12, pady=10)
     child_status_box.pack(fill="x", pady=(0, 10))
@@ -1192,16 +1254,16 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
 
     child_active_btns = tk.Frame(child_active_frame, bg=SURFACE)
     child_active_btns.pack(fill="x")
-    btn_child_board = StyledButton(child_active_btns, text="📊  Mở bảng của trẻ", variant="primary")
+    btn_lock_to_child = StyledButton(child_active_btns, text="🔒  Khóa về Bảng của trẻ", variant="primary")
+    btn_child_web = StyledButton(child_active_btns, text="🌐  Mở lại Web của trẻ", variant="ghost")
     btn_child_toggle_run = StyledButton(child_active_btns, text="⏸  Dừng Máy Con", variant="secondary")
-    btn_child_disconnect = StyledButton(child_active_btns, text="✕  Ngắt kết nối / Ghép lại", variant="danger")
-    btn_child_board.pack(side="left", padx=(0, 8))
+    btn_child_disconnect = StyledButton(child_active_btns, text="✕  Ngắt kết nối", variant="danger")
+    btn_lock_to_child.pack(side="left", padx=(0, 8))
+    btn_child_web.pack(side="left", padx=(0, 8))
     btn_child_toggle_run.pack(side="left", padx=(0, 8))
     btn_child_disconnect.pack(side="left")
 
-    # ------------------------------------------------------------------
     # KHỐI 3: THANH TRẠNG THÁI ĐÁY & NÚT PHỤ
-    # ------------------------------------------------------------------
     status_outer = tk.Frame(main_area, bg=BORDER)
     status_outer.pack(fill="x", pady=(0, 4))
     status_bar = tk.Frame(status_outer, bg=SURFACE, padx=12, pady=8)
@@ -1245,14 +1307,70 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
 
     StyledButton(log_hdr, text="Xóa", variant="compact", command=on_clear_log).pack(side="right")
 
+    # ==================================================================
+    # VÙNG B: BẢNG ĐIỀU KHIỂN CỦA TRẺ (CHẾ ĐỘ KHÓA TRUNG TÂM ĐIỀU KHIỂN)
+    # ==================================================================
+    child_mode_area = tk.Frame(root, bg=CANVAS)
+
+    c_quota = tk.Frame(child_mode_area, bg=ACCENT_SOFT, highlightbackground=ACCENT_BORDER, highlightthickness=1, padx=16, pady=11)
+    c_quota.pack(fill="x", pady=(0, 9))
+    tk.Label(c_quota, text="THỜI GIAN CÒN LẠI HÔM NAY", bg=ACCENT_SOFT, fg=MUTED, font=("Segoe UI", 8, "bold")).pack(anchor="w")
+    tk.Label(c_quota, textvariable=child_rem_var, bg=ACCENT_SOFT, fg=ACCENT, font=("Segoe UI", 22, "bold")).pack(anchor="w", pady=(2, 2))
+    tk.Label(c_quota, textvariable=child_state_var, bg=ACCENT_SOFT, fg=INK, font=("Segoe UI", 9), anchor="w").pack(fill="x")
+
+    c_notice = tk.Frame(child_mode_area, bg=WARN_BG, highlightbackground=WARN_BORDER, highlightthickness=1, padx=14, pady=8)
+    c_notice.pack(fill="x", pady=(0, 9))
+    tk.Label(c_notice, textvariable=child_notice_var, bg=WARN_BG, fg=INK, font=("Segoe UI", 9), justify="left", wraplength=740, anchor="w").pack(fill="x")
+
+    c_act = tk.Frame(child_mode_area, bg=CANVAS)
+    c_act.pack(fill="x", pady=(0, 9))
+    btn_c_more_time = StyledButton(c_act, text="⏱  Xin thêm giờ", variant="primary")
+    btn_c_report = StyledButton(c_act, text="⚑  Báo trang bị chặn nhầm", variant="secondary")
+    btn_c_web = StyledButton(c_act, text="🌐  Mở lại Web của trẻ", variant="ghost")
+    btn_c_111 = StyledButton(c_act, text="📞  Hỗ trợ 111", variant="safety")
+    btn_c_refresh = StyledButton(c_act, text="↻ Làm mới", variant="compact")
+    btn_c_more_time.pack(side="left", padx=(0, 8))
+    btn_c_report.pack(side="left", padx=(0, 8))
+    btn_c_web.pack(side="left", padx=(0, 8))
+    btn_c_111.pack(side="left", padx=(0, 8))
+    btn_c_refresh.pack(side="right")
+
+    c_det_outer, c_det_inner = make_card(
+        child_mode_area, badge="MINH BẠCH", title="Phản hồi từ bố mẹ & Nhiệm vụ thưởng giờ", pad=(12, 8),
+    )
+    c_det_outer.pack(fill="both", expand=True, pady=(0, 9))
+    c_det_wrap = tk.Frame(c_det_inner, bg=SURFACE)
+    c_det_wrap.pack(fill="both", expand=True)
+    c_det_scroll = ttk.Scrollbar(c_det_wrap, orient="vertical")
+    child_detail_text = tk.Text(
+        c_det_wrap, wrap="word", bg=SURFACE, fg=INK, font=("Segoe UI", 9),
+        height=8, bd=0, yscrollcommand=c_det_scroll.set,
+    )
+    c_det_scroll.config(command=child_detail_text.yview)
+    c_det_scroll.pack(side="right", fill="y")
+    child_detail_text.pack(fill="both", expand=True)
+    child_detail_text.configure(state="disabled")
+
+    c_foot_outer = tk.Frame(child_mode_area, bg=BORDER)
+    c_foot_outer.pack(fill="x")
+    c_foot = tk.Frame(c_foot_outer, bg=SURFACE, padx=12, pady=8)
+    c_foot.pack(fill="both", expand=True, padx=1, pady=1)
+    tk.Label(
+        c_foot,
+        text="🔒 Trung Tâm Điều Khiển đang khóa · Không thể tắt hoặc đổi cài đặt nếu thiếu mật khẩu phụ huynh",
+        bg=SURFACE, fg=MUTED, font=("Segoe UI", 9, "bold"), anchor="w",
+    ).pack(side="left", fill="x", expand=True)
+    btn_parent_unlock = StyledButton(c_foot, text="🔑 Phụ huynh mở khóa", variant="compact_primary")
+    btn_parent_unlock.pack(side="right")
+
     # ------------------------------------------------------------------
-    # CÁC HÀM XỬ LÝ & CẬP NHẬT GIAO DIỆN
+    # CÁC HÀM XỬ LÝ & CHUYỂN ĐỔI KHÓA CHẾ ĐỘ MÁY CON
     # ------------------------------------------------------------------
     def _safe_parent(win):
         return win if (win is not None and win.winfo_exists()) else root
 
     def set_log_visible(show: bool):
-        if state["closing"] or show == state["log_visible"]:
+        if state["closing"] or show == state["log_visible"] or state["child_locked"]:
             return
         state["log_visible"] = show
         if show:
@@ -1279,173 +1397,297 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         if chosen:
             target.set(chosen)
 
+    def _apply_shell_lock_view():
+        """Hiển thị duy nhất Bảng Của Trẻ khi child_locked=True, khóa hoàn toàn Trung Tâm Điều Khiển."""
+        if state["child_locked"]:
+            adv = state.get("adv_win")
+            if adv is not None and adv.winfo_exists():
+                adv.destroy()
+                state["adv_win"] = None
+            if main_area.winfo_manager():
+                main_area.pack_forget()
+            if not child_mode_area.winfo_manager():
+                child_mode_area.pack(fill="both", expand=True, padx=16, pady=(12, 10))
+            root.title("OpenGuard Kids – Bảng Điều Khiển Của Trẻ")
+            header_title_var.set("OpenGuard Kids — Bảng Điều Khiển Của Trẻ")
+            header_sub_var.set("● Ứng dụng đang chạy công khai · Chỉ có bảng của trẻ và Web của trẻ được sử dụng")
+            root.deiconify()
+            root.lift()
+        else:
+            if child_mode_area.winfo_manager():
+                child_mode_area.pack_forget()
+            if not main_area.winfo_manager():
+                main_area.pack(fill="both", expand=True, padx=16, pady=(12, 10))
+            root.title("OpenGuard Kids – Trung Tâm Điều Khiển")
+            header_title_var.set("OpenGuard Kids — Trung Tâm Điều Khiển")
+            header_sub_var.set("Công cụ đồng hành minh bạch · Khởi chạy Server hoặc ghép đôi Máy Con trên cùng ứng dụng")
+        _refresh_child_board()
+
+    def _prompt_parent_auth(*, title: str, subtitle: str, on_verified):
+        """Hộp thoại yêu cầu mật khẩu phụ huynh (xác thực qua Máy Mẹ + hỗ trợ TOTP)."""
+        existing = state.get("unlock_win")
+        if existing is not None and existing.winfo_exists():
+            existing.lift()
+            existing.focus_force()
+            return
+
+        dlg = tk.Toplevel(root)
+        dlg.title(title)
+        dlg.geometry("450x305")
+        dlg.resizable(False, False)
+        dlg.configure(background=CANVAS)
+        dlg.transient(root)
+        dlg.grab_set()
+        state["unlock_win"] = dlg
+
+        top = tk.Frame(dlg, bg=HEADER, padx=16, pady=10)
+        top.pack(fill="x")
+        tk.Label(top, text=f"🔑 {title}", bg=HEADER, fg="#ffffff", font=("Segoe UI", 11, "bold"), anchor="w").pack(fill="x")
+        tk.Label(top, text=subtitle, bg=HEADER, fg=HEADER_SUB, font=("Segoe UI", 8), anchor="w", wraplength=410, justify="left").pack(fill="x", pady=(2, 0))
+
+        body = tk.Frame(dlg, bg=SURFACE, padx=16, pady=14, highlightbackground=BORDER, highlightthickness=1)
+        body.pack(fill="both", expand=True, padx=14, pady=12)
+        body.columnconfigure(1, weight=1)
+
+        u_var = tk.StringVar(master=dlg, value=parent_login_var.get().strip() or "demo.parent")
+        p_var = tk.StringVar(master=dlg)
+        o_var = tk.StringVar(master=dlg)
+        err_var = tk.StringVar(master=dlg)
+
+        tk.Label(body, text="Tài khoản phụ huynh:", bg=SURFACE, fg=INK, font=("Segoe UI", 9, "bold")).grid(row=0, column=0, sticky="w", pady=4)
+        ttk.Entry(body, textvariable=u_var, style="OGK.TEntry").grid(row=0, column=1, sticky="ew", padx=(8, 0), pady=4)
+        tk.Label(body, text="Mật khẩu:", bg=SURFACE, fg=INK, font=("Segoe UI", 9, "bold")).grid(row=1, column=0, sticky="w", pady=4)
+        p_entry = ttk.Entry(body, textvariable=p_var, style="OGK.TEntry", show="*")
+        p_entry.grid(row=1, column=1, sticky="ew", padx=(8, 0), pady=4)
+        tk.Label(body, text="Mã TOTP (nếu bật):", bg=SURFACE, fg=MUTED, font=("Segoe UI", 9)).grid(row=2, column=0, sticky="w", pady=4)
+        ttk.Entry(body, textvariable=o_var, style="OGK.TEntry").grid(row=2, column=1, sticky="ew", padx=(8, 0), pady=4)
+
+        tk.Label(body, textvariable=err_var, bg=SURFACE, fg=ERR_FG, font=("Segoe UI", 8, "bold"), wraplength=380, justify="left", anchor="w").grid(
+            row=3, column=0, columnspan=2, sticky="ew", pady=(6, 6),
+        )
+
+        btn_row = tk.Frame(body, bg=SURFACE)
+        btn_row.grid(row=4, column=0, columnspan=2, sticky="e", pady=(4, 0))
+
+        def close_dlg():
+            if dlg.winfo_exists():
+                dlg.destroy()
+            state["unlock_win"] = None
+
+        btn_ok = StyledButton(btn_row, text="Xác nhận", variant="compact_primary")
+        btn_cancel = StyledButton(btn_row, text="Hủy", variant="compact", command=close_dlg)
+        btn_cancel.pack(side="right")
+        btn_ok.pack(side="right", padx=(0, 8))
+
+        def submit():
+            u_val = u_var.get().strip()
+            p_val = p_var.get()
+            o_val = o_var.get().strip()
+            if not u_val or not p_val:
+                err_var.set("Hãy nhập tài khoản và mật khẩu phụ huynh.")
+                return
+            try:
+                target_origin, pins, ca_path = _ensure_trust_for_child()
+            except ValueError as exc:
+                err_var.set(str(exc))
+                return
+            btn_ok.configure(text="Đang kiểm tra...", state="disabled")
+            err_var.set("")
+
+            def worker():
+                ok, msg = verify_parent_unlock(
+                    origin=target_origin,
+                    pins=pins,
+                    ca_pem=ca_path,
+                    username=u_val,
+                    password=p_val,
+                    otp=o_val,
+                    offline_verifier=state.get("offline_parent_verifier"),
+                )
+
+                def finish():
+                    if state["closing"] or not dlg.winfo_exists():
+                        return
+                    if ok:
+                        state["offline_parent_verifier"] = make_session_parent_verifier(u_val, p_val)
+                        parent_login_var.set(u_val)
+                        close_dlg()
+                        on_verified(msg)
+                    else:
+                        btn_ok.configure(text="Xác nhận", state="normal")
+                        p_var.set("")
+                        err_var.set(msg)
+                        p_entry.focus_set()
+
+                _schedule_ui(finish)
+
+            Thread(target=worker, daemon=True).start()
+
+        btn_ok.configure(command=submit)
+        p_entry.bind("<Return>", lambda _e: submit())
+        dlg.protocol("WM_DELETE_WINDOW", close_dlg)
+        p_entry.focus_set()
+
+    def on_request_parent_unlock():
+        def unlocked(msg: str):
+            state["child_locked"] = False
+            _apply_shell_lock_view()
+            _refresh_action_buttons()
+            log(f"[OK] Phụ huynh đã mở khóa Trung Tâm Điều Khiển ({msg}).")
+
+        _prompt_parent_auth(
+            title="Mở khóa Trung Tâm Điều Khiển",
+            subtitle="Nhập tài khoản & mật khẩu phụ huynh để truy cập cài đặt hệ thống.",
+            on_verified=unlocked,
+        )
+
+    def on_lock_to_child_mode():
+        state["child_locked"] = True
+        _apply_shell_lock_view()
+        _refresh_action_buttons()
+        log("> Đã khóa Trung Tâm Điều Khiển — chỉ cho phép sử dụng Bảng của trẻ.")
+
+    def _close_simulated_lock_modal():
+        lw = state.get("lock_win")
+        if lw is not None and lw.winfo_exists():
+            lw.destroy()
+        state["lock_win"] = None
+        state["lock_notice_var"] = None
+        state["lock_header_var"] = None
+
     def _show_simulated_lock_modal(notice: str):
+        body_text = (
+            (notice or "Phụ huynh đã chọn Khóa ngay.")
+            + "\n\n(Đang chạy chế độ Máy Con: cần mật khẩu phụ huynh hoặc lệnh Mở khóa từ Web phụ huynh để gỡ khóa.)"
+        )
+        lowered = (notice or "").lower()
+        hdr_text = (
+            "🔒 Đã tạm khóa theo quy tắc thời gian"
+            if ("hạn mức" in lowered or "ngân sách" in lowered or "khung giờ" in lowered)
+            else "🔒 Phụ huynh đã gửi lệnh Khóa ngay"
+        )
         existing = state.get("lock_win")
         if existing is not None and existing.winfo_exists():
+            if state.get("lock_notice_var") is not None:
+                state["lock_notice_var"].set(body_text)
+            if state.get("lock_header_var") is not None:
+                state["lock_header_var"].set(hdr_text)
             existing.lift()
             return
         lw = tk.Toplevel(root)
-        lw.title("OpenGuard Kids – Mô Phỏng Khóa Máy Con")
-        lw.geometry("500x240")
+        lw.title("OpenGuard Kids – Tạm Khóa Máy Con")
+        lw.geometry("500x245")
         lw.configure(background=SURFACE)
         lw.transient(root)
         state["lock_win"] = lw
+        hdr_var = tk.StringVar(master=lw, value=hdr_text)
+        notice_var = tk.StringVar(master=lw, value=body_text)
+        state["lock_header_var"] = hdr_var
+        state["lock_notice_var"] = notice_var
         top = tk.Frame(lw, bg=ERR_BG, padx=16, pady=12)
         top.pack(fill="x")
         tk.Label(
-            top, text="🔒 Phụ huynh đã gửi lệnh Khóa ngay", bg=ERR_BG, fg=ERR_FG,
+            top, textvariable=hdr_var, bg=ERR_BG, fg=ERR_FG,
             font=("Segoe UI", 12, "bold"), anchor="w",
         ).pack(fill="x")
         tk.Label(
             lw,
-            text=(notice or "Phụ huynh đã chọn Khóa ngay.") + "\n\n(Đang chạy thử chế độ người dùng: hiển thị màn hình mô phỏng an toàn thay vì khóa cứng phiên Windows hiện tại.)",
+            textvariable=notice_var,
             bg=SURFACE, fg=INK, font=("Segoe UI", 10), justify="left", wraplength=460, padx=16, pady=14,
         ).pack(fill="x")
 
-        def on_dismiss():
+        def do_dismiss():
             child_runner.send({"cmd": "dismiss_lock"})
-            if lw.winfo_exists():
-                lw.destroy()
-            state["lock_win"] = None
+            _close_simulated_lock_modal()
 
-        StyledButton(lw, text="Gỡ khóa mô phỏng (chỉ chế độ thử)", variant="secondary", command=on_dismiss).pack(pady=(0, 12))
+        def request_dismiss():
+            if state["child_locked"]:
+                _prompt_parent_auth(
+                    title="Phụ huynh gỡ khóa tạm thời",
+                    subtitle="Nhập tài khoản & mật khẩu phụ huynh để gỡ màn hình khóa trên Máy Con.",
+                    on_verified=lambda _msg: do_dismiss(),
+                )
+            else:
+                do_dismiss()
+
+        lw.protocol("WM_DELETE_WINDOW", request_dismiss)
+        StyledButton(lw, text="🔑 Phụ huynh gỡ khóa...", variant="secondary", command=request_dismiss).pack(pady=(0, 12))
 
     def _refresh_child_board():
-        cw = state.get("child_win")
-        if cw is None or not cw.winfo_exists():
-            return
-        w = state["child_win_widgets"]
         snap = state["child_snapshot"]
-        w["rem_var"].set(format_duration_vi(snap.get("remaining_sec")))
+        rem = snap.get("remaining_sec")
+        has_quota_data = rem is not None or bool(snap.get("transparency")) or int(snap.get("policy_version") or 0) > 0
+        if not has_quota_data:
+            child_rem_var.set("Đang tải...")
+        elif rem is None:
+            child_rem_var.set("Không giới hạn")
+        else:
+            child_rem_var.set(f"{format_countdown_clock(rem)}  ({format_duration_vi(rem)})")
         online_txt = "Đang kết nối (Online)" if snap.get("online") else ("Đang đồng bộ..." if snap.get("running") else "Đang dừng")
-        w["state_var"].set(
-            f"Hồ sơ: {snap.get('child_name') or '(chưa rõ)'} · {online_txt} · Policy v{snap.get('policy_version', 0)}"
+        used_txt = format_countdown_clock(snap.get("used_sec") or 0)
+        child_state_var.set(
+            f"Hồ sơ: {snap.get('child_name') or '(chưa rõ)'} · {online_txt} · Đã dùng hôm nay: {used_txt} · Policy v{snap.get('policy_version', 0)}"
         )
         notice_txt = (
             snap.get("lock_notice") if snap.get("simulated_locked")
             else (snap.get("notice") or snap.get("job_feedback") or "Ứng dụng đang chạy công khai theo quy tắc của phụ huynh.")
         )
-        w["notice_var"].set(notice_txt)
+        child_notice_var.set(notice_txt)
 
-        lines: list[str] = ["=== Yêu cầu & Phản hồi từ phụ huynh ==="]
         history = snap.get("history") or []
-        if not history:
-            lines.append("Chưa có yêu cầu nào.")
-        for row in history:
-            title = "Xin thêm giờ" if row.get("kind") == "more_time" else f"Báo chặn nhầm ({row.get('domain', '')})"
-            st_lbl = REQUEST_STATUS_VI.get(row.get("status", ""), row.get("status", ""))
-            fb = f" — Phụ huynh: {row['feedback']}" if row.get("feedback") else ""
-            lines.append(f"• {title}: {st_lbl}{fb}")
-
-        lines.extend(["", "=== Nhiệm vụ thưởng giờ ==="])
         tasks = snap.get("tasks") or []
-        if not tasks:
-            lines.append("Chưa có nhiệm vụ nào.")
-        for t in tasks:
-            st_lbl = TASK_STATE_VI.get(t.get("state", ""), t.get("state", ""))
-            lines.append(f"• {t.get('title', '')} ({st_lbl}, +{format_duration_vi(t.get('reward_sec', 0))})")
+        detail_sig = json.dumps({"history": history, "tasks": tasks}, ensure_ascii=False, sort_keys=True)
+        if detail_sig != state.get("child_detail_sig"):
+            state["child_detail_sig"] = detail_sig
+            lines = format_child_detail_lines(history, tasks)
+            scroll_top, _ = child_detail_text.yview()
+            child_detail_text.configure(state="normal")
+            child_detail_text.delete("1.0", "end")
+            child_detail_text.insert("1.0", "\n".join(lines))
+            child_detail_text.configure(state="disabled")
+            child_detail_text.yview_moveto(scroll_top)
 
-        txt = w["detail_text"]
-        txt.configure(state="normal")
-        txt.delete("1.0", "end")
-        txt.insert("1.0", "\n".join(lines))
-        txt.configure(state="disabled")
-
-    def on_open_child_board():
-        existing = state.get("child_win")
-        if existing is not None and existing.winfo_exists():
-            existing.lift()
-            existing.focus_force()
-            _refresh_child_board()
+    def on_child_more_time():
+        if not child_runner.send({"cmd": "more_time"}):
+            messagebox.showwarning("OpenGuard Kids", "Máy Con chưa kết nối tới Máy Mẹ. Hãy đợi một chút rồi thử lại.", parent=root)
             return
-        cw = tk.Toplevel(root)
-        cw.title("OpenGuard Kids – Bảng Của Trẻ")
-        cw.geometry("560x510")
-        cw.minsize(480, 440)
-        cw.configure(background=CANVAS)
-        cw.transient(root)
-        state["child_win"] = cw
+        child_notice_var.set("Đã gửi yêu cầu Xin thêm giờ tới bố mẹ.")
+        log("> Đã gửi yêu cầu Xin thêm giờ tới phụ huynh.")
 
-        rem_var = tk.StringVar(value="Đang tải...")
-        state_var = tk.StringVar(value="Đang kết nối...")
-        notice_var = tk.StringVar(value="")
-
-        top = tk.Frame(cw, bg=HEADER, padx=16, pady=12)
-        top.pack(fill="x")
-        tk.Label(top, text="🛡️ OpenGuard Kids · Bảng Của Trẻ", bg=HEADER, fg="#ffffff", font=("Segoe UI", 12, "bold"), anchor="w").pack(fill="x")
-        tk.Label(top, textvariable=state_var, bg=HEADER, fg=HEADER_SUB, font=("Segoe UI", 9), anchor="w").pack(fill="x", pady=(2, 0))
-
-        body = tk.Frame(cw, bg=CANVAS, padx=14, pady=12)
-        body.pack(fill="both", expand=True)
-
-        q_card = tk.Frame(body, bg=ACCENT_SOFT, highlightbackground=ACCENT_BORDER, highlightthickness=1, padx=14, pady=10)
-        q_card.pack(fill="x", pady=(0, 8))
-        tk.Label(q_card, text="Thời gian còn lại hôm nay", bg=ACCENT_SOFT, fg=MUTED, font=("Segoe UI", 9, "bold")).pack(anchor="w")
-        tk.Label(q_card, textvariable=rem_var, bg=ACCENT_SOFT, fg=ACCENT, font=("Segoe UI", 20, "bold")).pack(anchor="w", pady=(2, 0))
-
-        n_card = tk.Frame(body, bg=WARN_BG, highlightbackground=WARN_BORDER, highlightthickness=1, padx=12, pady=8)
-        n_card.pack(fill="x", pady=(0, 10))
-        tk.Label(n_card, textvariable=notice_var, bg=WARN_BG, fg=INK, font=("Segoe UI", 9), justify="left", wraplength=500, anchor="w").pack(fill="x")
-
-        act = tk.Frame(body, bg=CANVAS)
-        act.pack(fill="x", pady=(0, 10))
-
-        def do_more_time():
-            if not child_runner.send({"cmd": "more_time"}):
-                messagebox.showwarning("OpenGuard Kids", "Máy Con chưa chạy. Hãy bấm 'Chạy lại Máy Con'.", parent=cw)
+    def on_child_report_domain():
+        domain = simpledialog.askstring("Báo trang bị chặn nhầm", "Nhập tên miền (ví dụ: school.example):", parent=root)
+        if domain and domain.strip():
+            if not child_runner.send({"cmd": "report_domain", "domain": domain.strip()}):
+                messagebox.showwarning("OpenGuard Kids", "Máy Con chưa kết nối tới Máy Mẹ.", parent=root)
                 return
-            log("> Đã gửi yêu cầu Xin thêm giờ tới phụ huynh.")
+            child_notice_var.set(f"Đã gửi báo chặn nhầm cho trang '{domain.strip()}' tới bố mẹ.")
+            log(f"> Đã gửi báo chặn nhầm cho tên miền '{domain.strip()}'.")
 
-        def do_report_domain():
-            domain = simpledialog.askstring("Báo trang bị chặn nhầm", "Nhập tên miền (ví dụ: school.example):", parent=cw)
-            if domain and domain.strip():
-                if not child_runner.send({"cmd": "report_domain", "domain": domain.strip()}):
-                    messagebox.showwarning("OpenGuard Kids", "Máy Con chưa chạy.", parent=cw)
-                    return
-                log(f"> Đã gửi báo chặn nhầm cho tên miền '{domain.strip()}'.")
+    def on_child_refresh():
+        child_runner.send({"cmd": "refresh_view"})
 
-        def do_refresh():
-            child_runner.send({"cmd": "refresh_view"})
-
-        StyledButton(act, text="⏱  Xin thêm giờ", variant="primary", command=do_more_time).pack(side="left", padx=(0, 8))
-        StyledButton(act, text="⚑  Báo chặn nhầm", variant="secondary", command=do_report_domain).pack(side="left", padx=(0, 8))
-        StyledButton(act, text="↻ Làm mới", variant="compact", command=do_refresh).pack(side="right")
-
-        det_outer, det_inner = make_card(body, title="Phản hồi & Nhiệm vụ", pad=(10, 8))
-        det_outer.pack(fill="both", expand=True)
-        det_wrap = tk.Frame(det_inner, bg=SURFACE)
-        det_wrap.pack(fill="both", expand=True)
-        det_scroll = ttk.Scrollbar(det_wrap, orient="vertical")
-        detail_text = tk.Text(
-            det_wrap, wrap="word", bg=SURFACE, fg=INK, font=("Segoe UI", 9),
-            height=9, bd=0, yscrollcommand=det_scroll.set,
+    def on_child_emergency():
+        messagebox.showinfo(
+            "OpenGuard Kids · Trợ giúp khẩn cấp",
+            "Nếu em cần giúp đỡ, hãy gọi Tổng đài quốc gia bảo vệ trẻ em 111 (tongdai111.vn).\n"
+            "Các trang trường học đã xác minh và dịch vụ cứu hộ khẩn cấp luôn được miễn chặn.",
+            parent=root,
         )
-        det_scroll.config(command=detail_text.yview)
-        det_scroll.pack(side="right", fill="y")
-        detail_text.pack(fill="both", expand=True)
-        detail_text.configure(state="disabled")
-
-        state["child_win_widgets"] = {
-            "rem_var": rem_var,
-            "state_var": state_var,
-            "notice_var": notice_var,
-            "detail_text": detail_text,
-        }
-        _refresh_child_board()
-
-    def _set_pair_method(method: str):
-        state["child_pair_method"] = method
-        _refresh_child_panel()
 
     def _refresh_child_panel():
         snap = state["child_snapshot"]
         enrolled = bool(snap.get("enrolled"))
         running = bool(snap.get("running") and child_runner.is_running())
-        child_pair_frame.pack_forget()
-        child_active_frame.pack_forget()
+        if enrolled != state.get("last_child_panel_sig"):
+            state["last_child_panel_sig"] = enrolled
+            child_pair_frame.pack_forget()
+            child_active_frame.pack_forget()
+            if enrolled:
+                child_active_frame.pack(fill="x")
+            else:
+                child_pair_frame.pack(fill="x")
 
         if enrolled:
-            child_active_frame.pack(fill="x")
             dev_short = (snap.get("device_id") or "")[:8] or "—"
             name_str = snap.get("child_name") or snap.get("child_id", "")[:8] or "Hồ sơ trẻ"
             ver = snap.get("policy_version", 0)
@@ -1460,32 +1702,22 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                 online_txt = "Chế độ chạy người dùng đã dừng"
                 btn_child_toggle_run.configure(text="▶  Chạy lại Máy Con", state="normal")
             child_pair_headline_var.set(f"{prefix} · Hồ sơ: {name_str} · Thiết bị: {dev_short} · Policy v{ver}")
+            rem = snap.get("remaining_sec")
             rem_txt = (
-                format_duration_vi(snap.get("remaining_sec"))
-                if snap.get("remaining_sec") is not None or snap.get("transparency")
-                else "Đang tải..."
+                f"{format_countdown_clock(rem)} ({format_duration_vi(rem)})"
+                if rem is not None
+                else ("Không giới hạn" if snap.get("transparency") or int(ver) > 0 else "Đang tải...")
             )
-            child_pair_detail_var.set(f"Trạng thái: {online_txt} · Thời gian còn lại: {rem_txt}")
+            used_txt = format_countdown_clock(snap.get("used_sec") or 0)
+            child_pair_detail_var.set(f"Trạng thái: {online_txt} · Đã dùng: {used_txt} · Còn lại: {rem_txt}")
             child_status_box.configure(bg=bg, highlightbackground=bd)
             child_head_lbl.configure(bg=bg, fg=fg)
             child_detail_lbl.configure(bg=bg)
         else:
-            child_pair_frame.pack(fill="x")
-            web_pair_sub.grid_forget()
-            code_pair_sub.grid_forget()
-            if state["child_pair_method"] == "code":
-                code_pair_sub.grid(row=2, column=0, columnspan=2, sticky="ew")
-                tab_code_btn.configure(bg=SURFACE, fg=ACCENT)
-                tab_web_btn.configure(bg="#e2e8f0", fg=MUTED)
-            else:
-                web_pair_sub.grid(row=2, column=0, columnspan=2, sticky="ew")
-                tab_web_btn.configure(bg=SURFACE, fg=ACCENT)
-                tab_code_btn.configure(bg="#e2e8f0", fg=MUTED)
             btn_pair_and_run.configure(
-                text="⏳  Đang ghép đôi..." if state["child_busy"] else "🔗  Ghép đôi & Chạy Máy Con",
+                text="⏳  Đang xác thực mã ghép đôi..." if state["child_busy"] else "🔗  Ghép đôi bằng mã & Chạy Máy Con",
                 state="disabled" if state["child_busy"] else "normal",
             )
-            btn_load_profiles.configure(state="disabled" if state["child_busy"] else "normal")
         _refresh_child_board()
 
     def _refresh_action_buttons():
@@ -1495,39 +1727,53 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         starting = state["starting"]
         child_running = child_runner.is_running()
 
-        # Localhost buttons
-        for w in (btn_local_start, btn_local_open, btn_local_child, btn_local_stop):
-            w.pack_forget()
-        if running:
-            btn_local_open.pack(side="left", padx=(0, 8))
-            btn_local_child.pack(side="left", padx=(0, 8))
-            btn_local_stop.pack(side="left")
-        else:
+        if running != state.get("last_srv_btn_running"):
+            state["last_srv_btn_running"] = running
+            for w in (btn_local_start, btn_local_open, btn_local_child, btn_local_stop):
+                w.pack_forget()
+            if running:
+                btn_local_open.pack(side="left", padx=(0, 8))
+                btn_local_child.pack(side="left", padx=(0, 8))
+                btn_local_stop.pack(side="left")
+            else:
+                btn_local_start.pack(side="left")
+
+            for w in (btn_lan_start, btn_lan_open, btn_lan_child, btn_lan_stop):
+                w.pack_forget()
+            lan_url_strip.grid_forget()
+            if running:
+                btn_lan_open.pack(side="left", padx=(0, 8))
+                btn_lan_child.pack(side="left", padx=(0, 8))
+                btn_lan_stop.pack(side="left")
+                lan_url_strip.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(10, 0))
+            else:
+                btn_lan_start.pack(side="left")
+
+        if not running:
             btn_local_start.configure(
                 text="⏳  Đang khởi chạy..." if starting else "▶  Bắt đầu & Mở Web",
                 state="disabled" if starting else "normal",
             )
-            btn_local_start.pack(side="left")
-
-        # LAN Parent buttons
-        for w in (btn_lan_start, btn_lan_open, btn_lan_child, btn_lan_stop):
-            w.pack_forget()
-        lan_url_strip.grid_forget()
-        if running:
-            btn_lan_open.pack(side="left", padx=(0, 8))
-            btn_lan_child.pack(side="left", padx=(0, 8))
-            btn_lan_stop.pack(side="left")
-            lan_url_strip.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(10, 0))
-        else:
             btn_lan_start.configure(
                 text="⏳  Đang bật LAN..." if starting else "📡  Bật Server LAN & Mở Web",
                 state="disabled" if starting else "normal",
             )
-            btn_lan_start.pack(side="left")
 
         _refresh_child_panel()
 
-        # Status line & Header Pill
+        if state["child_locked"]:
+            snap = state["child_snapshot"]
+            if snap.get("online"):
+                header_pill_var.set("🔒 Chế độ Trẻ · Online")
+                header_pill.configure(bg="#065f46", fg="#d1fae5")
+            elif child_running:
+                header_pill_var.set("🔒 Chế độ Trẻ · Đang đồng bộ")
+                header_pill.configure(bg="#78350f", fg="#fef3c7")
+            else:
+                header_pill_var.set("🔒 Chế độ Trẻ")
+                header_pill.configure(bg="#3b345c", fg="#e2e8f0")
+            return
+
         if starting:
             live_status_var.set("◌ Đang khởi động dịch vụ...")
             status_lbl.configure(fg=WARN_FG)
@@ -1608,9 +1854,9 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                 continue
             if stripped.startswith("</Objs"):
                 continue
-            root.after(0, log, line.rstrip())
+            _schedule_ui(lambda l=line.rstrip(): log(l))
         if not state["closing"]:
-            root.after(0, _refresh_action_buttons)
+            _schedule_ui(_refresh_action_buttons)
 
     def _start_mode(selected: str):
         port = int(port_var.get().strip() or "8443")
@@ -1637,7 +1883,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                     open_browser=open_browser_var.get(),
                     root=ROOT,
                     stream_output=True,
-                    log_fn=lambda m: root.after(0, log, m),
+                    log_fn=lambda m: _schedule_ui(lambda msg=m: log(msg)),
                 )
             except Exception as exc:
                 def fail(e=exc):
@@ -1648,7 +1894,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                     set_log_visible(True)
                     _refresh_action_buttons()
                     messagebox.showerror("OpenGuard Kids", str(e), parent=root)
-                root.after(0, fail)
+                _schedule_ui(fail)
                 return
 
             def done():
@@ -1665,9 +1911,17 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                 if res.get("ca_pem"):
                     ca_var.set(res["ca_pem"])
                 refresh_environment()
-            root.after(0, done)
+            _schedule_ui(done)
 
         Thread(target=worker, daemon=True).start()
+
+    def _schedule_ui(fn):
+        if state["closing"]:
+            return
+        try:
+            root.after(0, fn)
+        except Exception:
+            pass
 
     def _on_child_runner_event(msg: dict):
         def apply():
@@ -1680,29 +1934,63 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                 if data.get("simulated_locked"):
                     _show_simulated_lock_modal(data.get("lock_notice", ""))
                 else:
-                    lw = state.get("lock_win")
-                    if lw is not None and lw.winfo_exists():
-                        lw.destroy()
-                        state["lock_win"] = None
+                    _close_simulated_lock_modal()
+
+                if state["pending_pair_lock"] and ev == "started":
+                    state["pending_pair_lock"] = False
+                    state["child_busy"] = False
+                    if data.get("enrolled"):
+                        pair_code_var.set("")
+                        log("[OK] Ghép đôi thành công — đã khóa Trung Tâm Điều Khiển và mở Bảng của trẻ.")
+                        _enter_locked_child_mode(open_web=True)
+                        return
+                    child_runner.stop()
+                    messagebox.showerror("OpenGuard Kids", "Ghép đôi chưa hoàn tất. Hãy kiểm tra lại mã 8 ký tự.", parent=root)
                 _refresh_action_buttons()
             elif ev == "disconnected":
+                _close_simulated_lock_modal()
+                state["pending_pair_lock"] = False
+                state["child_busy"] = False
                 state["child_snapshot"] = {
                     "running": False, "enrolled": False, "child_name": "", "device_id": "",
-                    "policy_version": 0, "online": False, "remaining_sec": None,
+                    "policy_version": 0, "online": False, "remaining_sec": None, "used_sec": 0,
+                    "simulated_locked": False, "lock_notice": "",
                 }
+                state["child_locked"] = False
+                _apply_shell_lock_view()
                 _refresh_action_buttons()
             elif ev == "error" and isinstance(data, dict):
-                log(f"[LOI May Con] {data.get('message', '')}")
-                set_log_visible(True)
-        root.after(0, apply)
+                err_msg = data.get("message", "Không thể kết nối hoặc mã ghép đôi không hợp lệ.")
+                log(f"[LOI May Con] {err_msg}")
+                if state["pending_pair_lock"]:
+                    state["pending_pair_lock"] = False
+                    state["child_busy"] = False
+                    child_runner.stop()
+                    _refresh_action_buttons()
+                    messagebox.showerror("OpenGuard Kids · Lỗi ghép đôi", err_msg, parent=root)
+                elif not state["child_locked"]:
+                    set_log_visible(True)
+            elif ev == "log" and isinstance(data, str) and data.strip():
+                log(f"[May Con] {data.strip()}")
+        _schedule_ui(apply)
 
     def _on_child_runner_exit(_rc: int):
         def apply():
             if state["closing"]:
                 return
-            state["child_snapshot"] = {**state["child_snapshot"], "running": False, "online": False}
+            _close_simulated_lock_modal()
+            if state["pending_pair_lock"]:
+                state["pending_pair_lock"] = False
+                state["child_busy"] = False
+            state["child_snapshot"] = {
+                **state["child_snapshot"],
+                "running": False,
+                "online": False,
+                "simulated_locked": False,
+                "lock_notice": "",
+            }
             _refresh_action_buttons()
-        root.after(0, apply)
+        _schedule_ui(apply)
 
     def _ensure_trust_for_child() -> tuple[str, list[str], Path | None]:
         target_origin = child_inst.validate_origin(origin_var.get())
@@ -1719,69 +2007,27 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         child_inst.validate_pins(pins)
         return target_origin, pins, ca_path
 
+    def _enter_locked_child_mode(*, open_web: bool = True):
+        """Khóa Trung Tâm Điều Khiển, chỉ hiển thị Bảng Của Trẻ và mở Web của trẻ."""
+        state["child_locked"] = True
+        _apply_shell_lock_view()
+        _refresh_action_buttons()
+        if open_web and open_browser_var.get():
+            on_open_child_web()
+
     def on_one_click_child():
-        """1-Click chuyển sang Máy Con với sẵn URL, CA, Pin của Server đang chạy."""
+        """Chuyển sang chế độ Máy Con: nếu đã ghép đôi thì tự chạy & khóa vào Bảng của trẻ; nếu chưa thì yêu cầu mã 8 ký tự."""
         mode_var.set("lan-child")
         sync_mode_panels()
-        if not state["child_snapshot"].get("enrolled"):
-            pw_entry.focus_set()
-        log(f"> Đã chuyển sang chế độ Máy Con (trỏ về {origin_var.get().strip()}).")
-
-    def on_load_web_profiles():
-        pw = parent_pw_var.get()
-        user = parent_login_var.get().strip()
-        if not user or not pw:
-            messagebox.showerror("OpenGuard Kids", "Hãy nhập tài khoản và mật khẩu phụ huynh.", parent=root)
-            return
-        try:
-            target_origin, pins, ca_path = _ensure_trust_for_child()
-        except ValueError as exc:
-            messagebox.showerror("OpenGuard Kids", f"{exc}\nHãy kiểm tra SPKI Pin / CA PEM trong 'Nâng cao...'.", parent=root)
-            return
-
-        state["child_busy"] = True
-        _refresh_child_panel()
-
-        def worker():
-            try:
-                client = PinnedParentClient(target_origin, pins, ca_path)
-                client.login(user, pw)
-                kids = client.list_children()
-            except Exception as exc:
-                def fail(e=exc):
-                    if state["closing"]:
-                        return
-                    state["child_busy"] = False
-                    log(f"[LOI] Không tải được hồ sơ từ Web: {e}")
-                    _refresh_child_panel()
-                    messagebox.showerror("OpenGuard Kids", f"Không tải được hồ sơ trẻ: {e}", parent=root)
-                root.after(0, fail)
-                return
-
-            def done():
-                if state["closing"]:
-                    return
-                state["child_busy"] = False
-                state["child_web_client"] = client
-                state["child_web_rows"] = kids
-                labels = [f"{r['nickname']} ({r['id'][:8]})" for r in kids]
-                child_profile_combo["values"] = labels
-                if labels:
-                    child_profile_combo.current(0)
-                log(f"[OK] Đã tải {len(kids)} hồ sơ trẻ từ Web Dashboard.")
-                _refresh_child_panel()
-                if not kids:
-                    messagebox.showinfo("OpenGuard Kids", "Chưa có hồ sơ trẻ nào. Hãy tạo hồ sơ trên Web Dashboard trước.", parent=root)
-            root.after(0, done)
-
-        Thread(target=worker, daemon=True).start()
-
-    def _selected_web_child() -> dict | None:
-        val = child_pick_var.get().strip()
-        for row in state["child_web_rows"]:
-            if val == f"{row['nickname']} ({row['id'][:8]})":
-                return row
-        return state["child_web_rows"][0] if state["child_web_rows"] else None
+        if state["child_snapshot"].get("enrolled"):
+            log(f"> Tự động chạy Máy Con đã ghép đôi và mở Bảng của trẻ ({origin_var.get().strip()}).")
+            if child_runner.is_running():
+                _enter_locked_child_mode(open_web=True)
+            else:
+                _start_saved_child_runner(lock_and_open_web=True)
+        else:
+            code_entry.focus_set()
+            log(f"> Đã chuyển sang chế độ Máy Con — hãy nhập mã ghép đôi 8 ký tự (trỏ về {origin_var.get().strip()}).")
 
     def on_pair_and_run_child():
         try:
@@ -1790,83 +2036,25 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
             messagebox.showerror("OpenGuard Kids", f"{exc}\nHãy kiểm tra SPKI Pin / CA PEM trong 'Nâng cao...'.", parent=root)
             return
 
-        method = state["child_pair_method"]
-        if method == "code":
-            try:
-                raw_code = validate_pairing_code_format(pair_code_var.get())
-            except ValueError as exc:
-                messagebox.showerror("OpenGuard Kids", str(exc), parent=root)
-                return
-            state["child_busy"] = True
-            _refresh_child_panel()
-
-            def code_worker():
-                try:
-                    child_runner.start(
-                        origin=target_origin, pins=pins, ca_pem=ca_path,
-                        code=raw_code, child_name="",
-                        on_event=_on_child_runner_event, on_exit=_on_child_runner_exit,
-                    )
-                except Exception as exc:
-                    def fail(e=exc):
-                        if state["closing"]:
-                            return
-                        state["child_busy"] = False
-                        log(f"[LOI] Không thể ghép đôi bằng mã: {e}")
-                        _refresh_child_panel()
-                        messagebox.showerror("OpenGuard Kids", str(e), parent=root)
-                    root.after(0, fail)
-                    return
-
-                def done():
-                    if state["closing"]:
-                        return
-                    state["child_busy"] = False
-                    pair_code_var.set("")
-                    log("[OK] Đã gửi yêu cầu ghép đôi bằng mã 8 ký tự và khởi động Máy Con.")
-                    _refresh_action_buttons()
-                root.after(0, done)
-
-            Thread(target=code_worker, daemon=True).start()
-            return
-
-        # Cách 1: Ghép đôi theo Hồ sơ trẻ trên Web
-        user = parent_login_var.get().strip()
-        pw = parent_pw_var.get()
-        picked = _selected_web_child()
-        if picked is None and (not user or not pw):
-            messagebox.showerror("OpenGuard Kids", "Hãy nhập tài khoản/mật khẩu phụ huynh rồi bấm 'Tải hồ sơ'.", parent=root)
+        try:
+            raw_code = validate_pairing_code_format(pair_code_var.get())
+        except ValueError as exc:
+            messagebox.showerror("OpenGuard Kids", str(exc), parent=root)
+            code_entry.focus_set()
             return
 
         state["child_busy"] = True
+        state["pending_pair_lock"] = True
         _refresh_child_panel()
 
-        def web_worker():
-            kid_name = ""
+        def code_worker():
             try:
-                client = state.get("child_web_client")
-                if client is None or client.origin != target_origin or not state["child_web_rows"] or picked is None:
-                    client = PinnedParentClient(target_origin, pins, ca_path)
-                    client.login(user, pw)
-                    kids = client.list_children()
-                    if not kids:
-                        raise RuntimeError("Chưa có hồ sơ trẻ nào trên Web Dashboard.")
-                    target_kid = kids[0]
-                    root.after(0, lambda ks=kids, cl=client: (
-                        state.update({"child_web_client": cl, "child_web_rows": ks}),
-                        child_profile_combo.configure(values=[f"{r['nickname']} ({r['id'][:8]})" for r in ks]),
-                        child_profile_combo.current(0),
-                    ))
-                else:
-                    target_kid = picked
-                kid_name = target_kid["nickname"]
-                created = client.create_pairing_code(target_kid["id"], consent_version="privacy-v1")
                 child_runner.start(
                     origin=target_origin,
                     pins=pins,
                     ca_pem=ca_path,
-                    code=created["code"],
-                    child_name=kid_name,
+                    code=raw_code,
+                    child_name="",
                     on_event=_on_child_runner_event,
                     on_exit=_on_child_runner_exit,
                 )
@@ -1875,34 +2063,22 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                     if state["closing"]:
                         return
                     state["child_busy"] = False
-                    log(f"[LOI] Ghép đôi Máy Con thất bại: {e}")
+                    state["pending_pair_lock"] = False
+                    log(f"[LOI] Không thể ghép đôi bằng mã: {e}")
                     _refresh_child_panel()
                     messagebox.showerror("OpenGuard Kids", str(e), parent=root)
-                root.after(0, fail)
-                return
+                _schedule_ui(fail)
 
-            def done(name=kid_name):
-                if state["closing"]:
-                    return
-                state["child_busy"] = False
-                parent_pw_var.set("")
-                log(f"[OK] Đã ghép đôi hồ sơ '{name}' và khởi động Máy Con.")
-                _refresh_action_buttons()
-            root.after(0, done)
+        Thread(target=code_worker, daemon=True).start()
 
-        Thread(target=web_worker, daemon=True).start()
-
-    def on_toggle_child_run():
-        if child_runner.is_running():
-            child_runner.stop()
-            state["child_snapshot"] = {**state["child_snapshot"], "running": False, "online": False}
-            log("[OK] Đã dừng Máy Con.")
-            _refresh_action_buttons()
-            return
+    def _start_saved_child_runner(*, lock_and_open_web: bool):
         try:
             target_origin, pins, ca_path = _ensure_trust_for_child()
         except ValueError as exc:
-            messagebox.showerror("OpenGuard Kids", str(exc), parent=root)
+            if not state["child_locked"]:
+                messagebox.showerror("OpenGuard Kids", str(exc), parent=root)
+            else:
+                child_notice_var.set(f"Chưa có cấu hình kết nối Máy Mẹ ({exc}). Phụ huynh cần mở khóa để thiết lập.")
             return
         child_name = state["child_snapshot"].get("child_name", "")
 
@@ -1914,37 +2090,74 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                     on_event=_on_child_runner_event, on_exit=_on_child_runner_exit,
                 )
             except Exception as exc:
-                root.after(0, lambda e=exc: (not state["closing"]) and messagebox.showerror("OpenGuard Kids", str(e), parent=root))
+                def fail(e=exc):
+                    if state["closing"]:
+                        return
+                    if state["child_locked"]:
+                        child_notice_var.set(f"Không thể kết nối Máy Mẹ: {e}")
+                    else:
+                        messagebox.showerror("OpenGuard Kids", str(e), parent=root)
+                _schedule_ui(fail)
                 return
-            root.after(0, lambda: (not state["closing"]) and (log("[OK] Đã khởi động lại Máy Con."), _refresh_action_buttons()))
+
+            def done():
+                if state["closing"]:
+                    return
+                log("[OK] Đã khởi động Máy Con.")
+                if lock_and_open_web:
+                    _enter_locked_child_mode(open_web=True)
+                else:
+                    _refresh_action_buttons()
+            _schedule_ui(done)
 
         Thread(target=worker, daemon=True).start()
 
+    def on_toggle_child_run():
+        if child_runner.is_running():
+            child_runner.stop()
+            _close_simulated_lock_modal()
+            state["child_snapshot"] = {
+                **state["child_snapshot"],
+                "running": False,
+                "online": False,
+                "simulated_locked": False,
+                "lock_notice": "",
+            }
+            log("[OK] Đã dừng Máy Con.")
+            _refresh_action_buttons()
+            return
+        _start_saved_child_runner(lock_and_open_web=True)
+
     def on_disconnect_child():
-        if not messagebox.askyesno("Ngắt kết nối Máy Con", "Xóa phiên ghép đôi cục bộ trong .ogk-child-runtime để ghép lại với hồ sơ khác?", parent=root):
+        if not messagebox.askyesno("Ngắt kết nối Máy Con", "Xóa phiên ghép đôi cục bộ trong .ogk-child-runtime để ghép lại bằng mã 8 ký tự mới?", parent=root):
             return
         child_runner.disconnect()
-        state["child_web_client"] = None
-        state["child_web_rows"] = []
-        child_profile_combo["values"] = []
-        child_pick_var.set("")
-        parent_pw_var.set("")
+        _close_simulated_lock_modal()
+        state["child_locked"] = False
+        state["pending_pair_lock"] = False
+        state["child_busy"] = False
+        pair_code_var.set("")
         state["child_snapshot"] = {
             "running": False, "enrolled": False, "child_name": "", "device_id": "",
-            "policy_version": 0, "online": False, "remaining_sec": None,
+            "policy_version": 0, "online": False, "remaining_sec": None, "used_sec": 0,
+            "simulated_locked": False, "lock_notice": "",
         }
-        cw = state.get("child_win")
-        if cw is not None and cw.winfo_exists():
-            cw.destroy()
-            state["child_win"] = None
-        log("[OK] Đã ngắt kết nối Máy Con. Bạn có thể ghép đôi lại.")
+        _apply_shell_lock_view()
+        log("[OK] Đã ngắt kết nối Máy Con. Hãy nhập mã 8 ký tự mới để ghép đôi lại.")
         _refresh_action_buttons()
 
     def on_stop_server():
         stopped_any = False
         if child_runner.is_running():
             child_runner.stop()
-            state["child_snapshot"] = {**state["child_snapshot"], "running": False, "online": False}
+            _close_simulated_lock_modal()
+            state["child_snapshot"] = {
+                **state["child_snapshot"],
+                "running": False,
+                "online": False,
+                "simulated_locked": False,
+                "lock_notice": "",
+            }
             log("[OK] Đã dừng Máy Con.")
             stopped_any = True
         if stop_server_process(state.get("server_proc")):
@@ -1987,9 +2200,12 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         subprocess.Popen([sys.executable, str(CHILD_INST_PY), *extra], cwd=str(ROOT))
 
     # ------------------------------------------------------------------
-    # CỬA SỔ CÔNG CỤ NÂNG CAO (3 TAB GỌN GÀNG)
+    # CỬA SỔ CÔNG CỤ NÂNG CAO (3 TAB GỌN GÀNG - CHỈ PHỤ HUYNH MỞ ĐƯỢC)
     # ------------------------------------------------------------------
     def on_open_advanced():
+        if state["child_locked"]:
+            on_request_parent_unlock()
+            return
         existing = state.get("adv_win")
         if existing is not None and existing.winfo_exists():
             existing.lift()
@@ -2058,12 +2274,12 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         tab_pair.columnconfigure(1, weight=1)
         tab_pair.columnconfigure(3, weight=1)
 
-        login_var = tk.StringVar(value="demo.parent")
-        pw_var = tk.StringVar()
-        otp_var = tk.StringVar()
-        consent_var = tk.BooleanVar(value=True)
-        child_pick_adv = tk.StringVar()
-        generated_code_var = tk.StringVar(value="(Chưa tạo mã)")
+        login_var = tk.StringVar(master=tab_pair, value="demo.parent")
+        pw_var = tk.StringVar(master=tab_pair)
+        otp_var = tk.StringVar(master=tab_pair)
+        consent_var = tk.BooleanVar(master=tab_pair, value=True)
+        child_pick_adv = tk.StringVar(master=tab_pair)
+        generated_code_var = tk.StringVar(master=tab_pair, value="(Chưa tạo mã)")
 
         tk.Label(tab_pair, text="Tài khoản:", bg=SURFACE, fg=INK, font=("Segoe UI", 9, "bold")).grid(row=0, column=0, sticky="w", pady=4)
         ttk.Entry(tab_pair, textvariable=login_var, style="OGK.TEntry").grid(row=0, column=1, sticky="ew", padx=6, pady=4)
@@ -2093,12 +2309,13 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                     c.login(login_var.get(), pw, otp_var.get())
                     kids = c.list_children()
                 except Exception as exc:
-                    root.after(0, lambda e=exc: (not state["closing"]) and messagebox.showerror("OpenGuard Kids", f"Không thể đăng nhập: {e}", parent=_safe_parent(adv)))
+                    _schedule_ui(lambda e=exc: (not state["closing"]) and messagebox.showerror("OpenGuard Kids", f"Không thể đăng nhập: {e}", parent=_safe_parent(adv)))
                     return
 
                 def done():
                     if state["closing"]:
                         return
+                    state["offline_parent_verifier"] = make_session_parent_verifier(login_var.get(), pw)
                     state["parent_client"] = c
                     state["children"] = kids
                     labels = [f"{r['nickname']} ({r['id']})" for r in kids]
@@ -2107,7 +2324,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                         if labels:
                             child_pick_combo.current(0)
                     log(f"[OK] Đã đăng nhập Máy Mẹ. Tìm thấy {len(kids)} hồ sơ trẻ.")
-                root.after(0, done)
+                _schedule_ui(done)
             Thread(target=worker, daemon=True).start()
 
         def _pick_child_id() -> str | None:
@@ -2134,7 +2351,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                 try:
                     res = c.create_pairing_code(cid)
                 except Exception as exc:
-                    root.after(0, lambda e=exc: (not state["closing"]) and messagebox.showerror("OpenGuard Kids", str(e), parent=_safe_parent(adv)))
+                    _schedule_ui(lambda e=exc: (not state["closing"]) and messagebox.showerror("OpenGuard Kids", str(e), parent=_safe_parent(adv)))
                     return
 
                 def done():
@@ -2143,7 +2360,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                     code = res.get("code", "")
                     generated_code_var.set(code)
                     log(f"[OK] Mã ghép đôi 8 ký tự: {code} (hết hạn {res.get('expires_at', '')}).")
-                root.after(0, done)
+                _schedule_ui(done)
             Thread(target=worker, daemon=True).start()
 
         def adv_list_devices():
@@ -2157,7 +2374,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                 try:
                     devs = c.list_devices(cid)
                 except Exception as exc:
-                    root.after(0, lambda e=exc: (not state["closing"]) and messagebox.showerror("OpenGuard Kids", str(e), parent=_safe_parent(adv)))
+                    _schedule_ui(lambda e=exc: (not state["closing"]) and messagebox.showerror("OpenGuard Kids", str(e), parent=_safe_parent(adv)))
                     return
 
                 def done():
@@ -2167,7 +2384,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                     log("Thiết bị đã ghép: (chưa có)" if not devs else "\n".join(
                         [f"  - {d['id']} | {d['status']} | policy_v={d['current_policy_version']}" for d in devs]
                     ))
-                root.after(0, done)
+                _schedule_ui(done)
             Thread(target=worker, daemon=True).start()
 
         p_row = tk.Frame(tab_pair, bg=SURFACE)
@@ -2216,7 +2433,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                         ca_pem=Path(ca_var.get().strip()) if ca_var.get().strip() else None,
                     )
                 except Exception as exc:
-                    root.after(0, lambda e=exc: (not state["closing"]) and messagebox.showerror("OpenGuard Kids", str(e), parent=_safe_parent(adv)))
+                    _schedule_ui(lambda e=exc: (not state["closing"]) and messagebox.showerror("OpenGuard Kids", str(e), parent=_safe_parent(adv)))
                     return
 
                 def done():
@@ -2229,7 +2446,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                     )
                     log(f"[OK] {msg.replace(chr(10), ' ')}")
                     messagebox.showinfo("OpenGuard Kids", msg, parent=_safe_parent(adv))
-                root.after(0, done)
+                _schedule_ui(done)
             Thread(target=worker, daemon=True).start()
 
         def do_pytest(*, quick: bool):
@@ -2239,10 +2456,10 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                 try:
                     venv_py = ensure_venv_python(ROOT)
                 except Exception as exc:
-                    root.after(0, lambda e=exc: (not state["closing"]) and messagebox.showerror("OpenGuard Kids", str(e), parent=_safe_parent(adv)))
+                    _schedule_ui(lambda e=exc: (not state["closing"]) and messagebox.showerror("OpenGuard Kids", str(e), parent=_safe_parent(adv)))
                     return
                 args = [str(venv_py), "-m", "pytest"] + (["-q", "tests/test_child_installer.py"] if quick else ["-v"])
-                root.after(0, lambda: log(f"> Đang chạy {' '.join(args)} ..."))
+                _schedule_ui(lambda: log(f"> Đang chạy {' '.join(args)} ..."))
                 proc = subprocess.Popen(
                     args, cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, encoding="utf-8", errors="replace",
@@ -2251,9 +2468,9 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                     for line in proc.stdout:
                         if state["closing"]:
                             break
-                        root.after(0, log, line.rstrip())
+                        _schedule_ui(lambda l=line.rstrip(): log(l))
                 rc = proc.wait()
-                root.after(0, lambda: log(f"[{'OK' if rc == 0 else 'LOI'}] pytest kết thúc với mã {rc}."))
+                _schedule_ui(lambda: log(f"[{'OK' if rc == 0 else 'LOI'}] pytest kết thúc với mã {rc}."))
             Thread(target=worker, daemon=True).start()
 
         def do_export_pdf():
@@ -2263,9 +2480,9 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                 try:
                     pdf_path = run_export_progress_pdf(ROOT)
                 except Exception as exc:
-                    root.after(0, lambda e=exc: (not state["closing"]) and messagebox.showerror("OpenGuard Kids", str(e), parent=_safe_parent(adv)))
+                    _schedule_ui(lambda e=exc: (not state["closing"]) and messagebox.showerror("OpenGuard Kids", str(e), parent=_safe_parent(adv)))
                     return
-                root.after(0, lambda: log(f"[OK] Đã xuất PDF: {pdf_path}"))
+                _schedule_ui(lambda: log(f"[OK] Đã xuất PDF: {pdf_path}"))
             Thread(target=worker, daemon=True).start()
 
         pkg_box = tk.Frame(tab_tools, bg=SUBTLE_BG, highlightbackground=BORDER, highlightthickness=1, padx=12, pady=10)
@@ -2295,15 +2512,32 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         StyledButton(t_r2, text="▶ Chạy Toàn Bộ Test", variant="compact", command=lambda: do_pytest(quick=False)).pack(side="left", padx=(0, 8))
         StyledButton(t_r2, text="📄 Xuất PROGRESS.pdf", variant="compact", command=do_export_pdf).pack(side="left")
 
-    def on_close():
+    def _force_close():
         state["closing"] = True
         child_runner.stop()
         stop_server_process(state.get("server_proc"))
         root.destroy()
 
-    root.protocol("WM_DELETE_WINDOW", on_close)
+    def on_close():
+        if state["child_locked"]:
+            _prompt_parent_auth(
+                title="Xác thực phụ huynh để thoát",
+                subtitle="Máy đang chạy chế độ Máy Con. Không thể tắt bảng điều khiển nếu thiếu mật khẩu phụ huynh.",
+                on_verified=lambda _msg: _force_close(),
+            )
+            return
+        _force_close()
 
-    # Gán sự kiện nút & phím tắt Enter
+    def _on_alt_f4(_event=None):
+        if state["child_locked"]:
+            on_close()
+            return "break"
+        return None
+
+    root.protocol("WM_DELETE_WINDOW", on_close)
+    root.bind_all("<Alt-F4>", _on_alt_f4)
+
+    # Gán sự kiện nút cho Trung Tâm Điều Khiển
     btn_local_start.configure(command=lambda: _start_mode("localhost"))
     btn_local_open.configure(command=on_open_parent_web)
     btn_local_child.configure(command=on_one_click_child)
@@ -2315,22 +2549,31 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     btn_lan_stop.configure(command=on_stop_server)
     btn_lan_copy.configure(command=lambda: on_copy_text(origin_var.get(), "địa chỉ Web LAN"))
 
-    tab_web_btn.configure(command=lambda: _set_pair_method("web"))
-    tab_code_btn.configure(command=lambda: _set_pair_method("code"))
-    btn_load_profiles.configure(command=on_load_web_profiles)
     btn_pair_and_run.configure(command=on_pair_and_run_child)
-    pw_entry.bind("<Return>", lambda _e: on_load_web_profiles())
+    btn_pair_open_web.configure(command=on_open_child_web)
     code_entry.bind("<Return>", lambda _e: on_pair_and_run_child())
 
-    btn_child_board.configure(command=on_open_child_board)
+    btn_lock_to_child.configure(command=on_lock_to_child_mode)
+    btn_child_web.configure(command=on_open_child_web)
     btn_child_toggle_run.configure(command=on_toggle_child_run)
     btn_child_disconnect.configure(command=on_disconnect_child)
 
     btn_toggle_log.configure(command=lambda: set_log_visible(not state["log_visible"]))
     btn_adv.configure(command=on_open_advanced)
 
+    # Gán sự kiện nút cho Bảng Điều Khiển Của Trẻ (khi Trung Tâm đang khóa)
+    btn_c_more_time.configure(command=on_child_more_time)
+    btn_c_report.configure(command=on_child_report_domain)
+    btn_c_web.configure(command=on_open_child_web)
+    btn_c_111.configure(command=on_child_emergency)
+    btn_c_refresh.configure(command=on_child_refresh)
+    btn_parent_unlock.configure(command=on_request_parent_unlock)
+
     sync_mode_panels()
+    _apply_shell_lock_view()
     refresh_environment()
+    if start_locked_child:
+        root.after(200, lambda: _start_saved_child_runner(lock_and_open_web=True))
     root.mainloop()
     return 0
 
