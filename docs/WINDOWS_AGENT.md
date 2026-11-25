@@ -6,7 +6,7 @@ Agent hỗ trợ Windows 10/11 x64, Python 3.11+ cài cho mọi người dùng t
    ```powershell
    uv run --locked --no-install-project python -c "import ssl; from pathlib import Path; from agent.transport import spki_pin; print(spki_pin(ssl.PEM_cert_to_DER_cert(Path('lab-cert.pem').read_text())))"
    ```
-2. Trong **Windows PowerShell 5.1 nâng quyền** ở VM, xem trước bằng `powershell.exe -NoProfile -File .\scripts\Install-WindowsAgent.ps1`. Sau đó chạy lệnh cài đặt với các đường dẫn thật:
+2. Bạn có thể nhấp đúp **`install_child_agent.bat`** (chạy [`install_child_agent.py`](../install_child_agent.py) bằng giao diện đồ họa, hoặc thêm `--cli` cho menu dòng lệnh) để tự dò Python x64 trong `Program Files`, `uv.exe`, tài khoản Standard User của trẻ, tính SPKI pin từ `lab-cert.pem`, kiểm tra kết nối TLS tới server và chạy cài đặt/kiểm tra/gỡ dịch vụ. Hoặc trong **Windows PowerShell 5.1 nâng quyền** ở VM, xem trước bằng `powershell.exe -NoProfile -File .\scripts\Install-WindowsAgent.ps1`. Sau đó chạy lệnh cài đặt với các đường dẫn thật:
    ```powershell
    .\scripts\Install-WindowsAgent.ps1 -Apply -Origin $origin -Pins @($pin) -ChildAccount $childAccount -CaPem $caFile -PythonExe $pythonAllUsers -UvExe $uvExe
    .\scripts\Test-WindowsAgentVm.ps1 -Stage CheckService

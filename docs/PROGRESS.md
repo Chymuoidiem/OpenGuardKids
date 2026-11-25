@@ -1,5 +1,12 @@
 # Tiến độ OpenGuard Kids
 
+## Trình cài đặt và file `.bat` riêng cho máy trẻ (25/11/2026)
+
+- Bổ sung [`install_child_agent.py`](../install_child_agent.py) và [`install_child_agent.bat`](../install_child_agent.bat) để hỗ trợ cài đặt và kiểm tra OpenGuard Kids Agent trên máy của trẻ (Windows 10/11 x64).
+- Chương trình chỉ dùng thư viện chuẩn Python 3.11+ (cùng `tkinter` ở chế độ đồ họa, tự chuyển sang `--cli` khi không có giao diện): tự dò Python x64 cài cho mọi người dùng trong `Program Files`, `uv.exe`, tài khoản Windows Standard User, tính SPKI SHA-256 pin từ tệp chứng chỉ X.509 (RSA/ECDSA/PEM/DER), kiểm tra kết nối TLS + SPKI pin tới `/api/v1/auth/csrf`, xuất gói cài đặt sạch `export-bundle` (loại trừ `lab.key`, `demo-master.key`, `demo.sqlite3`), và bọc các script [`Install-WindowsAgent.ps1`](../scripts/Install-WindowsAgent.ps1), [`Test-WindowsAgentVm.ps1`](../scripts/Test-WindowsAgentVm.ps1), [`Set-F2LabNetwork.ps1`](../scripts/Set-F2LabNetwork.ps1) bằng PowerShell `-EncodedCommand` có xem trước và xác nhận trước khi `-Apply`.
+- Tệp thay đổi: `install_child_agent.py`, `install_child_agent.bat`, `tests/test_child_installer.py`, `README.md`, `docs/WINDOWS_AGENT.md`, `docs/PROGRESS.md`.
+- Kiểm thử: kiểm tra cú pháp/AST stdlib-only, trích xuất SPKI pin, kiểm tra tham số và PowerShell dry-run, kiểm tra TLS + SPKI pin với server thật, xuất gói sạch, chạy `.bat` từ gói không có `.venv`, và smoke test giao diện Tkinter. Việc chạy cài đặt `-Apply` và ghép đôi thực tế trên máy trẻ/VM tách biệt vẫn chờ kiểm thử trên guest Windows thật.
+
 ## Task UI-4 · Lọc website, báo cáo, yêu cầu và thưởng giờ (22/11/2026)
 
 - Nâng cấp bốn màn hình phụ huynh trên API hiện hành. Lọc web lưu chính sách F2. Báo cáo dùng sổ quota F1 cho thời lượng, đếm truy vấn DNS theo tên miền và xuất CSV cho tuần đang xem. Duyệt yêu cầu và nhiệm vụ đọc kết quả giao dịch thưởng F1.
