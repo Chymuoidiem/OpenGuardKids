@@ -203,6 +203,7 @@ def test_export_child_bundle_excludes_secrets_and_prefills_defaults(tmp_path):
         "scripts/Install-WindowsAgent.ps1",
         "scripts/Test-WindowsAgentVm.ps1",
         "scripts/Set-F2LabNetwork.ps1",
+        "scripts/Install-Prerequisites.ps1",
         "lab-ca.pem",
         "lab-cert.pem",
         "child-setup.json",
@@ -307,6 +308,69 @@ def test_batch_launcher_cli_pin_and_bundle(tmp_path):
     assert not (bundle_dir / ".venv").exists()
 
 
+def test_one_click_installer_helpers(monkeypatch, tmp_path):
+    # Account names follow Windows local-account rules and passwords never reach the command line.
+    assert installer.validate_windows_account_name("  be.an ") == "be.an"
+    for bad in ("", "a" * 21, "be/an", "be@an", "tre."):
+        with pytest.raises(ValueError):
+            installer.validate_windows_account_name(bad)
+    seen = {}
+
+    def fake_run(cmd, **kwargs):
+        seen.update(cmd=cmd, env=kwargs["env"])
+        return subprocess.CompletedProcess(cmd, 0, stdout="Đã tạo tài khoản be.an\n", stderr="")
+
+    monkeypatch.setattr(installer.subprocess, "run", fake_run)
+    assert installer.create_child_account("be.an", "S3cret-Pass!") == (0, "Đã tạo tài khoản be.an")
+    assert seen["env"]["OGK_CHILD_PASSWORD"] == "S3cret-Pass!"
+    assert not any("S3cret-Pass!" in part for part in seen["cmd"])
+    import base64
+    script = base64.b64decode(seen["cmd"][seen["cmd"].index("-EncodedCommand") + 1]).decode("utf-16-le")
+    assert "S-1-5-32-545" in script and "S3cret-Pass!" not in script and "Remove-Item Env:OGK_CHILD_PASSWORD" in script
+    with pytest.raises(ValueError):
+        installer.create_child_account("be.an", "")
+    monkeypatch.undo()
+
+    # The DNS step keeps the PC's own resolver as upstream and refuses ambiguous adapters.
+    replies = iter([(0, "OK|Ethernet|192.168.1.1,8.8.8.8"), (0, "MULTI|Wi-Fi, Ethernet"), (0, "OK|Ethernet|")])
+    monkeypatch.setattr(installer, "run_ps_encoded", lambda *a, **k: next(replies))
+    assert installer.detect_dns_plan() == {"ok": True, "adapter": "Ethernet", "upstream": "192.168.1.1"}
+    assert "Wi-Fi, Ethernet" in installer.detect_dns_plan()["message"]
+    assert installer.detect_dns_plan()["ok"] is False
+    monkeypatch.undo()
+
+    assert installer.parse_prereq_output("Downloading...\nPYTHON=C:\\Program Files\\Python312\\python.exe\n"
+                                         "UV=C:\\Program Files\\Python312\\Scripts\\uv.exe") == (
+        r"C:\Program Files\Python312\python.exe", r"C:\Program Files\Python312\Scripts\uv.exe")
+    cleanup = installer.build_cleanup_ps_script()
+    assert "Get-Service" in cleanup and "Service is already registered" in cleanup
+    assert "ReparsePoint" in cleanup and "-Action Restore -Apply" in cleanup
+    assert installer.build_prereq_ps_script().endswith("Install-Prerequisites.ps1' -Apply")
+    assert installer.friendly_error("[LỖI] Something odd") == "Chi tiết: Something odd"
+
+    # Double-click elevates and offers to fetch Python; CLI subcommands never trigger UAC.
+    bat = installer.CHILD_LAUNCHER_BAT
+    assert bat == (ROOT / "install_child_agent.bat").read_text(encoding="utf-8")
+    assert bat.index('if not "%~1"=="" goto :FIND_PY') < bat.index("-Verb RunAs") < bat.index("\n:FIND_PY")
+    assert "Install-Prerequisites.ps1\" -Apply" in bat and "OGK_PREREQ_DONE" in bat
+    prereq = (ROOT / "scripts" / "Install-Prerequisites.ps1").read_text(encoding="utf-8")
+    assert "Get-AuthenticodeSignature" in prereq and "Python Software Foundation" in prereq
+    assert "InstallAllUsers=1" in prereq and "Include_tcltk=1" in prereq
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell streaming")
+def test_run_ps_streaming_reports_lines_and_errors():
+    lines = []
+    code, out = installer.run_ps_streaming(
+        "Write-Output 'buoc 1'; & cmd.exe /c 'echo tien-trinh 1>&2'; Write-Output 'buoc 2'; throw 'Dependency install failed (2).'",
+        lines.append)
+    assert code != 0
+    assert {"buoc 1", "tien-trinh", "buoc 2", "[LỖI] Dependency install failed (2)."} <= set(lines)
+    assert "kiểm tra kết nối Internet" in installer.friendly_error(out)
+    code, _ = installer.run_ps_streaming(installer.build_prereq_ps_script(apply=False), lines.append)
+    assert code == 0 and any(line.startswith("Plan: Python") for line in lines)
+
+
 def test_cli_main_subcommands_and_gui_smoke(app, tmp_path, monkeypatch, capsys):
     with tls_server(app, tmp_path) as (origin, pin, ca_path):
         assert installer.main(["check-server", "--origin", origin, "--pin", pin, "--ca", str(ca_path)]) == 0
@@ -329,10 +393,13 @@ def test_cli_main_subcommands_and_gui_smoke(app, tmp_path, monkeypatch, capsys):
         "service_account": "",
     })
 
+    monkeypatch.setattr(installer, "dns_filter_enabled", lambda: False)
+    monkeypatch.setattr(installer, "detect_dns_plan", lambda: {"ok": True, "adapter": "Ethernet", "upstream": "192.0.2.53"})
+
     def verify_child_gui(self):
         self.update_idletasks()
-        assert self.winfo_reqheight() <= 430
-        assert self.winfo_reqwidth() <= 640
+        assert self.winfo_reqheight() <= 560
+        assert self.winfo_reqwidth() <= 680
 
         def walk(w):
             yield w
@@ -342,10 +409,17 @@ def test_cli_main_subcommands_and_gui_smoke(app, tmp_path, monkeypatch, capsys):
         widgets = list(walk(self))
         assert not any(type(w).__name__ in {"Notebook", "Canvas"} for w in widgets)
         buttons = {w.cget("text"): w for w in widgets if type(w).__name__ in {"Button", "TButton"} and "text" in w.keys()}
-        assert {"Cài đặt lên máy trẻ", "Kiểm tra kết nối", "Gỡ cài đặt", "Xem nhật ký", "Nâng cao..."} <= set(buttons)
+        assert {"Cài đặt", "Kiểm tra kết nối", "Gỡ cài đặt", "Tạo tài khoản...", "Xem nhật ký", "Nâng cao..."} <= set(buttons)
         labels = [w.cget("text") for w in widgets if type(w).__name__ == "Label" and "text" in w.keys()]
-        assert "Tài khoản Windows (Standard User):" in labels
+        assert "Tài khoản Windows của trẻ:" in labels
         assert any("khác với tên hồ sơ tạo trên Web" in txt for txt in labels)
+        # The one-button flow shows every step as a checklist with its current state.
+        for _, title in installer.INSTALL_STEPS:
+            assert title in labels
+        assert "be.an" in labels  # the detected Standard User is already ticked
+        assert "Sẽ bật sau khi cài dịch vụ" in labels
+        checks = [w for w in widgets if type(w).__name__ in {"Checkbutton", "TCheckbutton"}]
+        assert any("Bật lọc web" in str(w.cget("text")) for w in checks)
         assert str(buttons["Gỡ cài đặt"].cget("state")) == "disabled"
         buttons["Xem nhật ký"].invoke()
         self.update_idletasks()
@@ -932,6 +1006,22 @@ def test_clixml_cleanup_utf8_env_and_cmd_stop_controls(monkeypatch):
     # 2. run_ps_encoded(stdout_only=True) ignores stderr CLIXML and stdout_only=False cleans XML blocks too.
     code, out_only = installer.run_ps_encoded("Write-Output 'ok'", stdout_only=True)
     assert code == 0 and out_only == "be.an\nbe.minh"
+
+    # 2b. A thrown PowerShell error only exists inside the stderr CLIXML; it must reach the user.
+    thrown = (
+        "#< CLIXML\n<Objs Version=\"1.1.0.1\" xmlns=\"http://schemas.microsoft.com/powershell/2004/04\">"
+        "<Obj S=\"progress\"/><S S=\"warning\">Tạm dừng &amp; thử lại</S>"
+        "<S S=\"Error\">Python and Tk check failed (1)._x000D__x000A_</S>"
+        "<S S=\"Error\">At C:\\OGK\\scripts\\Install-WindowsAgent.ps1:168 char:1_x000D__x000A_</S>"
+        "<S S=\"Error\">+ Assert-NativeSuccess 'Python and Tk check'_x000D__x000A_</S>"
+        "<S S=\"Error\">    + CategoryInfo          : OperationStopped: (:) [], RuntimeException_x000D__x000A_</S>"
+        "<S S=\"Error\">At least one pin is required._x000D__x000A_</S></Objs>"
+    )
+    assert installer._clean_ps_lines("ok\n" + thrown) == [
+        "ok", "[CẢNH BÁO] Tạm dừng & thử lại", "[LỖI] Python and Tk check failed (1).",
+        "[LỖI] At least one pin is required."]
+    friendly = installer.friendly_error("\n".join(installer._clean_ps_lines(thrown)))
+    assert friendly.startswith("Bản Python trên máy thiếu Tcl/Tk") and "Python and Tk check failed" in friendly
 
     # 3. launch_server_process sets PYTHONUTF8=1 and PYTHONIOENCODING=utf-8.
     captured_env: list[dict] = []
