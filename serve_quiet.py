@@ -1,3 +1,4 @@
+import asyncio
 import asyncio.proactor_events
 import runpy
 import sys
@@ -5,7 +6,6 @@ from functools import wraps
 
 
 def patch_proactor_winerror_10054():
-    """Tắt cảnh báo ConnectionResetError (WinError 10054) trên Windows ProactorEventLoop."""
     if sys.platform != "win32":
         return
 
@@ -43,5 +43,6 @@ if __name__ == "__main__":
     patch_proactor_winerror_10054()
     try:
         runpy.run_module("server.app.serve", run_name="__main__", alter_sys=True)
-    except KeyboardInterrupt:
-        pass
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        print("\n[OK] Da dung OpenGuard Kids Server.", flush=True)
+        sys.exit(0)
