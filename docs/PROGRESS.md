@@ -1,5 +1,10 @@
 # Tiến độ OpenGuard Kids
 
+## Màu thanh điều hướng và ô Tổng quan (26/11/2026)
+
+- Ô Tổng quan, thanh điều hướng trên máy tính và menu trên điện thoại dùng cùng dải màu tím pha xanh với phần chào của trẻ. Mục đang chọn và nhãn phiên bản có nền tím đậm hơn. [Giao diện](../dashboard/index.html)
+- Kiểm tra màu, độ tương phản, chuyển chế độ và điều hướng trên Chrome ở 320, 390 và 1440 CSS px.
+
 ## Hạn mức nhóm và tinh chỉnh dashboard phụ huynh (26/11/2026)
 
 - Bỏ dòng nhóm tuổi khỏi thẻ hồ sơ, tăng cỡ số trong ô hạn mức mỗi ngày, giữ nguyên từ Thưởng trên một dòng và Việt hóa nhãn phiên bản chính sách.

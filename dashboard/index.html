@@ -49,6 +49,9 @@
 :root {
   color-scheme: light;
   --canvas: #edf2f8;
+  --welcome-gradient: linear-gradient(120deg, #eae1ff, #f4efff 54%, #e2f4ff);
+  --welcome-ink: #2e2062; --welcome-muted: #554774;
+  --welcome-line: #d5c9ee; --welcome-accent: #8865c9; --welcome-highlight: #ded1ff;
   --surface: #fff;
   --ink: #172840;
   --muted: #4c5e75;
@@ -620,7 +623,7 @@ pre { white-space: pre-wrap; font: inherit; }
   border-radius: 24px; box-shadow: var(--child-shadow);
   background: radial-gradient(circle at 95% 0, rgb(255 255 255 / 55%) 0 54px, transparent 55px),
     radial-gradient(circle at 94% 0, rgb(109 86 213 / 9%) 0 130px, transparent 131px),
-    linear-gradient(120deg, #eae1ff, #f4efff 54%, #e2f4ff);
+    var(--welcome-gradient);
 }
 .child-hero .page-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
 .child-hero .page-heading > div { min-width: 0; }
@@ -770,24 +773,27 @@ body:not(.child-view) .header-actions .icon-button:hover,
 body:not(.child-view) .header-actions details[open] .icon-button { background: var(--primary-light); }
 
 #sidebarDesktop, #sidebarDrawer {
-  --nav-surface: #15243c;
-  --nav-line: #344960;
-  background: var(--nav-surface); color: #e8eff9; border-color: var(--nav-surface);
+  --nav-card: rgb(255 255 255 / 70%);
+  --nav-violet: #5037ad;
+  --nav-blue: #235482;
+  --nav-hover: #e8def9;
+  --nav-avatar: #e6dcff;
+  background: var(--welcome-gradient); color: var(--welcome-ink); border-color: var(--welcome-line);
 }
 #sidebarContent .sidebar-head {
-  padding: 10px; margin: 0 0 14px; border: 1px solid var(--nav-line);
-  border-radius: 12px; background: #213650;
+  padding: 10px; margin: 0 0 14px; border: 1px solid var(--welcome-line);
+  border-radius: 12px; background: var(--nav-card);
 }
-#sidebarContent .avatar { color: #134b3e; background: #a7efcf; font-weight: 750; }
-#sidebarContent :is(.sidebar-head small, .nav-group-label) { color: #aac0d9; }
-#sidebarContent .nav-group { border-color: var(--nav-line); }
-#sidebarContent .nav-item { color: #e8eff9; }
-#sidebarContent .nav-item .icon { color: #a6c7ff; }
-#sidebarContent .nav-group:last-child .icon { color: #b6e9d8; }
-#sidebarContent .nav-item:hover { background: #243953; }
-#sidebarContent .nav-item[aria-current] { background: #baf1df; color: #123d34; }
+#sidebarContent .avatar { color: var(--welcome-ink); background: var(--nav-avatar); font-weight: 750; }
+#sidebarContent :is(.sidebar-head small, .nav-group-label) { color: var(--welcome-muted); }
+#sidebarContent .nav-group { border-color: var(--welcome-line); }
+#sidebarContent .nav-item { color: var(--welcome-ink); }
+#sidebarContent .nav-item .icon { color: var(--nav-violet); }
+#sidebarContent .nav-group:last-child .icon { color: var(--nav-blue); }
+#sidebarContent .nav-item:hover { background: var(--nav-hover); }
+#sidebarContent .nav-item[aria-current] { background: var(--welcome-highlight); font-weight: 750; }
 #sidebarContent .nav-item[aria-current] .icon { color: inherit; }
-#sidebarContent :focus-visible { outline-color: #a7efcf; }
+#sidebarContent :focus-visible { outline-color: var(--nav-violet); }
 
 #parentLayout .profile-bar {
   padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius);
@@ -828,10 +834,14 @@ body:not(.child-view) .header-actions details[open] .icon-button { background: v
 
 .overview-hero {
   display: grid; gap: 16px; padding: clamp(18px, 3vw, 34px);
-  border: 1px solid #213954; border-inline-start: 6px solid #48d7a5; border-radius: var(--radius);
-  background: #182c47; color: #fff; box-shadow: 0 10px 25px rgb(21 36 60 / 14%);
+  border: 1px solid var(--welcome-line); border-inline-start: 6px solid var(--welcome-accent);
+  border-radius: var(--radius); background: var(--welcome-gradient); color: var(--welcome-ink);
+  box-shadow: var(--shadow);
 }
-.overview-hero .hint { color: #dbe8f8; }
+.overview-hero .hint { color: var(--welcome-muted); }
+.overview-hero .status-badge:not([data-tone=success], [data-tone=warning], [data-tone=danger]) {
+  background: var(--welcome-highlight); color: var(--welcome-ink);
+}
 #overviewDate { margin-block-start: 6px; }
 .overview-hero .overview-facts { margin: 0; }
 #main .overview-metrics { gap: 14px; }
@@ -1198,6 +1208,9 @@ body:not(.child-view) .header-actions details[open] .icon-button { background: v
 :root[data-theme=dark] {
   color-scheme: dark;
   --canvas: #101826; --surface: #192537; --ink: #eef4ff; --muted: #b5c4da;
+  --welcome-gradient: linear-gradient(118deg, #332651, #252e4c 58%, #1a3b51);
+  --welcome-ink: #f1e8ff; --welcome-muted: #d1c4ea;
+  --welcome-line: #655681; --welcome-accent: #b6a0ef; --welcome-highlight: #594178;
   --border: #394b65; --control-border: #7387a5; --shadow: 0 4px 18px rgb(0 0 0 / 24%);
   --primary: #84aaff; --primary-strong: #a9c8ff; --primary-light: #233c62;
   --header: #101e32; --button-fill: #315cae; --button-hover: #24477f;
@@ -1206,6 +1219,13 @@ body:not(.child-view) .header-actions details[open] .icon-button { background: v
   --warning: #efb75f; --warning-bg: #4c3520; --warning-ink: #ffdb9b;
   --danger: #fa89a6; --danger-bg: #4d293c; --danger-ink: #ffc2d2;
   --danger-fill: #a33256; --danger-hover: #842341;
+}
+[data-theme=dark] :is(#sidebarDesktop, #sidebarDrawer) {
+  --nav-card: #26243f;
+  --nav-violet: #d2baff;
+  --nav-blue: #aad9ff;
+  --nav-hover: #42365f;
+  --nav-avatar: #463662;
 }
 [data-theme=dark] body:not(.child-view) .brand-name { color: var(--success-ink); }
 [data-theme=dark] body:not(.child-view) .header-actions .icon-button { background: var(--canvas); }
@@ -1290,7 +1310,7 @@ body:not(.child-view) .header-actions details[open] .icon-button { background: v
 }
 [data-theme=dark] .child-view .header-actions .icon-button { border-color: var(--child-violet-line); }
 [data-theme=dark] .child-view .header-actions .icon-button:hover { background: var(--primary-light); }
-[data-theme=dark] .child-hero { background: linear-gradient(118deg, #332651, #252e4c 58%, #1a3b51); border-color: var(--child-violet-line); }
+[data-theme=dark] .child-hero { background: var(--welcome-gradient); border-color: var(--child-violet-line); }
 [data-theme=dark] .child-hero h1, [data-theme=dark] .child-stats dd { color: var(--child-violet); }
 [data-theme=dark] .child-date { color: var(--muted); }
 [data-theme=dark] .child-quota { background: var(--surface); border-color: var(--child-border); }
