@@ -347,6 +347,19 @@ class Tray:
         self.data_text.configure(state="disabled")
         self.data_text.yview_moveto(scroll)
 
+    def exchange_job(self, body):
+        # The service pipe has a single instance and is re-armed ~25 ms after each
+        # exchange, so opening it right after the pulse usually hits ERROR_PIPE_BUSY
+        # (231) or a not-yet-listening pipe (2). Retry briefly instead of dropping the job.
+        deadline = time.monotonic() + 1.5
+        while True:
+            try:
+                return exchange(self.session, self.capability, body)
+            except pywintypes.error as exc:
+                if exc.winerror not in (2, 231) or time.monotonic() >= deadline:
+                    raise
+            self.closed.wait(0.05)
+
     def ipc_loop(self):
         while not self.closed.is_set():
             if self.visible.is_set() and time.monotonic() - self.last_gui_tick < 1.5:
@@ -362,7 +375,7 @@ class Tray:
                         body = None
                     if body:
                         try:
-                            response = exchange(self.session, self.capability, body)
+                            response = self.exchange_job(body)
                             if response.get("error"):
                                 self.replies.put_nowait(response)
                         except (OSError, ValueError, pywintypes.error):

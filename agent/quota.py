@@ -38,6 +38,10 @@ class Counter:
         self.reason = None
         self.ready = False  # reboot always needs authenticated reconciliation first
         self.funding_checked = set()
+        # Sealing an unspent online grant (lock, idle, app-group switch) must not read as an
+        # exhausted wallet: wait (bounded) for a fresh grant to become usable before locking.
+        # None = not armed; 0 = armed, deadline starts when the empty wallet is first seen.
+        self.reseal_wait = None
         self.credentials = None
         self.recover_segment()
         self.save()
@@ -87,6 +91,13 @@ class Counter:
                     "group_consumed": 0,
                     "sealed": False, "acked": False, "pending": None}
                 self.save()  # commit before a single second can be consumed
+
+    def seal_unspent(self, row, stamp):
+        p = row["grant"]
+        if (not row["sealed"] and p["mode"] == "online" and row["consumed"] < p["seconds"]
+                and (stamp is None or stamp < p["expires_at"])):
+            self.reseal_wait = 0
+        self.seal(row)
 
     def seal(self, row):
         if not row["sealed"]:
@@ -142,7 +153,7 @@ class Counter:
                 self.end_segment()
                 for row in self.data["leases"].values():
                     if row["grant"]["mode"] == "online":
-                        self.seal(row)
+                        self.seal_unspent(row, stamp)
                 self.active, self.reason, self.context = False, None, None
                 self.studying = False
                 return {"reason": None, "notices": [], "time_uncertain": not self.ready}
@@ -201,7 +212,10 @@ class Counter:
                 p = row["grant"]
                 if not row["sealed"] and (p["expires_at"] <= stamp or p["version"] != policy["version"] or
                     (p["mode"] == "online" and not studying and p["pools"] != pools and STUDY_POOL not in p["pools"])):
-                    self.seal(row)
+                    if p["version"] == policy["version"]:
+                        self.seal_unspent(row, stamp)
+                    else:
+                        self.seal(row)
             paid = self.data["leases"].get(self.credit_key)
             if paid and (paid["grant"]["expires_at"] <= stamp or paid["grant"]["version"] != policy["version"]):
                 self.credit = 0
@@ -230,6 +244,7 @@ class Counter:
                 if reason is None:
                     if need_common:
                         row = candidates[0]
+                        self.reseal_wait = None  # a fresh grant is being spent again
                         row["consumed"] += 1
                         self.data["daily_consumed"][day] = self.data["daily_consumed"].get(day, 0)+1
                         self.credit_key = row["grant"]["id"]
@@ -293,6 +308,12 @@ class Counter:
                     self.funding_checked.add(context)
             # During initial enrollment, allow the first lease request to finish
             # before declaring an empty wallet exhausted. No retroactive usage.
+            if reason in ("quota", "group") and current_active and self.reseal_wait is not None and not waiting_budget:
+                if not self.reseal_wait:
+                    self.reseal_wait = mono + 6
+                waiting_budget = mono < self.reseal_wait
+                if not waiting_budget:
+                    self.reseal_wait = None
             if waiting_budget:
                 reason = None
             self.active = current_active and reason is None and not waiting_budget
@@ -302,7 +323,7 @@ class Counter:
                 if not current_active:
                     for row in self.data["leases"].values():
                         if row["grant"]["mode"] == "online" and STUDY_POOL not in row["grant"]["pools"]:
-                            self.seal(row)
+                            self.seal_unspent(row, stamp)
             return {"reason": reason, "notices": notices, "remaining": self.remaining,
                     "group": group, "time_uncertain": False,
                     "waiting_budget": waiting_budget,
@@ -433,6 +454,7 @@ class Counter:
             if isinstance(exc, HTTPError) and exc.status == 409:
                 with self.guard:
                     self.funding_checked.add((day, group, version))
+                    self.reseal_wait = None  # the server confirmed there is nothing left to grant
                     self.data["request"] = None
                     # Only a server-confirmed group exhaustion can block an app.
                     if (exc.detail.get("code") == "quota_exhausted" and

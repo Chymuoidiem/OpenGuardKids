@@ -164,7 +164,7 @@ $pf64 = [Environment]::GetEnvironmentVariable('ProgramW6432')
 if (!$pf64 -or !$python.StartsWith($pf64 + '\', [StringComparison]::OrdinalIgnoreCase)) {
     throw 'Use an all-users x64 Python installation in Program Files.'
 }
-& $python -I -c 'import struct,sys,tkinter; assert sys.version_info >= (3,11) and struct.calcsize("P") == 8'
+& $python -I -c 'import struct,sys,tkinter; assert sys.version_info >= (3,11) and struct.calcsize(''P'') == 8'
 Assert-NativeSuccess 'Python and Tk check'
 $sid = (New-Object Security.Principal.NTAccount($ChildAccount)).Translate(
     [Security.Principal.SecurityIdentifier]).Value
