@@ -14,9 +14,12 @@ from cryptography import x509
 import trustme
 
 from install_child_agent import (
+    configure_utf8_console,
     encode_ps_command,
     export_child_bundle,
+    nowin_creationflags,
     spki_pin_from_cert_file,
+    utf8_subprocess_env,
     validate_origin,
 )
 
@@ -47,6 +50,9 @@ def detect_local_ipv4_candidates() -> list[dict[str, str]]:
     candidates: list[dict[str, str]] = []
     if sys.platform == "win32":
         script = (
+            "$__ogkUtf8 = New-Object System.Text.UTF8Encoding($false); "
+            "try { [Console]::OutputEncoding = $__ogkUtf8 } catch {}; "
+            "$OutputEncoding = $__ogkUtf8; "
             "$up = Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Up' }; "
             "$aliases = @{}; foreach ($a in $up) { $aliases[$a.ifIndex] = $a.Name }; "
             "Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | "
@@ -57,11 +63,13 @@ def detect_local_ipv4_candidates() -> list[dict[str, str]]:
         )
         proc = subprocess.run(
             ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encode_ps_command(script)],
+            env=utf8_subprocess_env(),
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             timeout=10,
+            creationflags=nowin_creationflags(),
         )
         if proc.returncode == 0 and proc.stdout.strip():
             try:
@@ -309,6 +317,7 @@ def _interactive_options() -> tuple[str, int, Path | None]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    configure_utf8_console()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", help="IP LAN hoặc tên máy chủ để máy trẻ kết nối (VD 192.168.1.15).")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Cổng HTTPS (mặc định 8443).")
@@ -349,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
     print("----------------------------------------------------\n")
 
     cmd = build_run_app_ps_args(info, root=ROOT, no_browser=args.no_browser)
-    completed = subprocess.run(cmd, cwd=str(ROOT))
+    completed = subprocess.run(cmd, cwd=str(ROOT), env=utf8_subprocess_env())
     return completed.returncode
 
 

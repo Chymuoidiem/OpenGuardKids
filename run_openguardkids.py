@@ -4,6 +4,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from install_child_agent import configure_utf8_console, utf8_subprocess_env
+
 BASE_DIR = Path(__file__).resolve().parent
 PS1_FILE = BASE_DIR / "run_app.ps1"
 
@@ -47,6 +49,7 @@ def ensure_uv_command():
     check_mod = subprocess.run(
         [sys.executable, "-m", "uv", "--version"],
         cwd=BASE_DIR,
+        env=utf8_subprocess_env(),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
@@ -63,6 +66,7 @@ def ensure_uv_command():
     install_res = subprocess.run(
         [sys.executable, "-m", "pip", "install", "uv"],
         cwd=BASE_DIR,
+        env=utf8_subprocess_env(),
     )
     if install_res.returncode != 0:
         print("[LỖI] Không thể cài 'uv' bằng pip. Hãy kiểm tra kết nối Internet rồi thử lại.")
@@ -91,7 +95,7 @@ def launch_via_scripts():
         ]
 
     try:
-        result = subprocess.run(cmd, cwd=BASE_DIR)
+        result = subprocess.run(cmd, cwd=BASE_DIR, env=utf8_subprocess_env())
         if result.returncode != 0:
             print(f"\n[THÔNG BÁO] Tiến trình kết thúc với mã: {result.returncode}")
     except KeyboardInterrupt:
@@ -111,6 +115,7 @@ def run_pytest_suite():
         sync_res = subprocess.run(
             uv_cmd + ["sync", "--locked", "--no-install-project"],
             cwd=BASE_DIR,
+            env=utf8_subprocess_env(),
         )
         if sync_res.returncode != 0:
             print("[LỖI] Không thể đồng bộ thư viện vào .venv.")
@@ -122,7 +127,7 @@ def run_pytest_suite():
 
     print("\n>>> Đang chạy toàn bộ bộ kiểm thử pytest (-v để hiện từng bài test)...")
     try:
-        result = subprocess.run([str(venv_python), "-m", "pytest", "-v"], cwd=BASE_DIR)
+        result = subprocess.run([str(venv_python), "-m", "pytest", "-v"], cwd=BASE_DIR, env=utf8_subprocess_env())
         if result.returncode == 0:
             print("\n[OK] Toàn bộ bộ kiểm thử pytest đã đạt.")
         else:
@@ -132,6 +137,7 @@ def run_pytest_suite():
 
 
 def main():
+    configure_utf8_console()
     check_required_files()
 
     while True:

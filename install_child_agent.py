@@ -77,7 +77,9 @@ def _build_bat_launcher(
     return f"""@echo off
 title {title}
 setlocal EnableExtensions
+chcp 65001 >nul 2>nul
 set "PYTHONUTF8=1"
+set "PYTHONIOENCODING=utf-8"
 cd /d "%~dp0"
 
 echo ========================================================
@@ -490,6 +492,38 @@ def _clean_ps_lines(text: str) -> list[str]:
     return clean
 
 
+def utf8_subprocess_env() -> dict[str, str]:
+    """Return a copy of the environment forcing UTF-8 I/O for Python subprocesses."""
+    return {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+
+
+def nowin_creationflags() -> int:
+    """Return CREATE_NO_WINDOW on Windows so piped background commands stay hidden."""
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+
+
+def configure_utf8_console() -> None:
+    """Switch active Windows console code page and stdio streams to UTF-8."""
+    if sys.platform == "win32":
+        try:
+            kernel32 = ctypes.windll.kernel32
+            if sys.stdout and getattr(sys.stdout, "isatty", lambda: False)():
+                kernel32.SetConsoleOutputCP(65001)
+            if sys.stdin and getattr(sys.stdin, "isatty", lambda: False)():
+                kernel32.SetConsoleCP(65001)
+        except Exception:
+            pass
+    for stream in (sys.stdout, sys.stderr):
+        if stream is None or not hasattr(stream, "reconfigure"):
+            continue
+        enc = (getattr(stream, "encoding", "") or "").lower()
+        if enc not in {"utf-8", "utf8"}:
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
+
+
 def run_ps_encoded(
     script: str,
     *,
@@ -501,18 +535,22 @@ def run_ps_encoded(
     ps = _powershell_exe()
     full_script = (
         "$ProgressPreference = 'SilentlyContinue'; "
-        "[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [System.Text.Encoding]::UTF8; "
+        "$__ogkUtf8 = New-Object System.Text.UTF8Encoding($false); "
+        "try { [Console]::InputEncoding = $__ogkUtf8; [Console]::OutputEncoding = $__ogkUtf8 } catch {}; "
+        "$OutputEncoding = $__ogkUtf8; "
         f"$ErrorActionPreference = 'Stop'; Set-Location -LiteralPath {quote_ps_literal(cwd)}; {script}"
     )
     cmd = [ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encode_ps_command(full_script)]
     completed = subprocess.run(
         cmd,
         cwd=str(cwd),
+        env=utf8_subprocess_env(),
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
         timeout=timeout,
+        creationflags=nowin_creationflags(),
     )
     parts = (completed.stdout,) if stdout_only else (completed.stdout, completed.stderr)
     cleaned_parts = ["\n".join(_clean_ps_lines(part)) for part in parts if part and part.strip()]
@@ -523,15 +561,25 @@ def run_ps_encoded(
 def run_ps_interactive_console(script: str, *, cwd: Path = ROOT, new_window: bool = False) -> int:
     """Chạy lệnh PowerShell cần nhập bàn phím trực tiếp (ví dụ RemoveService gọi getpass)."""
     ps = _powershell_exe()
-    full_script = f"Set-Location -LiteralPath {quote_ps_literal(cwd)}; {script}"
+    full_script = (
+        "$__ogkUtf8 = New-Object System.Text.UTF8Encoding($false); "
+        "try { [Console]::InputEncoding = $__ogkUtf8; [Console]::OutputEncoding = $__ogkUtf8 } catch {}; "
+        f"$OutputEncoding = $__ogkUtf8; Set-Location -LiteralPath {quote_ps_literal(cwd)}; {script}"
+    )
     encoded = encode_ps_command(full_script)
     if new_window and sys.platform == "win32":
-        wrapped = f'"{ps}" -NoProfile -ExecutionPolicy Bypass -EncodedCommand {encoded} & echo. & pause'
-        subprocess.Popen(["cmd.exe", "/c", wrapped], cwd=str(cwd), creationflags=subprocess.CREATE_NEW_CONSOLE)
+        wrapped = f'chcp 65001 >nul 2>nul & "{ps}" -NoProfile -ExecutionPolicy Bypass -EncodedCommand {encoded} & echo. & pause'
+        subprocess.Popen(
+            ["cmd.exe", "/c", wrapped],
+            cwd=str(cwd),
+            env=utf8_subprocess_env(),
+            creationflags=subprocess.CREATE_NEW_CONSOLE,
+        )
         return 0
     completed = subprocess.run(
         [ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded],
         cwd=str(cwd),
+        env=utf8_subprocess_env(),
     )
     return completed.returncode
 
@@ -641,10 +689,12 @@ def install_uv_with_python(python_exe: Path) -> tuple[int, str]:
     """Cài uv qua pip vào Python đã chọn khi người dùng yêu cầu."""
     proc = subprocess.run(
         [str(python_exe), "-m", "pip", "install", "uv"],
+        env=utf8_subprocess_env(),
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="replace",
+        creationflags=nowin_creationflags(),
     )
     out = "\n".join(part.strip() for part in (proc.stdout, proc.stderr) if part and part.strip())
     return proc.returncode, out
@@ -1887,6 +1937,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    configure_utf8_console()
     parser = build_arg_parser()
     args = parser.parse_args(argv)
 

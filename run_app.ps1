@@ -14,6 +14,17 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+$Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+try {
+    [Console]::InputEncoding = $Utf8NoBom
+    [Console]::OutputEncoding = $Utf8NoBom
+} catch {
+    # Bỏ qua nếu tiến trình không gắn console chuẩn
+}
+$OutputEncoding = $Utf8NoBom
+$env:PYTHONUTF8 = "1"
+$env:PYTHONIOENCODING = "utf-8"
+
 $ProjectRoot = $PSScriptRoot
 Set-Location -LiteralPath $ProjectRoot
 

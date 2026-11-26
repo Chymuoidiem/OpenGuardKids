@@ -47,6 +47,16 @@ MODE_LABELS = {
     "lan-child": "Chế độ 3 — Máy Con (Ghép đôi bằng mã 8 ký tự & Chạy ngay)",
 }
 PAIR_CODE_RE = re.compile(r"^[23456789A-HJ-NP-Z]{8}$")
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+def clean_console_stream_line(line: str) -> str:
+    """Strip ANSI CSI sequences and resolve carriage-return progress overwrites."""
+    cleaned = _ANSI_ESCAPE_RE.sub("", line.rstrip("\r\n"))
+    if "\r" in cleaned:
+        parts = [seg for seg in cleaned.split("\r") if seg]
+        cleaned = parts[-1] if parts else ""
+    return cleaned
 REQUEST_STATUS_VI = {
     "pending": "Đang chờ duyệt",
     "approved": "Đã duyệt",
@@ -101,7 +111,12 @@ def find_uv_command(root: Path = ROOT) -> list[str] | None:
         return [str(local_uv)]
     for py in (find_venv_python(root), Path(sys.executable)):
         if py and py.is_file():
-            chk = subprocess.run([str(py), "-m", "uv", "--version"], capture_output=True)
+            chk = subprocess.run(
+                [str(py), "-m", "uv", "--version"],
+                env=child_inst.utf8_subprocess_env(),
+                capture_output=True,
+                creationflags=child_inst.nowin_creationflags(),
+            )
             if chk.returncode == 0:
                 return [str(py), "-m", "uv"]
     return None
@@ -114,7 +129,11 @@ def ensure_venv_python(root: Path = ROOT) -> Path:
     uv_cmd = find_uv_command(root)
     if uv_cmd is None:
         raise RuntimeError("Chưa có .venv và không tìm thấy 'uv'. Hãy cài uv hoặc chạy run_app.bat một lần trước.")
-    res = subprocess.run([*uv_cmd, "sync", "--locked", "--no-install-project"], cwd=str(root))
+    res = subprocess.run(
+        [*uv_cmd, "sync", "--locked", "--no-install-project"],
+        cwd=str(root),
+        env=child_inst.utf8_subprocess_env(),
+    )
     if res.returncode != 0:
         raise RuntimeError("Không thể đồng bộ thư viện vào .venv bằng uv sync.")
     venv_py = find_venv_python(root)
@@ -271,11 +290,13 @@ def detect_lan_candidates_safe(root: Path = ROOT) -> list[dict[str, str]]:
         proc = subprocess.run(
             [str(venv_py), "-c", "import json, run_lan_server; print(json.dumps(run_lan_server.detect_local_ipv4_candidates()))"],
             cwd=str(root),
+            env=child_inst.utf8_subprocess_env(),
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
             timeout=15,
+            creationflags=child_inst.nowin_creationflags(),
         )
         if proc.returncode == 0 and proc.stdout.strip():
             try:
@@ -311,7 +332,16 @@ def prepare_parent_lan_via_subprocess(
         cmd.append("--no-export")
     else:
         cmd.extend(["--export-dir", str(export_dir)])
-    proc = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, encoding="utf-8", errors="replace")
+    proc = subprocess.run(
+        cmd,
+        cwd=str(root),
+        env=child_inst.utf8_subprocess_env(),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=child_inst.nowin_creationflags(),
+    )
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or proc.stdout.strip() or "Chuẩn bị cấu hình LAN thất bại.")
     return json.loads(proc.stdout)
@@ -451,8 +481,8 @@ class ChildRunnerProcess:
         venv_py = ensure_venv_python(self.root)
         self._on_event = on_event
         self._on_exit = on_exit
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
-        env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+        flags = child_inst.nowin_creationflags()
+        env = child_inst.utf8_subprocess_env()
         self._proc = subprocess.Popen(
             [str(venv_py), "-m", "agent.user_runner", "--stdio", "--runtime-dir", str(self.runtime_dir)],
             cwd=str(self.root),
@@ -583,9 +613,9 @@ def launch_server_process(
             "-CaFile", str(_prefer_root_or_data(root, "lan-ca.pem")),
             "-SkipCertGen",
         ])
-    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+    env = child_inst.utf8_subprocess_env()
     if stream_output:
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+        flags = child_inst.nowin_creationflags()
         return subprocess.Popen(
             ps_args,
             cwd=str(root),
@@ -1928,7 +1958,8 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         for line in proc.stdout:
             if state["closing"]:
                 break
-            stripped = line.strip()
+            text_line = clean_console_stream_line(line)
+            stripped = text_line.strip()
             if not stripped or stripped.startswith("#< CLIXML"):
                 continue
             if stripped.startswith("<Objs"):
@@ -1941,7 +1972,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                 continue
             if stripped.startswith("</Objs"):
                 continue
-            _schedule_ui(lambda l=line.rstrip(): log(l))
+            _schedule_ui(lambda l=text_line.rstrip(): log(l))
         if not state["closing"]:
             _schedule_ui(_refresh_action_buttons)
 
@@ -2328,7 +2359,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
             extra.extend(["--pin", pin_var.get().strip()])
         if ca_var.get().strip():
             extra.extend(["--ca", ca_var.get().strip()])
-        subprocess.Popen([sys.executable, str(CHILD_INST_PY), *extra], cwd=str(ROOT))
+        subprocess.Popen([sys.executable, str(CHILD_INST_PY), *extra], cwd=str(ROOT), env=child_inst.utf8_subprocess_env())
 
     # ------------------------------------------------------------------
     # CỬA SỔ CÔNG CỤ NÂNG CAO (3 TAB)
@@ -2602,14 +2633,17 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                 args = [str(venv_py), "-m", "pytest"] + (["-q", "tests/test_child_installer.py"] if quick else ["-v"])
                 _schedule_ui(lambda: log(f"> Đang chạy {' '.join(args)} ..."))
                 proc = subprocess.Popen(
-                    args, cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    args, cwd=str(ROOT), env=child_inst.utf8_subprocess_env(),
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, encoding="utf-8", errors="replace",
+                    creationflags=child_inst.nowin_creationflags(),
                 )
                 if proc.stdout:
                     for line in proc.stdout:
                         if state["closing"]:
                             break
-                        _schedule_ui(lambda l=line.rstrip(): log(l))
+                        cleaned = clean_console_stream_line(line)
+                        _schedule_ui(lambda l=cleaned.rstrip(): log(l))
                 rc = proc.wait()
                 _schedule_ui(lambda: log(f"[{'OK' if rc == 0 else 'LOI'}] pytest kết thúc với mã {rc}."))
             Thread(target=worker, daemon=True).start()
@@ -2823,7 +2857,7 @@ def run_cli_menu(*, open_browser: bool = True) -> int:
                         print(f"[OK] Mã ghép đôi: {code_info['code']} (hết hạn {code_info['expires_at']})")
                     print("Thiết bị:", client.list_devices(kid["id"]))
                 elif choice == "5":
-                    subprocess.run([sys.executable, str(CHILD_INST_PY), "--cli"], cwd=str(ROOT))
+                    subprocess.run([sys.executable, str(CHILD_INST_PY), "--cli"], cwd=str(ROOT), env=child_inst.utf8_subprocess_env())
                 elif choice.lower() in {"6", "s", "stop"}:
                     if stop_server_process(active_proc):
                         active_proc = None
@@ -2840,9 +2874,9 @@ def run_cli_menu(*, open_browser: bool = True) -> int:
                 elif choice == "8":
                     sub = input("Chọn: (1) Test nhanh, (2) Toàn bộ pytest: ").strip()
                     if sub == "1":
-                        subprocess.run([str(ensure_venv_python(ROOT)), "-m", "pytest", "-q", "tests/test_child_installer.py"], cwd=str(ROOT))
+                        subprocess.run([str(ensure_venv_python(ROOT)), "-m", "pytest", "-q", "tests/test_child_installer.py"], cwd=str(ROOT), env=child_inst.utf8_subprocess_env())
                     elif sub == "2":
-                        subprocess.run([str(ensure_venv_python(ROOT)), "-m", "pytest", "-v"], cwd=str(ROOT))
+                        subprocess.run([str(ensure_venv_python(ROOT)), "-m", "pytest", "-v"], cwd=str(ROOT), env=child_inst.utf8_subprocess_env())
                 else:
                     print("Lựa chọn không hợp lệ.")
             except Exception as exc:
@@ -2867,6 +2901,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    child_inst.configure_utf8_console()
     parser = build_arg_parser()
     args = parser.parse_args(argv)
 
