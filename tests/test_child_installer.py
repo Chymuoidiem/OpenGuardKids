@@ -579,3 +579,78 @@ def test_lan_launcher_bat_and_run_app_ps1_syntax():
     )
     code, out = installer.run_ps_encoded(ps_check, cwd=ROOT)
     assert code == 0, out
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows console and PowerShell UTF-8 verification")
+def test_startup_cmd_and_powershell_utf8_encoding(tmp_path):
+    import start_openguardkids as launcher
+
+    for bat_name in ("run_app.bat", "run_lan_server.bat", "run_python_test.bat", "install_child_agent.bat"):
+        text = (ROOT / bat_name).read_text(encoding="utf-8")
+        assert "chcp 65001" in text, bat_name
+        assert "PYTHONUTF8=1" in text, bat_name
+        assert "PYTHONIOENCODING=utf-8" in text, bat_name
+    assert "chcp 65001" in installer.CHAY_MAY_CON_BAT
+    assert "PYTHONIOENCODING=utf-8" in installer.CHAY_MAY_CON_BAT
+
+    ps1_bytes = (ROOT / "run_app.ps1").read_bytes()
+    assert ps1_bytes.startswith(b"\xef\xbb\xbf")
+    ps1_text = ps1_bytes.decode("utf-8-sig")
+    assert "[Console]::OutputEncoding" in ps1_text
+    assert "$OutputEncoding" in ps1_text
+    assert '$env:PYTHONUTF8 = "1"' in ps1_text
+    assert '$env:PYTHONIOENCODING = "utf-8"' in ps1_text
+
+    # Reproduce the exact header + Write-Host behavior of run_app.ps1 under CREATE_NO_WINDOW + CP437 cmd.
+    start_idx = ps1_text.index("$Utf8NoBom =")
+    end_idx = ps1_text.index("$ProjectRoot =")
+    utf8_header = ps1_text[start_idx:end_idx]
+    probe_ps1 = tmp_path / "utf8_probe.ps1"
+    probe_ps1.write_text(
+        utf8_header
+        + '\nWrite-Host "KHỞI CHẠY HỆ THỐNG OPENGUARD KIDS"\n'
+        + 'Write-Host "[1/6] Kiểm tra môi trường & đồng bộ thư viện..."\n'
+        + 'Write-Host "Tài khoản demo : demo.parent"\n'
+        + 'Write-Host "Mật khẩu mẫu   : DemoPassword123!"\n',
+        encoding="utf-8-sig",
+    )
+    probe_bat = tmp_path / "run_probe.bat"
+    probe_bat.write_text(
+        "@echo off\r\n"
+        "chcp 437 >nul\r\n"
+        f'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{probe_ps1}"\r\n',
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        ["cmd.exe", "/c", str(probe_bat)],
+        cwd=str(ROOT),
+        env=installer.utf8_subprocess_env(),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=installer.nowin_creationflags(),
+        timeout=20,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "KHỞI CHẠY HỆ THỐNG OPENGUARD KIDS" in proc.stdout
+    assert "[1/6] Kiểm tra môi trường & đồng bộ thư viện..." in proc.stdout
+    assert "Tài khoản demo : demo.parent" in proc.stdout
+    assert "Mật khẩu mẫu   : DemoPassword123!" in proc.stdout
+    assert "\ufffd" not in proc.stdout
+
+    # Verify ANSI / carriage-return cleanup and run_app.bat --status CLI flow.
+    assert launcher.clean_console_stream_line("\x1b[32mINFO:\x1b[0m\rĐang tải...\rĐã sẵn sàng\r\n") == "Đã sẵn sàng"
+    bat_status = subprocess.run(
+        ["cmd.exe", "/c", str(ROOT / "run_app.bat"), "--status"],
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=installer.nowin_creationflags(),
+        timeout=20,
+    )
+    assert bat_status.returncode == 0, bat_status.stdout + bat_status.stderr
+    assert '"venv_ready"' in bat_status.stdout
