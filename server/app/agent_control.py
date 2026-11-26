@@ -10,7 +10,8 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from agent.protocol import (
-    AgentStatus, ChildRequestCreate, ChildRequestDecision, ChildRequestView, Command, CommandAck,
+    AGENT_APP_NAME, LEGACY_AGENT_SUBJECTS, AgentStatus, ChildRequestCreate,
+    ChildRequestDecision, ChildRequestView, Command, CommandAck,
     CommandCreate, Control, ControlRequest, EventBatch, EventReceipt, Heartbeat,
     RequestHistory, Transparency,
 )
@@ -54,7 +55,7 @@ def control(body, request, *, heartbeat):
                 db.add(row)
             row.previous_heartbeat = row.last_heartbeat if row.boot_id == boot_id else None
             row.last_heartbeat, row.boot_id = timestamp, boot_id
-            for field in ("sequence", "policy_version", "agent_state", "tray_present", "queued_events"):
+            for field in ("sequence", "policy_version", "agent_state", "tray_present", "queued_events", "quota_used_sec"):
                 setattr(row, field, getattr(body, field))
             device.last_seen = timestamp
         db.execute(update(AgentCommand).where(AgentCommand.device_id == device.id,
@@ -247,6 +248,11 @@ def batch_events(body: EventBatch, request: Request):
                    or event["policy_id"] not in valid_revisions or event["ts"] > timestamp + 30
                    or event["ts"] <= timestamp - 90 * 86400 for event in data):
                 raise ApiError(422, "event_scope", "Sự kiện ngoài phạm vi hoặc thời hạn.")
+            # Check the receipt against the original wire representation before
+            # mapping subject codes from previously released agents.
+            for event in data:
+                if event["subject"] in LEGACY_AGENT_SUBJECTS:
+                    event["subject"] = AGENT_APP_NAME
             db.execute(insert(events), data)
             db.add(Receipt(scope=receipt_key, request_hash=request_hash, result_ref=str(len(data)),
                            expires_at=max(event["ts"] for event in data) + 90 * 86400))

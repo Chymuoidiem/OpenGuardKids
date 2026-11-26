@@ -450,3 +450,19 @@ Chrome trên HTTPS loopback với hồ sơ demo kiểm tra bố cục ở 320, 3
 Tích hợp trình khởi chạy LAN, tham số PowerShell, tài liệu và kiểm thử từ nhánh Adding-Lan-Conection-Suport vào bản có giao diện trẻ 7485280. Chế độ LAN hỗ trợ HTTPS IPv4/IPv6, gói cài đặt cho máy trẻ cùng SPKI pin, cơ sở dữ liệu và mật khẩu demo riêng. [Hướng dẫn LAN](../README.md#chạy-server-cho-máy-ảo-hoặc-máy-trẻ-trong-mạng-lanlab)
 
 Kiểm thử trên Windows với HTTPS loopback đã xác minh chứng chỉ đa SAN, xuất gói cài đặt, ghép đôi hai client mô phỏng, đồng bộ hạn mức và hành vi hiện tại của giao diện trẻ. Kết nối từ máy trẻ qua mạng LAN vật lý vẫn chờ thử với hai thiết bị.
+
+## Sửa lỗi nghiệm thu sản phẩm (2026-11-27)
+
+- §4.3 — Agent gửi `quota_used_sec` trong heartbeat. Ca HTTPS đối chiếu 7 giây lấy từ ví quota với trạng thái nhận trên server. Server chấp nhận heartbeat cũ và kiểm kiểu/cận của trường mới.
+- NT1 — Service đợi pulse xác thực trước khi chạy agent. Kiểm thử bộ giám sát với Windows API mô phỏng bao phủ icon chưa sẵn sàng và lease hết hạn. Hai script phục hồi/cài đặt qua kiểm tra cú pháp Windows PowerShell 5.1. Cần guest Windows để quan sát trạng thái SCM, biểu tượng và cấu hình DNS thật trước và sau khi dừng.
+- F3 — Sự kiện do sản phẩm tạo dùng tên OpenGuard Kids. Migration 0005 chuẩn hóa bản ghi cũ. Kiểm thử xác minh lô legacy gửi lại vẫn dùng cùng receipt và các sự kiện mới lưu đúng tên ứng dụng.
+
+Bộ tập trung có 16 ca đạt. Triển khai server và chạy `alembic upgrade head` trước khi cập nhật agent.
+
+Hồi quy toàn bộ trên bản sao Windows x64 đã đối chiếu hash với Bright có 225 ca đạt, 0 lỗi và 0 bỏ qua sau 419,77 giây. Pytest ghi 60 cảnh báo về định dạng JUnit của các ca F2.
+
+## Màu ô Tổng quan phụ huynh (2026-11-27)
+
+Ô Tổng quan dùng tông xanh ngọc theo nhận diện phụ huynh. Nhãn chưa có thiết bị dùng màu trung tính và nhãn phiên bản có viền nhẹ. Kiểm tra với Chrome và dữ liệu giả ở giao diện sáng/tối, rộng 1240 và 390 px. Độ tương phản nhỏ nhất của phần chữ được đo là 5,78:1 và 6,82:1 tương ứng.
+
+Tinh chỉnh ô Tổng quan sang nền trắng xám ở chế độ sáng và xám than ở chế độ tối. Kiểm tra Chrome với ba thẻ số liệu bên dưới và khung nhìn 390 px. Độ tương phản chữ tối thiểu là 5,98:1 ở chế độ sáng và 6,33:1 ở chế độ tối.

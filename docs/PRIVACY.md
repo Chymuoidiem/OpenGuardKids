@@ -12,7 +12,7 @@ Bảng và payload sự kiện có đúng bảy trường. Mỗi batch có ID v�
 | `device_id` | Gắn nguồn thiết bị và kiểm tra scope | 90 ngày trong event | Backend và agent, phụ huynh xem trạng thái thiết bị | Như trên |
 | `child_id` | Cách ly dữ liệu và cộng thời lượng nhiều máy của cùng hồ sơ | 90 ngày trong event | Backend và agent, phiên được cấp quyền hồ sơ | Như trên |
 | `type` | Phân biệt dùng ứng dụng, hỏi DNS, chặn, cảnh báo và khóa | 90 ngày | Phụ huynh và trẻ theo hồ sơ | Như trên |
-| `subject` | Tên tệp thực thi, tên miền theo Public Suffix List hoặc mã thông báo cố định | 90 ngày | Phụ huynh và trẻ theo hồ sơ | Như trên |
+| `subject` | Tên tệp thực thi, tên miền theo Public Suffix List, hoặc tên ứng dụng OpenGuard Kids đối với sự kiện do chính ứng dụng tạo | 90 ngày | Phụ huynh và trẻ theo hồ sơ | Như trên |
 | `duration_sec` | Thời lượng đoạn foreground, chỉ ở `app_stop` | 90 ngày | Phụ huynh và trẻ theo hồ sơ | Như trên |
 | `policy_id` | Đối chiếu phiên bản quy tắc lúc ghi nhận | 90 ngày trong event | Backend và agent | Như trên |
 
@@ -29,6 +29,7 @@ Khi bật hạn mức học riêng và cài tiện ích trên hồ sơ Chrome ho
 | Hash session và CSRF, vai trò, scope, thời điểm tạo/hết hạn/thu hồi, capability mục đích hẹp | Đăng nhập, chống CSRF, xác thực lại | Parent 12 giờ, child-view 30 phút, capability 5 phút. Dọn bản ghi hết hạn trong tác vụ server | Backend | Logout thu hồi, xóa hồ sơ xóa phiên child-view |
 | Biệt danh, nhóm tuổi, múi giờ, parent ID, trạng thái và epoch | Chọn hồ sơ, giới hạn, phân ngày | Đến khi xóa hồ sơ | Phụ huynh và trẻ theo scope, agent dùng scope và chính sách | Nút xóa hồ sơ |
 | Device ID, hash fingerprint, mốc ghép đôi/heartbeat, phiên bản, trạng thái và epoch | Nhận diện thiết bị, hiển thị đồng bộ, thu hồi | Đến khi xóa hồ sơ hoặc xử lý theo vòng đời thiết bị | Phụ huynh theo scope và backend | Gỡ ghép đôi thu hồi quyền, xóa hồ sơ dọn bản ghi |
+| Số giây hạn mức chung đã dùng của thiết bị trong heartbeat gần nhất | Đối chiếu thiết bị có cập nhật mức sử dụng | Ghi đè mỗi heartbeat và xóa khi xóa hồ sơ | Phụ huynh, trẻ trong phạm vi hồ sơ và backend | Xóa cùng bản ghi trạng thái thiết bị |
 | Hash mã ghép đôi, mốc hết hạn/lần thử, phiên bản đồng ý và mốc sử dụng | Ghép đôi một lần, ghi đồng ý | Mã hiệu lực 10 phút, ghép thành công giữ bằng chứng đến khi xóa hồ sơ | Phụ huynh nhận mã lúc tạo, backend giữ hash | Tự dọn mã hết hạn chưa dùng, xóa hồ sơ |
 | Hash access/refresh, thời điểm phát/hết hạn/xoay, họ token, khóa HMAC mã hóa | Xác thực thiết bị, chống phát lại, ký policy | Access 15 phút, refresh 30 ngày, khóa HMAC đến khi đổi hoặc xóa | Backend và agent được cấp | Gỡ thiết bị thu hồi, xóa hồ sơ dọn dữ liệu server |
 | Policy, revision, chữ ký và scope | Áp dụng quy tắc, xem lịch sử, xác thực cache và grant | Policy hiện hành đến khi xóa hồ sơ. Lịch sử cần cho tham chiếu kỹ thuật, màn hình audit giữ 90 ngày | Phụ huynh, trẻ và agent theo scope | Xóa hồ sơ |

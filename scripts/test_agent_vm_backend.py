@@ -66,9 +66,14 @@ def main():
             report = api("GET", status_path)
             print(report)
             if args.mode == "expect-no-tray":
-                check(not report["tray_present"] and report["agent_state"] == "waiting_tray",
-                      "A recent heartbeat reports safe stop without a tray")
-                check(abs(time.time() - report["last_heartbeat"]) < 75, "Heartbeat is recent")
+                identity = ("boot_id", "sequence", "last_heartbeat")
+                deadline = time.monotonic() + 75
+                while time.monotonic() < deadline:
+                    time.sleep(5)
+                    current = api("GET", status_path)
+                    if any(current[field] != report[field] for field in identity):
+                        check(False, "The device sent a heartbeat after the tray became unavailable")
+                check(True, "No further heartbeat for 75 seconds. Verify SCM is stopped on the VM.")
             return
         if args.mode == "heartbeat":
             first = api("GET", status_path)
@@ -79,6 +84,7 @@ def main():
                     interval = report["last_heartbeat"] - report["previous_heartbeat"]
                     check(58 <= interval <= 62, f"Heartbeat interval: {interval} s")
                     check(report["tray_present"], "Heartbeat sees the authenticated tray")
+                    check(report["quota_used_sec"] is not None, "Heartbeat reports this device's used quota")
                     return
                 time.sleep(1)
             raise SystemExit("FAIL: no consecutive heartbeat in 75 s")

@@ -457,6 +457,9 @@ class Tray:
 
     def update(self):
         win32gui.PumpWaitingMessages()
+        if not self.visible.is_set():
+            self.root.quit()
+            return
         self.last_gui_tick = time.monotonic()
         if time.monotonic() - getattr(self, "last_icon_check", 0) > 1:
             self.last_icon_check = time.monotonic()
@@ -466,6 +469,9 @@ class Tray:
             except pywintypes.error:
                 self.visible.clear()
                 self.install_icon()
+                if not self.visible.is_set():
+                    self.root.quit()
+                    return
         previous = self.view
         while True:
             try:

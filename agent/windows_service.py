@@ -7,6 +7,7 @@ import secrets
 import subprocess
 import sys
 from threading import Event, Thread
+import time
 from urllib.parse import urlsplit
 
 import pywintypes
@@ -34,11 +35,14 @@ from .activity_windows import Identity, elapsed_clock
 
 LOG = logging.getLogger("ogk.agent")
 WTS_LOCK, WTS_UNLOCK = 7, 8
+TRAY_START_TIMEOUT = 10
 
 
 class Console:
     def __init__(self, target_sid, bridge, stop):
         self.sid, self.bridge, self.stop = target_sid, bridge, stop
+        self.ready = Event()
+        self.unavailable = Event()
 
     def token(self, session):
         if session in (0, 0xFFFFFFFF):
@@ -77,28 +81,53 @@ class Console:
         return process, pid
 
     def run(self):
-        while not self.stop.is_set():
-            session = win32ts.WTSGetActiveConsoleSessionId()
-            process = None
-            try:
+        process = None
+        try:
+            while not self.stop.is_set():
+                session = win32ts.WTSGetActiveConsoleSessionId()
                 token = self.token(session)
-                if token is not None:
-                    with ipc.managed_handle(token), ipc.managed_handle(ipc.open_listener(session, self.sid)) as listener:
-                        capability = secrets.token_bytes(32)
-                        self.bridge.attach(session)
-                        process, pid = self.launch(token, session, capability)
-                        while (not self.stop.is_set() and win32ts.WTSGetActiveConsoleSessionId() == session
-                               and win32event.WaitForSingleObject(process, 0) == win32event.WAIT_TIMEOUT):
-                            ipc.serve_once(listener, pid, self.sid, session, capability, self.bridge.receive)
-                            self.stop.wait(0.025)
-            except (OSError, pywintypes.error, ValueError) as exc:
-                LOG.info("Tray session unavailable: %s (%s)", type(exc).__name__, getattr(exc, "winerror", ""))
-            finally:
-                self.bridge.attach(None)
-                if process is not None:
-                    # The authenticated tray observes service loss and removes its own icon.
-                    process.Close()
-            self.stop.wait(1)
+                if token is None:
+                    self.stop.wait(1)
+                    continue
+                with ipc.managed_handle(token), ipc.managed_handle(ipc.open_listener(session, self.sid)) as listener:
+                    capability = secrets.token_bytes(32)
+                    self.bridge.attach(session)
+                    process, pid = self.launch(token, session, capability)
+                    deadline = time.monotonic() + TRAY_START_TIMEOUT
+                    while (not self.stop.is_set() and win32ts.WTSGetActiveConsoleSessionId() == session
+                           and win32event.WaitForSingleObject(process, 0) == win32event.WAIT_TIMEOUT):
+                        present, _, _ = self.bridge.presence()
+                        if present:
+                            self.ready.set()
+                        elif self.ready.is_set() or time.monotonic() >= deadline:
+                            return
+                        ipc.serve_once(listener, pid, self.sid, session, capability, self.bridge.receive)
+                        self.stop.wait(0.025)
+                return
+        except Exception as exc:
+            LOG.error("Tray session unavailable: %s (%s)", type(exc).__name__, getattr(exc, "winerror", ""))
+        finally:
+            self.bridge.attach(None)
+            if not self.stop.is_set():
+                LOG.warning("Stopping the service because the tray is unavailable.")
+                self.unavailable.set()
+                self.stop.set()
+            if process is not None:
+                # The authenticated tray observes service loss and removes its own icon.
+                process.Close()
+
+
+def restore_lab_network(path):
+    if not (path / "f2-network-backup.json").is_file():
+        return
+    powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    script = Path(__file__).resolve().parents[1] / "scripts/Set-F2LabNetwork.ps1"
+    try:
+        subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                        "-File", str(script), "-Action", "Restore", "-Apply", "-SkipRestart"],
+                       check=True, timeout=25, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as exc:
+        LOG.error("Could not restore lab DNS after tray loss: %s", type(exc).__name__)
 
 
 class OpenGuardService(win32serviceutil.ServiceFramework):
@@ -136,10 +165,17 @@ class OpenGuardService(win32serviceutil.ServiceFramework):
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         LOG.setLevel(logging.INFO)
         LOG.addHandler(handler)
-        console = dns = lab = browser = None
-        identity = Identity()
+        console = console_thread = dns = lab = browser = identity = None
         try:
             settings = parse_json((path / "config.json").read_bytes(), max_bytes=8192)
+            console = Console(settings["sid"], self.bridge, self.stop)
+            console_thread = Thread(target=console.run, daemon=True, name="ogk-tray")
+            console_thread.start()
+            while not self.stop.is_set() and not console.ready.wait(0.25):
+                pass
+            if self.stop.is_set():
+                return
+            identity = Identity()
             transport = Transport(settings["origin"], settings["pins"],
                                   path / "ca.pem" if (path / "ca.pem").is_file() else None)
             store = Store(path, DPAPI(), publish_removal_proof=True)
@@ -168,22 +204,26 @@ class OpenGuardService(win32serviceutil.ServiceFramework):
                                    port=lab_settings.get("port", 8443))
                 except (OSError, ValueError):
                     LOG.error("HTTPS lab listener could not start")
-            console = Thread(target=Console(settings["sid"], self.bridge, self.stop).run, daemon=True, name="ogk-tray")
-            console.start()
             LOG.info("Service started under LocalSystem.")
             agent.run()
         finally:
+            self.stop.set()
+            self.bridge.attach(None)
+            if console and console.unavailable.is_set():
+                self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING, waitHint=30000)
+                # Leave the resolver available for pass-through until the adapter
+                # has been restored. No activity is collected without the tray.
+                restore_lab_network(path)
             if browser:
                 browser.close()
             if lab:
                 lab.close()
             if dns:
                 dns.close()
-            identity.close()
-            self.stop.set()
-            self.bridge.attach(None)
-            if console:
-                console.join(2)
+            if identity:
+                identity.close()
+            if console_thread:
+                console_thread.join(2)
             LOG.removeHandler(handler)
             handler.close()
 

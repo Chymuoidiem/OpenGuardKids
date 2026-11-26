@@ -11,6 +11,7 @@ from server.app.policy import study_setting
 from server.app.quota import STUDY_POOL, grant_mac, lease_pools
 from .browser_study import STUDY_BROWSERS
 from .filter_policy import app_group, approved_study_app, study_slot_open
+from .protocol import AGENT_APP_NAME
 from .transport import HTTPError
 
 
@@ -100,11 +101,16 @@ class Counter:
             row["sealed"] = True
             self.save()
 
-    def event(self, policy, stamp, kind, subject="OpenGuardKids", duration=0):
+    def event(self, policy, stamp, kind, subject=AGENT_APP_NAME, duration=0):
         if not self.store.add_event({"ts": int(stamp), "device_id": self.credentials["device_id"],
             "child_id": self.credentials["child_id"], "policy_id": policy["policy_id"],
             "type": kind, "subject": subject, "duration_sec": duration}):
             raise OSError("Activity queue is full; stop transparently")
+
+    def common_used(self, stamp, timezone):
+        day = datetime.fromtimestamp(stamp, ZoneInfo(timezone)).date().isoformat()
+        with self.guard:
+            return self.data["daily_consumed"].get(day, 0)
 
     def end_segment(self):
         if self.segment:

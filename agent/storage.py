@@ -5,7 +5,7 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
-from .protocol import Event
+from .protocol import AGENT_APP_NAME, LEGACY_AGENT_SUBJECTS, Event
 
 MAX_EVENTS = 20000
 # High-volume DNS query counts stop first, keeping room for app usage, blocks,
@@ -124,8 +124,19 @@ class Store:
             batch_id = head[0]
             if batch_id is None:
                 batch_id = str(uuid4())
+                events = []
+                rows = db.execute("SELECT id, blob FROM queued WHERE batch_id IS NULL ORDER BY id LIMIT 100").fetchall()
+                for identity, blob in rows:
+                    value = self.unseal(blob)
+                    if value["subject"] in LEGACY_AGENT_SUBJECTS:
+                        value["subject"] = AGENT_APP_NAME
+                        blob = self.seal(Event.model_validate(value).model_dump(mode="json"))
+                        db.execute("UPDATE queued SET blob=? WHERE id=?", (blob, identity))
+                    events.append(value)
                 db.execute("""UPDATE queued SET batch_id=? WHERE id IN
                               (SELECT id FROM queued WHERE batch_id IS NULL ORDER BY id LIMIT 100)""", (batch_id,))
+                return {"batch_id": batch_id, "events": events}
+            # A batch with an assigned ID may already have a server receipt.
             rows = db.execute("SELECT blob FROM queued WHERE batch_id=? ORDER BY id", (batch_id,)).fetchall()
             return {"batch_id": batch_id, "events": [self.unseal(row[0]) for row in rows]}
 

@@ -6,7 +6,8 @@ param(
     [string]$Upstream,
     [ValidateRange(1,65535)][int]$UpstreamPort = 53,
     [switch]$ManageBrowserDns,
-    [switch]$Apply
+    [switch]$Apply,
+    [switch]$SkipRestart
 )
 $ErrorActionPreference = 'Stop'
 $data = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'OpenGuardKids'
@@ -83,7 +84,7 @@ function Restore-Network($Manifest) {
     $settings.PSObject.Properties.Remove('dns')
     if ($Manifest.previous_dns) { $settings | Add-Member -NotePropertyName dns -NotePropertyValue $Manifest.previous_dns }
     Save-Json $settings $config
-    if ((Get-Service -Name $name -ErrorAction SilentlyContinue).Status -eq 'Running') {
+    if (!$SkipRestart -and (Get-Service -Name $name -ErrorAction SilentlyContinue).Status -eq 'Running') {
         Restart-Service -Name $name
     }
     Remove-Item -LiteralPath $backup
@@ -127,8 +128,17 @@ try {
     $settings | Add-Member -NotePropertyName dns -NotePropertyValue @{ upstream=$address.ToString(); port=$UpstreamPort } -Force
     Save-Json $settings $config
     Restart-Service -Name $name
-    $probe = New-Object Net.Sockets.TcpClient
-    try { $probe.Connect('127.0.0.1', 53) } finally { $probe.Dispose() }
+    $ready = $false
+    for ($attempt = 0; $attempt -lt 60 -and !$ready; $attempt++) {
+        $probe = New-Object Net.Sockets.TcpClient
+        try {
+            $probe.Connect('127.0.0.1', 53)
+            $ready = $true
+        } catch [Net.Sockets.SocketException] {
+            Start-Sleep -Milliseconds 250
+        } finally { $probe.Dispose() }
+    }
+    if (!$ready) { throw 'Start the tray in the managed child console before enabling lab DNS.' }
     Set-DnsFamily $adapter[0].ifIndex ipv4 @('127.0.0.1')
     Invoke-Netsh @('interface','ipv6','set','dnsservers',"name=$($adapter[0].ifIndex)",
                    'source=static','address=none','validate=no')
@@ -138,6 +148,8 @@ try {
     }
     Clear-DnsClientCache
 } catch {
-    Restore-Network (Get-Content -Raw -LiteralPath $backup | ConvertFrom-Json)
+    if (Test-Path -LiteralPath $backup) {
+        Restore-Network (Get-Content -Raw -LiteralPath $backup | ConvertFrom-Json)
+    }
     throw
 }

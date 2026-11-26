@@ -430,3 +430,7 @@ Trong P13–P14, cài bằng luồng Windows Service, ghép đôi qua Tray và �
 ## Hạn mức nhóm và tinh chỉnh dashboard (2026-11-26)
 
 Trong UI-3 và UI-7, kiểm tra chuyển từ hạn mức học riêng sang hạn mức chung mà vẫn dùng lịch tuần. Kiểm tra riêng giá trị 0 và khung giờ học có hai mốc. Hồi quy các nhãn, bảng số dư và bố cục lọc web trên điện thoại. [Tiến độ](PROGRESS.md#hạn-mức-nhóm-và-tinh-chỉnh-dashboard-phụ-huynh-26112026)
+
+## Sửa lỗi nghiệm thu sản phẩm (2026-11-27)
+
+Chạy hồi quy heartbeat có quota, nâng cấp dữ liệu sự kiện và tự dừng khi Tray không hoạt động. Các bước P13 còn lại cần guest Windows x64 gồm quan sát SCM sau mất Tray, khôi phục DNS lab và đối chiếu nhịp tim cùng quota với thời gian sử dụng.

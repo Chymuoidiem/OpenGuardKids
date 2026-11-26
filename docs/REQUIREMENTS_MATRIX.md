@@ -288,7 +288,7 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | ARC05 | B | Cache/queue ProgramData, ACL | agent/storage.py, Install-WindowsAgent.ps1 | test_windows_agent.py (DPAPI user) | PASS | BLOCKED (V-AG01) | DPAPI LocalSystem chưa chạy thật |
 | ARC06 | B | Stack và cấu trúc thư mục | toàn repo; `/dashboard` thêm ở Task 6 | test_task6.py::test_requirements_files_match_lock | PASS | PASS | Không dùng Jinja2/HTMX: trang tĩnh + JS cùng origin |
 | NET01 | B | Ghép đôi 8 ký tự 10 phút, fingerprint | server/app/devices.py, agent/runtime.py | test_policy_device_integration.py | PASS | BLOCKED (W-T5-01) | — |
-| NET02 | B | Heartbeat 60 s, GET policy khi lệch | agent_control.py, runtime.py | test_windows_agent.py, test_f1.py | PASS | BLOCKED (W-T5-02) | — |
+| NET02 | B | Heartbeat 60 s, quota đã dùng, GET policy khi lệch | agent_control.py, runtime.py | test_windows_agent.py, test_f1.py | PASS | BLOCKED (V-AG03, W-T5-02) | HTTPS loopback đã nhận quota từ bộ đếm. Cần đo chu kỳ trên guest. |
 | NET03 | B | WS lock/unlock/add15 < 5 s | agent_control.py, runtime.py, tray.py | test_windows_agent.py | PASS | BLOCKED (W-T5-03) | Chưa đo WTS lock |
 | NET04 | B | Offline cache, batch idempotency | storage.py, quota.py, agent_control.py | test_f1.py, test_task5.py, test_task6.py (headroom, crash) | PASS | BLOCKED (W-F1-04) | Đếm truy vấn DNS có thể thiếu khi offline rất lâu (D47) |
 | NET05 | B | N = 3 ngày fail-open | runtime.py (FRESH_SECONDS), quota.py | test_f1.py::test_policy_freshness_exact_72_hours_and_reboot | PASS | BLOCKED (W-F1-05) | Reboot offline → fail-open sớm (C04) |
@@ -342,7 +342,7 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 
 | ID | Mức | Yêu cầu | Mã hiện thực | Test | Tự động | Nghiệm thu | Hạn chế còn tồn tại |
 |---|---|---|---|---|---|---|---|
-| F301 | B | Event đúng 7 trường, 9 loại, subject eTLD+1 | models.events, protocol.Event | test_foundation.py, test_windows_agent.py, test_task5.py | PASS | PASS | — |
+| F301 | B | Event đúng 7 trường, 9 loại, subject tên app hoặc eTLD+1 | models.events, protocol.Event, migration 0005 | test_foundation.py, test_windows_agent.py, test_task5.py | PASS | Chưa chạy trên guest | Đã kiểm migration, chuẩn hóa subject cũ và retry lô giữ nguyên ID. |
 | F302 | B | Dashboard ngày/tuần, top 10, số lần chặn, yêu cầu | reports.py, dashboard | test_task5.py | PASS | PASS (API + Chrome Task 5) | Top app cập nhật muộn khi máy offline |
 | F303 | B | "Hôm nay em đã dùng gì" cùng dữ liệu | reports.report, dashboard chế độ trẻ, tray | test_task5.py | PASS | BLOCKED (W-T5-06 cho Tray) | — |
 | F303 (danh mục hôm nay) | Theo yêu cầu | Hai nhóm trạng thái website và nguồn thời gian còn lại ở giao diện phụ huynh và trẻ | server/app/reports.py, dashboard/index.html, dashboard/dashboard.js | test_dashboard_shell.py, test_profile_presets.py | PASS | Chrome với dữ liệu thử ở 320 và 1440 px | — |
@@ -366,7 +366,7 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | F507 | B | parent/child-view/admin, ownership ở truy vấn | http.child_query/device_query | test_auth_integration.py, test_policy_device_integration.py, test_task6.py | PASS | PASS | — |
 | F508 | B | Trẻ Standard User, ACL | Install-WindowsAgent.ps1, Console.token | Test-WindowsAgentVm.ps1 (chưa chạy) | NOT TESTED | BLOCKED (V-AG01) | — |
 | F509 | B | STRIDE ≥ 8, trẻ tấn công, stalkerware | docs/THREATMODEL.md (14 + 11 phát hiện) | Rà soát | PASS | PASS | — |
-| F510 | B | Không chế độ ẩn, thiếu icon thì dừng | runtime.TrayBridge lease, tray.py | test_windows_agent.py | PASS | BLOCKED (V-AG04) | — |
+| F510 | B | Không chế độ ẩn, thiếu icon thì dừng | windows_service.Console, runtime.TrayBridge, tray.py | test_windows_agent.py | PASS ở bộ giám sát với Windows API mô phỏng | BLOCKED (V-AG04) | Cần quan sát SCM và hoàn nguyên DNS khi Tray mất trên guest. |
 | F511 | B | IPC xác thực, redaction, kiểm tra server-side | ipc.py, http.py | test_named_pipe_windows.py, test_auth_integration.py | PASS | BLOCKED (W-T6-01) | — |
 
 ### M1–M6, bàn giao, danh mục cấm

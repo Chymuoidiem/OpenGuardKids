@@ -203,7 +203,7 @@ def test_dns_queries_leave_room_for_enforcement_events(tmp_path, monkeypatch):
     ids = {"device_id": str(uuid4()), "child_id": str(uuid4()), "policy_id": str(uuid4())}
     query = {"ts": 1, "type": "domain_query", "subject": "example.com", "duration_sec": 0, **ids}
     assert [store.add_event(query) for _ in range(4)] == [True, True, True, False]
-    lock = {**query, "type": "locked", "subject": "parent_command"}
+    lock = {**query, "type": "locked", "subject": "OpenGuard Kids"}
     assert [store.add_event(lock) for _ in range(3)] == [True, True, False]
 
 

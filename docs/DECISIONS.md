@@ -95,6 +95,12 @@ Nhận định pháp lý trong DOCX được giữ dưới dạng mục tiêu LO
 - D33 — SQLite ProgramData giữ state và payload event ở dạng DPAPI user scope (LocalSystem), ACL chỉ SYSTEM/Administrators. Xoay SPKI do quản trị viên cài 2 pin qua kênh đã xác minh, giữ overlap rồi bỏ pin cũ.
 - D34 — Lệnh khóa chỉ xác nhận applied khi WTS báo phiên đã khóa; thời gian giữ lệnh bị giới hạn bởi TTL và freshness. Gỡ khóa ghi cửa sổ mặc định 15 phút cho OGK và không đụng Credential Provider. Credit add15 áp dụng đúng một lần ở hồ sơ; P03 sẽ đưa credit vào số dư/quota và không tự mở lịch.
 
+### Sửa theo nghiệm thu 27/11/2026
+
+- NT1 — Service mới khởi động chỉ chờ phiên hợp lệ và pulse từ Tray. Khi Tray không thể hiển thị, thoát, mất pulse hoặc hết phiên đã quản lý, Service dừng có chủ đích và hoàn nguyên DNS đã sao lưu trong lab. Quyết định này thay phần xử lý mất lease nêu ở D31.
+- §4.3 — Heartbeat gửi số giây đã dùng của hạn mức chung trên chính thiết bị. Số liệu lấy theo ngày và múi giờ policy khi có mốc tin cậy. Server lưu giá trị của nhịp cuối để chẩn đoán, tiếp tục dùng lease làm nguồn đối soát quota.
+- F3 — Sự kiện do ứng dụng tạo dùng tên OpenGuard Kids. Migration chuẩn hóa bản ghi lịch sử. Server nhận lại lô từ phiên bản cũ, so idempotency trên dữ liệu gốc rồi chuẩn hóa trước khi lưu. Bản mới chuẩn hóa hàng đợi cũ trước khi cấp mã lô. Triển khai server và chạy migration trước khi cập nhật agent.
+
 
 ## Quyết định khi hoàn thiện F1 (2026-11-13)
 

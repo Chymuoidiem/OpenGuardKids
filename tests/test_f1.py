@@ -636,6 +636,9 @@ def test_f1_real_https_agent_control_and_lease_reconciliation(app,client,clock,f
         agent.sync_quota()
         agent.sync_quota()
         assert balance(app,kid,local_day(clock(),policy))[0]==7
+        agent._controls(heartbeat=True)
+        status = expect(client.get(f"{API}/devices/{token['device_id']}/agent-status"), 200)
+        assert status["quota_used_sec"] == 7
 
 
 def test_windows_identity_and_clocks_for_test_process_only():

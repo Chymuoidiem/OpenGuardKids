@@ -1,5 +1,5 @@
 """Agent contracts exercised against SQLite, FastAPI, and real HTTPS/WSS."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import copy
 import secrets
 import socket
@@ -7,23 +7,26 @@ import ssl
 import sys
 from threading import Event, Thread
 import time
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import func, select
+from alembic import command
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 import trustme
 import uvicorn
 from websockets.exceptions import InvalidStatus
 
-from agent.runtime import Agent, FRESH_SECONDS, TrayBridge
+from agent.protocol import AGENT_APP_NAME, Event as ActivityEvent
+from agent.runtime import Agent, FRESH_SECONDS, TRAY_LEASE_SECONDS, TrayBridge
 from agent.storage import DPAPI, Store
 from agent.transport import Transport, spki_pin
 from server.app.models import events
 from server.app.policy import default_draft
 from server.app.serve import tls_config
 
-from conftest import API, bearer, child, create_code, enroll, expect, mutation, parent
+from conftest import API, bearer, child, create_code, enroll, expect, migration_config, mutation, parent
 
 
 @pytest.fixture
@@ -147,6 +150,7 @@ def test_real_enrollment_pin_policy_wss_command_and_event(app, client, tmp_path,
             agent._tick_lock()
             first_batch = store.batch(agent.now())
             assert first_batch["events"][0]["type"] == "locked"
+            assert first_batch["events"][0]["subject"] == AGENT_APP_NAME
             assert store.batch(agent.now()) == first_batch
             agent._send_pending()
             assert store.count() == 0
@@ -243,7 +247,89 @@ def test_scoped_credit_feedback_commands_and_event_schema(client, app, clock):
     expect(client.post(API + "/heartbeat", json={**heartbeat, "sequence": 2}, headers=bearer(own)), 200)
     status = expect(client.get(f"{API}/devices/{own['device_id']}/agent-status"), 200)
     assert status["last_heartbeat"] - status["previous_heartbeat"] == 60
+    assert status["quota_used_sec"] is None   # older clients omit the measurement
+    update_body = {**heartbeat, "sequence": 3, "quota_used_sec": 7}
+    expect(client.post(API + "/heartbeat", json={**update_body, "quota_used_sec": -1}, headers=bearer(own)), 422)
+    expect(client.post(API + "/heartbeat", json=update_body, headers=bearer(own)), 200)
+    status = expect(client.get(f"{API}/devices/{own['device_id']}/agent-status"), 200)
+    assert status["quota_used_sec"] == 7
     assert expect(client.get(f"{API}/commands/{lock['id']}"), 200)["status"] == "expired"
+
+
+def test_legacy_activity_subject_migration_preserves_batch_replay(client, config, app, clock, store):
+    parent(client)
+    child_id = child(client)["id"]
+    tokens = enroll(client, child_id)
+    headers = bearer(tokens)
+    policy = expect(client.get(f"{API}/policy/{child_id}", headers=headers), 200)["payload"]
+    old_event = {"ts": clock(), "device_id": tokens["device_id"], "child_id": child_id, "type": "locked",
+                 "subject": "parent_command", "duration_sec": 0, "policy_id": policy["policy_id"]}
+    batch_id = str(uuid4())
+    old_batch = {"batch_id": batch_id, "events": [old_event]}
+    expect(client.post(API + "/events/batch", json=old_batch, headers=headers), 200)
+    # Recreate the row and outstanding local batch as they were before upgrading.
+    migration = migration_config(config.database_url)
+    command.downgrade(migration, "0004")
+    with Session(app.state.engine) as db, db.begin():
+        db.execute(update(events).values(subject=old_event["subject"]))
+    with closing(store.connection()) as db, db:
+        db.executemany("INSERT INTO queued(ts, batch_id, blob) VALUES (?, ?, ?)", [
+            (clock(), batch_id, store.seal(old_event)),
+            (clock(), None, store.seal({**old_event, "type": "quota_warning", "subject": "OpenGuardKids"})),
+        ])
+    command.upgrade(migration, "head")
+    assert store.batch(clock()) == old_batch
+    expect(client.post(API + "/events/batch", json=store.batch(clock()), headers=headers), 200)
+    with Session(app.state.engine) as db:
+        assert db.scalars(select(events.c.subject)).all() == [AGENT_APP_NAME]
+    store.ack(batch_id)
+    new_batch = store.batch(clock())
+    assert new_batch["events"][0]["subject"] == AGENT_APP_NAME
+    expect(client.post(API + "/events/batch", json=new_batch, headers=headers), 200)
+    with pytest.raises(ValueError, match="application name"):
+        ActivityEvent.model_validate(old_event)
+    invalid = {**old_event, "subject": "https://school.example/private"}
+    expect(client.post(API + "/events/batch", json={"batch_id": str(uuid4()), "events": [invalid]}, headers=headers), 422)
+    with Session(app.state.engine) as db:
+        assert db.scalars(select(events.c.subject)).all() == [AGENT_APP_NAME] * 2
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows tray supervisor")
+@pytest.mark.parametrize("first_pulse", [False, True], ids=["no-icon-at-start", "tray-lease-lost"])
+def test_console_stops_when_tray_is_unavailable(monkeypatch, first_pulse):
+    from agent import windows_service
+
+    class Handle:
+        def Close(self):
+            pass
+
+    stamp = 0
+    attempts = 0
+    bridge = TrayBridge(clock=lambda: stamp)
+    stop = Event()
+    console = windows_service.Console("test-sid", bridge, stop)
+    monkeypatch.setattr(windows_service, "time", SimpleNamespace(monotonic=lambda: stamp))
+    monkeypatch.setattr(windows_service.win32ts, "WTSGetActiveConsoleSessionId", lambda: 9)
+    monkeypatch.setattr(windows_service.win32event, "WaitForSingleObject",
+                        lambda *_: windows_service.win32event.WAIT_TIMEOUT)
+    monkeypatch.setattr(console, "token", lambda _: Handle())
+    monkeypatch.setattr(console, "launch", lambda *_: (Handle(), 100))
+    monkeypatch.setattr(windows_service.ipc, "open_listener", lambda *_: Handle())
+
+    def serve_once(_pipe, _pid, _sid, session, _capability, dispatch):
+        nonlocal stamp, attempts
+        attempts += 1
+        if first_pulse and attempts == 1:
+            dispatch(session, {"op": "pulse"})
+        else:
+            stamp += max(windows_service.TRAY_START_TIMEOUT, TRAY_LEASE_SECONDS)
+
+    monkeypatch.setattr(windows_service.ipc, "serve_once", serve_once)
+    console.run()
+    assert stop.is_set() and console.unavailable.is_set()
+    assert console.ready.is_set() == first_pulse
+    assert attempts == (2 if first_pulse else 1)
+    assert bridge.presence() == (False, False, None)
 
 
 def test_freshness_and_tray_loss_suppress_lock(store):

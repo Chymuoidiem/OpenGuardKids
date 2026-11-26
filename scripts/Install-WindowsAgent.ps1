@@ -182,6 +182,9 @@ try {
     foreach ($file in @('pyproject.toml','uv.lock','agent_bootstrap.py')) {
         Copy-Item -LiteralPath (Join-Path $source $file) -Destination $install
     }
+    $installedScripts = Join-Path $install 'scripts'
+    New-Item -ItemType Directory -Path $installedScripts | Out-Null
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Set-F2LabNetwork.ps1') -Destination $installedScripts
     foreach ($relative in @('agent','server','server\app')) {
         $to = Join-Path $install $relative
         New-Item -ItemType Directory -Path $to | Out-Null

@@ -36,14 +36,16 @@ OpenAPI có ở `/openapi.json`. Mọi đường dẫn trong bảng dùng tiền
 | `GET/PUT /policy/{child_id}`, `GET /policy/{child_id}/history` | Parent hoặc child-view đọc theo scope. Thiết bị dùng Bearer để tải policy hiện hành có MAC. Parent sửa với `If-Match` |
 | `POST /policy/{child_id}/ack` | Thiết bị xác nhận version và digest. Chỉ kết quả `applied` tăng phiên bản đã áp dụng |
 | `POST /devices/{id}/policy-key/prepare`, `POST /devices/{id}/policy-key/{key_id}/activate` | Thiết bị xác thực bằng access token, nhận khóa kế tiếp rồi xác nhận đã lưu |
-| `POST /heartbeat`, `POST /agent/control` | Bearer thiết bị; nonce, epoch, thời gian server, version hiện hành, credit trong ngày và lệnh đang chờ. Heartbeat thêm boot ID, sequence, policy version, trạng thái Tray và độ dài queue. |
-| `GET /devices/{id}/agent-status` | Parent hoặc child-view được cấp scope; hai mốc heartbeat của cùng lần khởi động và trạng thái Tray. |
+| `POST /heartbeat`, `POST /agent/control` | Bearer thiết bị. Trả nonce, epoch, thời gian server, version hiện hành, credit trong ngày và lệnh đang chờ. Heartbeat gửi thêm boot ID, sequence, policy version, trạng thái Tray, độ dài queue và `quota_used_sec`. |
+| `GET /devices/{id}/agent-status` | Parent hoặc child-view được cấp scope xem hai mốc heartbeat gần nhất cùng lần khởi động, trạng thái Tray và `quota_used_sec` của lần nhận gần nhất. |
 | `WSS /ws/device/{id}` | Bearer header phải khớp ID trong path. Frame `{"type":"control_changed"}` đánh thức client gọi HTTPS control; không chứa token hay dữ liệu trẻ. |
 | `POST /commands`, `GET /commands/{id}`, `POST /commands/{id}/ack` | Parent tạo/đọc lệnh cho thiết bị sở hữu, device đích ACK. `operation_id` là UUID idempotency, `ttl_seconds` 30–3600. Credit 900 giây thuộc hồ sơ và được ghi một lần vào quota ledger F1. |
 | `POST /events/batch` | Bearer thiết bị; tối đa 100 event đúng bảy trường. Trả `batch_id` và số hàng đã nhận; retry cùng UUID và nội dung không ghi lần hai. |
 | `GET /children/{id}/transparency`, `GET /children/{id}/agent-requests` | Device, parent hoặc child-view cùng scope; tổng app đã đồng bộ, lịch sử phiên bản, credit trong ngày và lịch sử yêu cầu. |
 | `POST /agent/requests`, `PATCH /agent/requests/{id}` | Device gửi yêu cầu có UUID thao tác; parent ghi trạng thái `reviewed` hoặc `rejected` và phản hồi. Không tự động cấp quota từ phản hồi. |
 | `GET /audit?child_id=...` | Parent xem audit hồ sơ thuộc quyền sở hữu. Child-view xem thay đổi policy của mình với IP đã ẩn |
+
+`quota_used_sec` là số giây hạn mức chung thiết bị này đã ghi nhận trong ngày theo múi giờ policy. Agent gửi `null` khi chưa có thời gian tin cậy hoặc policy. Server chấp nhận thiết bị cũ chưa gửi trường này. Heartbeat chỉ cập nhật trạng thái thiết bị. Số dư chung tiếp tục được đối soát qua lease.
 
 Để ghép đôi, tạo 32 byte ngẫu nhiên cho từng cài đặt. Gửi biểu diễn hex dưới `device_proof` và SHA-256 của 32 byte đó dưới `installation_id_hash`. Cất credential và khóa trả về qua kênh lưu bí mật của client. Mã có 8 ký tự, hết hạn đúng 10 phút, giới hạn 5 lần thử đối với mã còn hiệu lực. Access token có hạn 15 phút, refresh token mới có hạn 30 ngày.
 

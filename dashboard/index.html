@@ -833,14 +833,24 @@ body:not(.child-view) .header-actions details[open] .icon-button { background: v
 #main [data-page] button:not(.secondary, .danger):hover { background: var(--header); }
 
 .overview-hero {
+  --overview-bg: #fcfcfd;
+  --overview-line: #d6dce3;
+  --overview-accent: #727e8b;
+  --overview-ink: #25303c;
+  --overview-muted: #4c5968;
+  --overview-neutral: #e8ebef;
   display: grid; gap: 16px; padding: clamp(18px, 3vw, 34px);
-  border: 1px solid var(--welcome-line); border-inline-start: 6px solid var(--welcome-accent);
-  border-radius: var(--radius); background: var(--welcome-gradient); color: var(--welcome-ink);
+  border: 1px solid var(--overview-line); border-inline-start: 6px solid var(--overview-accent);
+  border-radius: var(--radius); background: var(--overview-bg); color: var(--overview-ink);
   box-shadow: var(--shadow);
 }
-.overview-hero .hint { color: var(--welcome-muted); }
-.overview-hero .status-badge:not([data-tone=success], [data-tone=warning], [data-tone=danger]) {
-  background: var(--welcome-highlight); color: var(--welcome-ink);
+.overview-hero .hint { color: var(--overview-muted); }
+#overviewPresence[data-tone=neutral] {
+  background: var(--overview-neutral); color: var(--overview-muted);
+}
+#overviewVersion {
+  background: transparent; color: var(--overview-muted);
+  box-shadow: inset 0 0 0 1px var(--overview-line);
 }
 #overviewDate { margin-block-start: 6px; }
 .overview-hero .overview-facts { margin: 0; }
@@ -1228,6 +1238,14 @@ body:not(.child-view) .header-actions details[open] .icon-button { background: v
   --nav-avatar: #463662;
 }
 [data-theme=dark] body:not(.child-view) .brand-name { color: var(--success-ink); }
+[data-theme=dark] .overview-hero {
+  --overview-bg: #25282d;
+  --overview-line: #4b535d;
+  --overview-accent: #a4afbb;
+  --overview-ink: #f2f4f7;
+  --overview-muted: #bec7d2;
+  --overview-neutral: #373e47;
+}
 [data-theme=dark] body:not(.child-view) .header-actions .icon-button { background: var(--canvas); }
 [data-theme=dark] body:not(.child-view) .header-actions .icon-button:hover,
 [data-theme=dark] body:not(.child-view) .header-actions details[open] .icon-button { background: var(--primary-light); }

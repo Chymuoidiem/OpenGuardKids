@@ -1,5 +1,5 @@
 """Data contracts shared by the agent and the server control plane."""
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -30,6 +30,7 @@ class Heartbeat(ControlRequest):
     agent_state: State
     tray_present: bool
     queued_events: Natural
+    quota_used_sec: Natural | None = None
 
 
 class AgentStatus(Message):
@@ -41,6 +42,7 @@ class AgentStatus(Message):
     agent_state: State
     tray_present: bool
     queued_events: Natural
+    quota_used_sec: Natural | None = None
 
 
 class CommandCreate(Message):
@@ -80,9 +82,14 @@ class Control(Message):
 EventType = Literal["app_start", "app_stop", "domain_query", "blocked_app", "blocked_domain",
                     "quota_warning", "locked", "unlock_request", "override_granted"]
 AppName = Annotated[str, StringConstraints(pattern=r"^[^\\/:?*<>\"|\x00-\x1f]{1,120}\.exe$")]
+AGENT_APP_NAME = "OpenGuard Kids"
+LEGACY_AGENT_SUBJECTS = frozenset({
+    "OpenGuardKids", "screen_time", "schedule", "eye_break", "parent_command", "child_request",
+})
 
 
 class Event(Message):
+    accept_legacy_subjects: ClassVar[bool] = False
     ts: Natural
     device_id: UUID
     child_id: UUID
@@ -104,14 +111,21 @@ class Event(Message):
                 raise ValueError("Use a normalized domain only")
         elif self.type in ("app_start", "app_stop", "blocked_app"):
             TypeAdapter(AppName).validate_python(self.subject)
-        elif self.subject not in ("OpenGuardKids", "screen_time", "schedule", "eye_break", "parent_command", "child_request"):
-            raise ValueError("Expected a fixed subject code")
+        elif (self.subject != AGENT_APP_NAME
+              and not (self.accept_legacy_subjects and self.subject in LEGACY_AGENT_SUBJECTS)):
+            raise ValueError("Expected the OpenGuard Kids application name")
         return self
+
+
+class LegacyEvent(Event):
+    """Wire compatibility for devices with queued batches from an older release."""
+
+    accept_legacy_subjects = True
 
 
 class EventBatch(Message):
     batch_id: UUID
-    events: Annotated[list[Event], Field(min_length=1, max_length=100)]
+    events: Annotated[list[LegacyEvent], Field(min_length=1, max_length=100)]
 
 
 class EventReceipt(Message):

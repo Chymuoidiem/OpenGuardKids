@@ -21,7 +21,7 @@ from server.app.schemas import DeviceTokens, EnrollmentResult, PolicyKey
 from .browser_study import browser_peer
 from .filter_policy import Decision, approved_study_rule, decide_app, event_domain, study_access_open, study_slot_open
 from .notices import LOCK_NOTICE, UNLOCK_NOTICE
-from .protocol import ChildRequestCreate, Control, EventReceipt, RequestHistory, Transparency
+from .protocol import AGENT_APP_NAME, ChildRequestCreate, Control, EventReceipt, RequestHistory, Transparency
 from .transport import HTTPError
 
 LOG = logging.getLogger("ogk.agent")
@@ -402,9 +402,11 @@ class Agent:
         if heartbeat:
             self.sequence += 1
             sent_state = self.publish()
+            stamp = self.now()
+            used = self.counter.common_used(stamp, self.policy["timezone"]) if stamp is not None and self.policy else None
             data.update(boot_id=self.boot, sequence=self.sequence, policy_version=self.state.get("highest_version", 0),
                         agent_state=sent_state, tray_present=self.bridge.presence()[0],
-                        queued_events=self.store.count())
+                        queued_events=self.store.count(), quota_used_sec=used)
         else:
             sent_state = None
         started = self.clock()
@@ -521,7 +523,7 @@ class Agent:
                 added = self.store.add_event({
                     "ts": self.now(), "device_id": self.credentials["device_id"],
                     "child_id": self.credentials["child_id"], "policy_id": self.policy["policy_id"],
-                    "type": "locked", "subject": "parent_command", "duration_sec": 0,
+                    "type": "locked", "subject": AGENT_APP_NAME, "duration_sec": 0,
                 })
                 if not added:
                     self.notice = "Hàng đợi đã đầy. Ứng dụng tạm dừng khóa cho đến khi đồng bộ."

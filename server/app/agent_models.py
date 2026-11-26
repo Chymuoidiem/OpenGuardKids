@@ -15,6 +15,7 @@ class AgentPresence(Base):
     agent_state = col(String(20), nullable=False)
     tray_present = col(Boolean, nullable=False)
     queued_events = col(Integer, nullable=False)
+    quota_used_sec = col(Integer)
 
 
 class AgentCommand(Base):
