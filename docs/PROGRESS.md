@@ -1,5 +1,12 @@
 # Tiến độ OpenGuard Kids
 
+## Hồi quy hạn mức và đường khởi chạy Máy Con (26/11/2026)
+
+- Sửa trường hợp hai thiết bị cùng hồ sơ. Khi server nhận lại hạn mức chưa dùng, Agent cho phép yêu cầu cấp lại theo ngày và phiên bản policy. Hạn mức nhóm có nhịp thử lại giới hạn.
+- Mục Máy Con mở trình cài Windows Service và ghép đôi qua Tray. Launcher mô phỏng ghi rõ phạm vi và báo lệnh khóa thất bại. Mở cài đặt mô phỏng xác minh vai trò phụ huynh và quyền đối với thiết bị được ghép đôi.
+- Kiểm thử `python -m pytest -q -o junit_family=xunit1` đạt **222 ca**, gồm năm ca hồi quy mới. Chrome headless xác minh ảnh Tổng quan phụ huynh và giao diện trẻ trùng `main` ở 1366×900 và 390×844 với cùng dữ liệu thử.
+- Còn nghiệm thu Windows Service, WTS, DNS và độ trễ thực tế trên guest Windows. Xem [quy trình nghiệm thu](WINDOWS_E2E_CHECKLIST.md).
+
 ## Cập nhật thời gian thực SSE cho Web phụ huynh (26/11/2026)
 
 - Bổ sung hub thông báo nhẹ trong tiến trình [`LiveHub`](../server/app/live.py) gắn vào `app.state.live` và đánh thức khi thay đổi quota/usage, lệnh cộng giờ, tạm dừng, nhiệm vụ, yêu cầu, heartbeat, policy hoặc xóa hồ sơ.

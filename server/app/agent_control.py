@@ -302,7 +302,7 @@ def transparency(child_id: UUID, request: Request):
                 "app_usage": [{"day": row["day"], "app_seconds": row["used_sec"]} for row in data["days"]],
                 "bonus_seconds_today": bonus_seconds(db, child, timestamp),
                 "report": {key: data[key] for key in ("today", "today_apps", "today_categories",
-                                                       "recent_blocks", "timezone")}}
+                                                       "recent_blocks", "timezone", "policy_version")}}
 
 
 def request_view(row):

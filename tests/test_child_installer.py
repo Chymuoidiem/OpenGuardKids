@@ -654,3 +654,65 @@ def test_startup_cmd_and_powershell_utf8_encoding(tmp_path):
     )
     assert bat_status.returncode == 0, bat_status.stdout + bat_status.stderr
     assert '"venv_ready"' in bat_status.stdout
+
+
+def test_child_launcher_selects_service_unless_demo_is_explicit(monkeypatch, tmp_path):
+    import start_openguardkids as launcher
+
+    launched = []
+    panels = []
+    monkeypatch.setattr(launcher, "ROOT", tmp_path)
+    monkeypatch.setattr(launcher, "infer_server_trust_defaults", lambda _root: {})
+    monkeypatch.setattr(launcher.subprocess, "run",
+                        lambda args, **options: launched.append((args, options)) or subprocess.CompletedProcess(args, 0))
+    monkeypatch.setattr(launcher, "launch_gui", lambda **options: panels.append(options) or 0)
+    ca = tmp_path / "CA file.pem"
+    pin = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    assert launcher.main(["--mode", "lan-child", "--host", "https://ogk-lab.local:8443",
+                          "--pin", pin, "--ca", str(ca)]) == 0
+    argv, options = launched[0]
+    assert argv == [sys.executable, str(tmp_path / "install_child_agent.py"), "--gui",
+                    "--origin", "https://ogk-lab.local:8443", "--pin", pin, "--ca", str(ca)]
+    assert options["cwd"] == tmp_path
+    assert launcher.main(["--panel", "lan-child"]) == 0
+    assert launcher.main(["--demo-child"]) == 0
+    assert [panel["initial_mode"] for panel in panels] == ["lan-child", "lan-child"]
+    assert [panel["demo_child"] for panel in panels] == [False, True]
+
+
+def test_launcher_reauth_checks_parent_role_and_paired_device(monkeypatch):
+    import start_openguardkids as launcher
+
+    child_id = str(uuid4())
+    device_id = str(uuid4())
+    device = {"id": device_id, "child_id": child_id, "status": "active"}
+
+    class ParentClient:
+        def __init__(self, *_args):
+            pass
+
+        def login(self, username, _password, _otp):
+            return {"role": "child-view" if username == "child" else "parent"}
+
+        def get_device(self, requested_device):
+            assert requested_device == device_id
+            return device.copy()
+
+    monkeypatch.setattr(launcher, "PinnedParentClient", ParentClient)
+    arguments = {
+        "origin": "https://ogk-lab.local:8443", "pins": [], "ca_pem": None,
+        "child_id": child_id, "device_id": device_id, "username": "parent", "password": "test password",
+    }
+    assert launcher.verify_parent_unlock(**arguments)[0]
+    assert not launcher.verify_parent_unlock(**(arguments | {"username": "child"}))[0]
+    device["child_id"] = str(uuid4())
+    assert not launcher.verify_parent_unlock(**arguments)[0]
+    device["child_id"] = child_id
+    device["status"] = "revoked"
+    assert not launcher.verify_parent_unlock(**arguments)[0]
+
+    def unavailable(*_args):
+        raise OSError("offline")
+
+    monkeypatch.setattr(launcher, "PinnedParentClient", unavailable)
+    assert not launcher.verify_parent_unlock(**arguments)[0]

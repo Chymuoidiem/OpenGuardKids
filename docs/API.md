@@ -75,6 +75,7 @@ Giao diện phụ huynh cùng origin tại `/f1`; các API bên dưới vẫn c�
 
 | API | Contract |
 |---|---|
+| `GET /children/{id}/transparency` | Báo cáo ngày có `report.policy_version` và `report.today.available_sec`. Agent dùng chúng để xác định khi nào server có thể cấp lại hạn mức chung cho policy hiện tại. |
 | `GET /reports/{id}?week=YYYY-MM-DD` | Parent sở hữu hoặc child-view đúng scope. Thứ Hai được suy từ ngày đã chọn. Tổng dùng lấy pool common, app được đối chiếu lease, domain đếm DNS. |
 | `GET /reports/{id}/live` | Parent sở hữu hoặc child-view đúng scope. Snapshot nhẹ cho ngày hiện tại (`today`, `allowed_categories_today`, `pause_until`, `policy_version`, `day_reset_at`, `separate_study`; bản parent thêm `pools`, `reservations`, `devices`, `pending_requests`). |
 | `GET /reports/{id}/stream` | SSE (`text/event-stream`) cùng quyền và cấu trúc payload với `/reports/{id}/live`; đẩy `event: snapshot` ngay khi trạng thái thay đổi (hoặc tối đa 1 giây khi đồng hồ/lịch chuyển mốc), kèm `event: unauthorized`/`close` khi hết phiên hoặc hồ sơ không còn khả dụng. |

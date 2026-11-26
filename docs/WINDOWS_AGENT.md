@@ -2,6 +2,10 @@
 
 Agent hỗ trợ Windows 10/11 x64, Python 3.11+ cài cho mọi người dùng trong Program Files (có Tcl/Tk), và một tài khoản Windows Standard User được chỉ định. Dùng máy ảo được phép với hồ sơ trẻ giả. Backend thật phải chạy migration đến `head` (xem [API](API.md)). Không cần đổi DNS, proxy, firewall hoặc kho chứng chỉ hệ điều hành.
 
+Trong `run_app.bat`, chọn **Máy Con (Windows Service)** để mở trình cài đặt. Sau khi dịch vụ khởi động, ghép đôi bằng mã 8 ký tự ngay trong Tray của tài khoản Windows của trẻ. Nếu cần nghiệm thu lọc web, làm theo [quy trình DNS trong lab](F2_FILTERING.md).
+
+Nút **Mở bản mô phỏng** và tùy chọn `start_openguardkids.py --demo-child` dùng hồ sơ thử riêng. Bộ đếm và thông báo chạy trong giao diện mô phỏng. Khi nhận lệnh khóa Windows, chế độ này báo lệnh thất bại. Mở cài đặt mô phỏng yêu cầu xác thực trực tuyến bằng tài khoản phụ huynh quản lý thiết bị đã ghép đôi.
+
 1. Chuẩn bị CA/chứng chỉ lab có SAN đúng hostname của backend. Đặt `OGK_ORIGIN` đúng origin đó và dùng `alembic upgrade head` trước khi khởi động HTTPS. Tính pin từ **chứng chỉ đã nhận qua kênh tin cậy**:
    ```powershell
    uv run --locked --no-install-project python -c "import ssl; from pathlib import Path; from agent.transport import spki_pin; print(spki_pin(ssl.PEM_cert_to_DER_cert(Path('lab-cert.pem').read_text())))"

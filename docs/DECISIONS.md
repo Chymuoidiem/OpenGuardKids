@@ -156,6 +156,11 @@ Nhận định pháp lý trong DOCX được giữ dưới dạng mục tiêu LO
 - D62 — Lựa chọn màu là tùy chọn trên trình duyệt. Mặc định lấy từ prefers-color-scheme. Chế độ tự động theo hệ điều hành áp dụng cho đến khi người dùng bật hoặc tắt chế độ tối.
 - D63 — Mục Yêu cầu và phản hồi của ba mẹ hiển thị trạng thái từ API yêu cầu hiện có, với điểm vào riêng trong child-view. Trong nhật ký của trẻ, bản ghi thay đổi quy tắc chỉ trình bày những giá trị khác nhau giữa hai phiên bản.
 
+## Máy Con và hạn mức dùng chung (2026-11-26)
+
+- D65 — Luồng Máy Con dùng Windows Service và Tray. Bản mô phỏng có điểm mở riêng cho hồ sơ thử. Kết quả khóa Windows dựa trên thông báo phiên từ hệ điều hành.
+- D66 — Hết hạn mức có thể cấp là trạng thái tạm thời khi còn reservation của máy khác. Hạn mức chung được kiểm tra lại từ báo cáo đúng ngày và phiên bản. Yêu cầu cấp hạn mức nhóm đã hết được kiểm tra lại theo nhịp giới hạn.
+
 ## Hạn mức nhóm trên dashboard (2026-11-26)
 
 - D64 — Khi số phút Học tập để trống và hai mốc chọn Theo lịch chung, dashboard lưu chế độ dùng hạn mức và lịch chung. Khi có số phút, công tắc hạn mức học riêng cho phép dùng lịch tuần hoặc khung giờ riêng. Giá trị 0 là một hạn mức hợp lệ. Khung giờ riêng yêu cầu số phút Học tập và hai mốc theo thứ tự.

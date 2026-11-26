@@ -30,6 +30,7 @@ from server.app.config import Settings
 from server.app.main import create_app
 from server.app.security import CSRF_COOKIE, digest
 from tests.conftest import API, ORIGIN, PASSWORD, child, create_code, expect, migration_config, parent
+from tests.test_f1 import family as family
 
 
 def _free_port() -> int:
@@ -811,3 +812,99 @@ def test_embedded_runner_clean_stop_flushes_open_lease_and_events(tmp_path: Path
             rows = db.scalars(select(QuotaAccount).where(QuotaAccount.child_id == kid["id"])).all()
             assert rows
             assert all(r.reserved_sec == 0 for r in rows)
+
+
+@pytest.mark.parametrize("group", [None, "games"])
+def test_returned_shared_quota_is_available_to_second_device(app, client, clock, family, tmp_path, group):
+    from agent.quota import EXHAUSTED_RETRY_SECONDS
+    from agent.transport import HTTPError
+    from server.app.db import transaction
+    from server.app.models import Child
+    from server.app.policy import current_revision, save_revision
+    from server.app.quota import local_day
+    from server.app.schemas import AppRule, GroupBudget, PolicyDraft
+    from tests.conftest import bearer
+    from tests.test_f1 import balance, finish, issue, step
+
+    kid, (device_a, device_b), policy = family
+    if group:
+        with transaction(app.state.engine) as db:
+            current = current_revision(db, kid["id"])
+            draft = PolicyDraft.model_validate({
+                key: value for key, value in current.payload.items() if key in PolicyDraft.model_fields
+            })
+            draft.group_budgets = [GroupBudget(group_id=group, daily_limit_sec=30)]
+            draft.application_rules = [AppRule(id=uuid4(), name="game.exe", action="allow", group_id=group)]
+            policy = save_revision(db, db.get(Child, kid["id"]), draft, kid["id"], clock(), current).payload
+    day = local_day(clock(), policy)
+    samples = {"sample": {"app": "game.exe", "idle_sec": 0}}
+    key = device_b["policy_key"]
+    keys = {key["key_id"]: key["key"]}
+    status = []
+
+    def call(method, path, body=None):
+        response = client.request(method, API + path, headers=bearer(device_b), json=body)
+        if method == "POST" and path == "/quota/leases":
+            status.append(response.status_code)
+        if response.status_code >= 400:
+            raise HTTPError(response.status_code, response.json())
+        return response.json()
+
+    held = issue(app, device_a, policy, clock(), seconds=180 if group is None else 30, mode="offline", group=group)
+    agent = Agent(Store(tmp_path, DPAPI()), None, TrayBridge(), Event())
+    agent.state["credentials"] = device_b
+    agent._api = call
+    agent.policy = policy
+    counter = agent.counter
+    counter.ready = True
+    step(counter, device_b, policy, clock(), 0.0, **samples)
+    counter.renew(call, device_b, keys, clock(), policy)
+    assert status == [409]
+
+    agent.refresh_view()
+    assert agent.snapshot["report"]["policy_version"] == policy["version"]
+    clock.advance(1)
+    step(counter, device_b, policy, clock(), 1.0, **samples)
+    counter.renew(call, device_b, keys, clock(), policy)
+    assert status == [409]
+
+    finish(app, device_a, held, clock(), 20)
+    assert balance(app, kid, day, "common") == (20, 0, 160)
+    if group is None:
+        agent.refresh_view()
+        assert agent.snapshot["report"]["today"]["available_sec"] == 160
+        assert agent.quota_needed.is_set()
+    else:
+        clock.advance(EXHAUSTED_RETRY_SECONDS - 1)
+    counter.renew(call, device_b, keys, clock(), policy)
+    assert status == [409, 200]
+    assert not counter.server_exhausted
+    result = step(counter, device_b, policy, clock(), 1.1, **samples)
+    assert result["reason"] is None
+    assert counter.active
+
+
+def test_demo_runner_never_confirms_windows_lock(tmp_path):
+    from types import SimpleNamespace
+
+    runner = EmbeddedChildRunner("https://localhost:8443", ["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="],
+                                 runtime_dir=tmp_path, session_id=7)
+    try:
+        runner.agent.state["credentials"] = {"child_id": str(uuid4()), "device_id": str(uuid4())}
+        command_id = uuid4()
+        runner.bridge.attach(7)
+        runner.bridge.receive(7, {"op": "pulse"})
+        runner.agent._command(SimpleNamespace(id=command_id, kind="lock_now"))
+        runner.agent._tick_lock()
+        assert runner.agent.state["results"][str(command_id)]["result"] == "failed"
+        assert runner.bridge.presence() == (True, False, 7)
+        assert runner.bridge.changes() == []
+        assert runner.bridge.receive(7, {"op": "pulse"})["action"] is None
+        assert runner.store.count() == 0
+
+        runner._simulated_locked = True
+        assert runner.status_snapshot()["agent_state"] == "simulated_lock"
+        assert runner.status_snapshot()["simulated_locked"]
+        assert runner.bridge.presence() == (True, False, 7)
+    finally:
+        runner.stop()

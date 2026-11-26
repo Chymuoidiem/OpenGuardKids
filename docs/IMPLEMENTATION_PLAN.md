@@ -423,6 +423,10 @@ Trong UI-7, kiểm tra ô Tổng quan sau khi gỡ lối tắt, điều hướng
 
 Trong UI-6 và UI-7, kiểm tra chế độ sáng tối của dashboard và lưu lựa chọn khi tải lại hoặc chuyển vai trò. Kiểm tra điều hướng trẻ giữa biểu mẫu báo chặn nhầm, lịch sử yêu cầu, báo cáo, quy tắc, nhật ký và quyền riêng tư. [Tiến độ kiểm thử](PROGRESS.md#chế-độ-sáng-tối-và-giao-diện-trẻ-25112026)
 
+## Nghiệm thu luồng Máy Con (2026-11-26)
+
+Trong P13–P14, cài bằng luồng Windows Service, ghép đôi qua Tray và đo khóa phiên WTS, lọc DNS, độ trễ chính sách. Chạy trên hai máy ảo để kiểm tra cấp lại hạn mức sau đối soát. [Tiến độ kiểm thử](PROGRESS.md#hồi-quy-hạn-mức-và-đường-khởi-chạy-máy-con-26112026)
+
 ## Hạn mức nhóm và tinh chỉnh dashboard (2026-11-26)
 
 Trong UI-3 và UI-7, kiểm tra chuyển từ hạn mức học riêng sang hạn mức chung mà vẫn dùng lịch tuần. Kiểm tra riêng giá trị 0 và khung giờ học có hai mốc. Hồi quy các nhãn, bảng số dư và bố cục lọc web trên điện thoại. [Tiến độ](PROGRESS.md#hạn-mức-nhóm-và-tinh-chỉnh-dashboard-phụ-huynh-26112026)

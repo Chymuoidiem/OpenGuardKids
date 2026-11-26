@@ -363,6 +363,7 @@ class EmbeddedChildRunner:
             self.stop_event,
             activity=self._activity,
             sid=self._user_sid,
+            windows_lock_available=False,
         )
 
         self._lock = Lock()
@@ -370,9 +371,7 @@ class EmbeddedChildRunner:
         self._pulse_thread: Thread | None = None
         self._running = False
         self._last_action_id: str | None = None
-        self._dismissed_locks: set[str] = set()
         self._dismissed_quota_sig: tuple | None = None
-        self._lock_source: str | None = None
         self._lock_reason: str | None = None
         self._lock_quota_sig: tuple | None = None
         self._simulated_locked = False
@@ -402,7 +401,7 @@ class EmbeddedChildRunner:
         )
 
     def _build_pulse(self) -> dict:
-        if self._activity is not None:
+        if self._activity is not None and not self._simulated_locked:
             sample = self._activity.pulse_activity()
             if sample is not None:
                 return {"op": "pulse", "activity": sample}
@@ -477,11 +476,9 @@ class EmbeddedChildRunner:
                 (self.runtime_dir / PROFILE_META_FILE).unlink(missing_ok=True)
                 self._was_enrolled = False
                 self._simulated_locked = False
-                self._lock_source = None
                 self._lock_reason = None
                 self._lock_quota_sig = None
                 self._lock_notice = ""
-                self.bridge.session_change(self.session_id, False)
                 self._emit_update()
                 break
             reply = self.bridge.receive(self.session_id, self._build_pulse())
@@ -496,66 +493,34 @@ class EmbeddedChildRunner:
                         self._last_job_feedback = msg
 
                 action = reply.get("action")
-                active_lock = (self.agent.state or {}).get("active_lock")
                 quota_sig = self._quota_epoch_sig(reply)
-
                 if action and action.get("type") == "lock":
                     aid = action.get("id")
-                    if isinstance(active_lock, dict) and active_lock.get("id"):
-                        lock_id = active_lock["id"]
-                        if aid != self._last_action_id and lock_id not in self._dismissed_locks:
-                            self._last_action_id = aid
-                            self._lock_source = "command"
-                            self._lock_reason = None
-                            self._lock_quota_sig = None
-                            self._simulated_locked = True
-                            self._lock_notice = action.get("notice") or LOCK_NOTICE
-                            # Simulate lock confirmation safely without calling LockWorkStation().
-                            self.bridge.session_change(self.session_id, True)
-                            self._emit_update()
-                    else:
-                        # Quota/schedule deadline lock: avoid re-popping after parent dismisses in same epoch.
-                        if aid != self._last_action_id and quota_sig != self._dismissed_quota_sig:
-                            notice_text = action.get("notice") or LOCK_NOTICE
-                            self._last_action_id = aid
-                            self._lock_source = "quota"
-                            self._lock_reason = "schedule" if "khung giờ" in notice_text.lower() else "quota"
-                            self._lock_quota_sig = quota_sig
-                            self._simulated_locked = True
-                            self._lock_notice = notice_text
-                            self.bridge.session_change(self.session_id, True)
-                            self._emit_update()
+                    if aid != self._last_action_id and quota_sig != self._dismissed_quota_sig:
+                        notice_text = action.get("notice") or LOCK_NOTICE
+                        self._last_action_id = aid
+                        self._lock_reason = "schedule" if "khung giờ" in notice_text.lower() else "quota"
+                        self._lock_quota_sig = quota_sig
+                        self._simulated_locked = True
+                        self._lock_notice = notice_text
+                        self._emit_update()
 
                 if self._simulated_locked:
-                    should_unlock = False
-                    if self._lock_source == "command" and active_lock is None:
-                        should_unlock = True
-                    elif self._lock_source == "quota":
-                        f1_state = reply.get("f1") or {}
-                        schedule_reopened = (
-                            self._lock_reason == "schedule" and f1_state.get("reason") != "schedule"
-                        )
-                        quota_restored = (
-                            self._lock_reason == "quota"
-                            and f1_state.get("reason") is None
-                            and not f1_state.get("time_uncertain")
-                            and (f1_state.get("remaining") is None or f1_state.get("remaining") > 0)
-                        )
-                        if (
-                            schedule_reopened
-                            or quota_restored
-                            or quota_sig != self._lock_quota_sig
+                    f1_state = reply.get("f1") or {}
+                    schedule_reopened = self._lock_reason == "schedule" and f1_state.get("reason") != "schedule"
+                    quota_restored = (
+                        self._lock_reason == "quota"
+                        and f1_state.get("reason") is None
+                        and not f1_state.get("time_uncertain")
+                        and (f1_state.get("remaining") is None or f1_state.get("remaining") > 0)
+                    )
+                    if (schedule_reopened or quota_restored or quota_sig != self._lock_quota_sig
                             or bool(reply.get("override_until"))
-                            or f1_state.get("pause_until", 0) > (self.agent.now() or time.time())
-                        ):
-                            should_unlock = True
-                    if should_unlock:
+                            or f1_state.get("pause_until", 0) > (self.agent.now() or time.time())):
                         self._simulated_locked = False
-                        self._lock_source = None
                         self._lock_reason = None
                         self._lock_quota_sig = None
                         self._lock_notice = ""
-                        self.bridge.session_change(self.session_id, False)
                         self._emit_update()
 
                 remaining_sec = self._effective_remaining_sec(reply)
@@ -695,17 +660,12 @@ class EmbeddedChildRunner:
 
     def dismiss_simulated_lock(self) -> None:
         """Safely dismiss the simulated lock screen on the host PC without locking Windows."""
-        active_lock = (self.agent.state or {}).get("active_lock")
-        if isinstance(active_lock, dict) and active_lock.get("id"):
-            self._dismissed_locks.add(active_lock["id"])
-        if self._lock_source == "quota":
+        if self._simulated_locked:
             self._dismissed_quota_sig = self._quota_epoch_sig(self._last_view or {})
         self._simulated_locked = False
-        self._lock_source = None
         self._lock_reason = None
         self._lock_quota_sig = None
         self._lock_notice = ""
-        self.bridge.session_change(self.session_id, False)
         self._emit_update()
 
     def request_more_time(self) -> dict:
@@ -790,7 +750,6 @@ class EmbeddedChildRunner:
         (self.runtime_dir / PROFILE_META_FILE).unlink(missing_ok=True)
         self.child_name = ""
         self._simulated_locked = False
-        self._lock_source = None
         self._lock_reason = None
         self._lock_quota_sig = None
         self._dismissed_quota_sig = None
@@ -813,7 +772,7 @@ class EmbeddedChildRunner:
         if not creds:
             state_label = "unpaired"
         elif self._simulated_locked:
-            state_label = "locked"
+            state_label = "simulated_lock"
         elif self._running:
             state_label = view.get("state") or ("active" if self.agent.policy else "waiting_policy")
         else:

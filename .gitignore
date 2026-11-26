@@ -9,3 +9,4 @@ __pycache__/
 *.key
 .uv-cache/
 /OpenGuardKids-ChildInstaller/
+/.ogk-child-runtime/

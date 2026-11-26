@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import atexit
 from datetime import datetime
-import hashlib
 import hmac
 from http.cookies import SimpleCookie
 import http.client
@@ -19,7 +18,6 @@ import os
 from pathlib import Path
 import queue
 import re
-import secrets
 import shutil
 import socket
 import ssl
@@ -28,6 +26,7 @@ import sys
 from threading import Lock, Thread
 import time
 from urllib.parse import urlsplit
+from uuid import UUID
 import webbrowser
 
 import install_child_agent as child_inst
@@ -44,7 +43,7 @@ MODES = ("localhost", "lan-parent", "lan-child")
 MODE_LABELS = {
     "localhost": "Chế độ 1 — Đơn máy (Localhost 127.0.0.1)",
     "lan-parent": "Chế độ 2 — 2 máy LAN/Wi-Fi/VM (Máy Mẹ · Parent Host)",
-    "lan-child": "Chế độ 3 — Máy Con (Ghép đôi bằng mã 8 ký tự & Chạy ngay)",
+    "lan-child": "Chế độ 3 — Máy Con (Windows Service và Tray)",
 }
 PAIR_CODE_RE = re.compile(r"^[23456789A-HJ-NP-Z]{8}$")
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
@@ -200,54 +199,39 @@ def format_child_detail_lines(history: list[dict] | None, tasks: list[dict] | No
     return lines
 
 
-def make_session_parent_verifier(username: str, password: str) -> dict:
-    """Tạo bộ kiểm tra mật khẩu phụ huynh trong RAM (PBKDF2-HMAC-SHA256) dùng khi máy chủ tạm ngoại tuyến."""
-    salt = secrets.token_bytes(16)
-    normalized_user = username.strip().lower()
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 200_000)
-    return {"user": normalized_user, "salt": salt.hex(), "digest": digest.hex()}
-
-
-def check_session_parent_verifier(verifier: dict | None, username: str, password: str) -> bool:
-    if not isinstance(verifier, dict):
-        return False
-    if username.strip().lower() != str(verifier.get("user", "")):
-        return False
-    try:
-        salt = bytes.fromhex(str(verifier["salt"]))
-        expected = bytes.fromhex(str(verifier["digest"]))
-    except (KeyError, ValueError):
-        return False
-    actual = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 200_000)
-    return hmac.compare_digest(actual, expected)
-
-
 def verify_parent_unlock(
     *,
     origin: str,
     pins: list[str] | tuple[str, ...],
     ca_pem: Path | None,
+    child_id: str,
+    device_id: str,
     username: str,
     password: str,
     otp: str = "",
-    offline_verifier: dict | None = None,
 ) -> tuple[bool, str]:
-    """Xác thực tài khoản phụ huynh qua HTTPS+SPKI pin trên Máy Mẹ; chỉ fallback RAM khi mất kết nối mạng."""
     cleaned_user = username.strip()
     if not cleaned_user or not password:
         return False, "Hãy nhập đầy đủ tài khoản và mật khẩu phụ huynh."
     try:
+        child_id = str(UUID(child_id))
+        device_id = str(UUID(device_id))
+    except (ValueError, TypeError, AttributeError):
+        return False, "Chưa xác định được hồ sơ và thiết bị đã ghép đôi."
+    try:
         client = PinnedParentClient(origin, pins, ca_pem)
-        client.login(cleaned_user, password, otp)
+        if client.login(cleaned_user, password, otp).get("role") != "parent":
+            return False, "Cần tài khoản phụ huynh quản lý thiết bị này."
+        device = client.get_device(device_id)
+        if device.get("id") != device_id or device.get("child_id") != child_id or device.get("status") != "active":
+            return False, "Tài khoản này cần quyền quản lý thiết bị và hồ sơ đang ghép đôi."
         return True, "Xác thực phụ huynh thành công."
     except ssl.SSLCertVerificationError as exc:
         return False, f"Lỗi xác minh chứng chỉ TLS/CA hoặc SPKI pin Máy Mẹ: {exc}"
-    except OSError as exc:
-        if check_session_parent_verifier(offline_verifier, cleaned_user, password):
-            return True, "Máy chủ đang ngoại tuyến — đã mở khóa bằng xác thực phụ huynh của phiên hiện tại."
-        return False, f"Không kết nối được Máy Mẹ để xác thực ({exc}). Hãy kiểm tra kết nối tới Máy Mẹ."
-    except Exception as exc:
-        return False, str(exc)
+    except OSError:
+        return False, "Hãy kết nối lại với Máy Mẹ để kiểm tra quyền quản lý."
+    except (RuntimeError, ValueError):
+        return False, "Không xác minh được tài khoản, mã TOTP hoặc quyền quản lý thiết bị."
 
 
 def collect_system_status(root: Path = ROOT) -> dict:
@@ -437,6 +421,10 @@ class PinnedParentClient:
         _, data = self._request("POST", "/auth/login", body, csrf=True)
         return data or {}
 
+    def get_device(self, device_id: str) -> dict:
+        _, data = self._request("GET", f"/devices/{device_id}")
+        return data or {}
+
     def list_children(self) -> list[dict]:
         _, data = self._request("GET", "/children")
         return list((data or {}).get("items", []))
@@ -554,9 +542,9 @@ class ChildRunnerProcess:
         self._proc = None
 
 
-def infer_server_trust_defaults(root: Path = ROOT) -> dict:
+def infer_server_trust_defaults(root: Path = ROOT, *, include_demo_profile: bool = False) -> dict:
     """Tìm thông tin kết nối ưu tiên từ gói cài đặt, chứng chỉ LAN, chứng chỉ Lab hoặc runner đã lưu."""
-    runner_meta = read_child_runner_profile(root)
+    runner_meta = read_child_runner_profile(root) if include_demo_profile else {}
     bundle_setup = root / "OpenGuardKids-ChildInstaller" / "child-setup.json"
     if bundle_setup.is_file():
         loaded = child_inst.detect_local_defaults(bundle_setup.parent)
@@ -580,6 +568,21 @@ def infer_server_trust_defaults(root: Path = ROOT) -> dict:
     if not defaults.get("origin"):
         defaults["origin"] = "https://localhost:8443"
     return defaults
+
+
+def child_installer_command(
+    root: Path = ROOT, *, origin: str = "", pins: tuple[str, ...] | list[str] = (),
+    ca_pem: Path | str | None = None, cli: bool = False,
+) -> list[str]:
+    command = [sys.executable, str(root / "install_child_agent.py"), "--cli" if cli else "--gui"]
+    if origin.strip():
+        command.extend(("--origin", origin.strip()))
+    for pin in pins:
+        if pin.strip():
+            command.extend(("--pin", pin.strip()))
+    if ca_pem:
+        command.extend(("--ca", str(ca_pem)))
+    return command
 
 
 def launch_server_process(
@@ -750,29 +753,16 @@ def execute_mode_pipeline(
             webbrowser.open(ready["origin"])
         return {"mode": mode, "proc": proc, **info, **ready}
 
-    # mode == "lan-child"
     defaults = infer_server_trust_defaults(root)
-    target_origin = child_inst.validate_origin(host or defaults.get("origin") or "https://localhost:8443")
-    active_ca = ca_pem if ca_pem is not None else (Path(defaults["ca_pem"]) if defaults.get("ca_pem") else None)
-    active_pins = child_inst.validate_pins(pins or defaults.get("pins") or [])
-    emit(f"[Bước 2] Đang kiểm tra kết nối TLS + SPKI pin tới Máy Mẹ {target_origin}...")
-    conn_res = child_inst.check_server_connection(target_origin, active_pins, active_ca)
-    if not conn_res.get("ok"):
-        raise RuntimeError(conn_res.get("message", "Không kết nối được tới Máy Mẹ."))
-    emit(f"[Bước 2] {conn_res['message']}")
-    target_web = child_view_url(target_origin)
-    if open_browser:
-        emit(f"[Bước 3] Đang mở giao diện web trỏ về Máy Mẹ: {target_web}")
-        webbrowser.open(target_web)
-    return {
-        "mode": mode,
-        "proc": None,
-        "origin": target_origin,
-        "pin": active_pins[0],
-        "ca_pem": str(active_ca) if active_ca else "",
-        "child_web_url": target_web,
-        **conn_res,
-    }
+    origin = host or defaults.get("origin", "")
+    active_pins = pins or defaults.get("pins", [])
+    active_ca = ca_pem or defaults.get("ca_pem")
+    emit("Mở trình cài đặt Windows Service. Sau khi cài, nhập mã ghép đôi trong biểu tượng khay hệ thống.")
+    result = subprocess.run(
+        child_installer_command(root, origin=origin, pins=active_pins, ca_pem=active_ca),
+        cwd=root, env=child_inst.utf8_subprocess_env(),
+    )
+    return {"mode": mode, "proc": None, "installer_exit_code": result.returncode}
 
 
 def export_child_zip_package(
@@ -827,11 +817,11 @@ def export_child_zip_package(
 GUI_MODE_OPTIONS = (
     ("localhost", "Chạy đơn máy (Localhost)", "Chạy nhanh Server & mở Web Dashboard ngay trên máy này."),
     ("lan-parent", "Máy Mẹ — LAN / VM", "Bật Server LAN, xuất gói .zip cho Máy Con rồi mở Web."),
-    ("lan-child", "Máy Con — Child PC", "Bắt buộc nhập mã ghép đôi 8 ký tự, khóa Trung Tâm & chạy ngay."),
+    ("lan-child", "Máy Con — Windows Service", "Cài đặt dịch vụ và ghép đôi trong khay hệ thống."),
 )
 
 
-def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = True) -> int:
+def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = True, demo_child: bool = False) -> int:
     import tkinter as tk
     from tkinter import filedialog, messagebox, simpledialog, ttk
 
@@ -1041,8 +1031,8 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
               background=[("selected", SURFACE), ("active", "#eef2ff")],
               foreground=[("selected", ACCENT), ("active", INK)])
 
-    defaults = infer_server_trust_defaults(ROOT)
-    saved_profile = read_child_runner_profile(ROOT)
+    defaults = infer_server_trust_defaults(ROOT, include_demo_profile=demo_child)
+    saved_profile = read_child_runner_profile(ROOT) if demo_child else {}
     initial_host = urlsplit(defaults.get("origin") or "https://localhost:8443").hostname or "localhost"
     mode_var = tk.StringVar(master=root, value=initial_mode if initial_mode in MODES else "localhost")
     lan_host_var = tk.StringVar(master=root, value=initial_host if initial_host not in {"localhost", "127.0.0.1"} else "")
@@ -1079,11 +1069,11 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         "child_busy": False,
         "pending_pair_lock": False,
         "child_locked": start_locked_child,
-        "offline_parent_verifier": None,
         "child_snapshot": {
             "running": False,
             "enrolled": already_paired,
             "child_name": saved_profile.get("child_name", ""),
+            "child_id": saved_profile.get("child_id", ""),
             "device_id": saved_profile.get("device_id", ""),
             "policy_version": 0,
             "online": False,
@@ -1159,7 +1149,8 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     CARD_META = {
         "localhost": ("💻", "Đơn máy (Localhost)", "Chạy nhanh Server & mở Web ngay trên máy này."),
         "lan-parent": ("📡", "Máy Mẹ (LAN / VM)", "Bật Server LAN, tạo gói .zip cho Máy Con & mở Web."),
-        "lan-child": ("🛡️", "Máy Con (Child PC)", "Bắt buộc nhập mã ghép đôi 8 ký tự, khóa Trung Tâm & chạy ngay."),
+        "lan-child": ("🛡️", "Máy Con (mô phỏng)" if demo_child else "Máy Con (Windows Service)",
+                      "Thử bộ đếm với hồ sơ thử nghiệm." if demo_child else "Cài dịch vụ và ghép đôi trong khay hệ thống."),
     }
     mode_cards: dict[str, dict] = {}
 
@@ -1244,7 +1235,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     local_btn_row.pack(fill="x")
     btn_local_start = StyledButton(local_btn_row, text="▶  Bắt đầu & Mở Web", variant="primary")
     btn_local_open = StyledButton(local_btn_row, text="🌐  Mở Web Dashboard", variant="primary")
-    btn_local_child = StyledButton(local_btn_row, text="🛡️  Chạy Máy Con ngay (1-Click)", variant="secondary")
+    btn_local_child = StyledButton(local_btn_row, text="🛡️  Thiết lập Máy Con", variant="secondary")
     btn_local_stop = StyledButton(local_btn_row, text="■  Dừng Server", variant="danger")
 
     lan_parent_panel = tk.Frame(step2_body, bg=SURFACE)
@@ -1259,7 +1250,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     lan_btn_row.grid(row=1, column=0, columnspan=2, sticky="w")
     btn_lan_start = StyledButton(lan_btn_row, text="📡  Bật Server LAN & Mở Web", variant="primary")
     btn_lan_open = StyledButton(lan_btn_row, text="🌐  Mở Web Dashboard", variant="primary")
-    btn_lan_child = StyledButton(lan_btn_row, text="🛡️  Chạy Máy Con ngay (1-Click)", variant="secondary")
+    btn_lan_child = StyledButton(lan_btn_row, text="🛡️  Thiết lập Máy Con", variant="secondary")
     btn_lan_stop = StyledButton(lan_btn_row, text="■  Dừng Server", variant="danger")
 
     lan_url_strip = tk.Frame(lan_parent_panel, bg=WARN_BG, highlightbackground=WARN_BORDER, highlightthickness=1, padx=12, pady=7)
@@ -1269,6 +1260,17 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     btn_lan_copy.pack(side="right")
 
     lan_child_panel = tk.Frame(step2_body, bg=SURFACE)
+    if not demo_child:
+        tk.Label(
+            lan_child_panel, text="Cài Windows Service rồi đăng nhập tài khoản Windows của trẻ và nhập mã ghép đôi tại biểu tượng OpenGuard Kids.",
+            bg=SURFACE, fg=INK, anchor="w", justify="left", wraplength=680,
+        ).pack(fill="x", pady=(0, 8))
+        setup_actions = tk.Frame(lan_child_panel, bg=SURFACE)
+        setup_actions.pack(fill="x")
+        StyledButton(setup_actions, text="Mở trình cài đặt Máy Con", variant="primary",
+                     command=lambda: on_open_vm_installer()).pack(side="left")
+        StyledButton(setup_actions, text="Mở bản mô phỏng", variant="secondary",
+                     command=lambda: on_open_child_demo()).pack(side="left", padx=(8, 0))
     child_pair_frame = tk.Frame(lan_child_panel, bg=SURFACE)
     child_pair_frame.columnconfigure(1, weight=1)
 
@@ -1295,7 +1297,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
 
     child_pair_btn_row = tk.Frame(child_pair_frame, bg=SURFACE)
     child_pair_btn_row.grid(row=2, column=0, columnspan=2, sticky="w", pady=(10, 0))
-    btn_pair_and_run = StyledButton(child_pair_btn_row, text="🔗  Ghép đôi bằng mã & Chạy Máy Con", variant="primary")
+    btn_pair_and_run = StyledButton(child_pair_btn_row, text="🔗  Ghép đôi hồ sơ thử & chạy mô phỏng", variant="primary")
     btn_pair_and_run.pack(side="left", padx=(0, 8))
     btn_pair_open_web = StyledButton(child_pair_btn_row, text="🌐  Mở Web của trẻ", variant="ghost")
     btn_pair_open_web.pack(side="left")
@@ -1469,8 +1471,8 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
             if not child_mode_area.winfo_manager():
                 child_mode_area.pack(fill="both", expand=True, padx=16, pady=(12, 10))
             root.title("OpenGuard Kids – Bảng Điều Khiển Của Trẻ")
-            header_title_var.set("OpenGuard Kids — Bảng Điều Khiển Của Trẻ")
-            header_sub_var.set("● Ứng dụng đang chạy công khai · Chỉ có bảng của trẻ và Web của trẻ được sử dụng")
+            header_title_var.set("OpenGuard Kids — Bảng điều khiển trẻ · Mô phỏng")
+            header_sub_var.set("Dùng hồ sơ thử nghiệm. Giả lập bộ đếm và cảnh báo; Windows vẫn sử dụng bình thường.")
             root.deiconify()
             root.lift()
         else:
@@ -1546,37 +1548,41 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
             if not u_val or not p_val:
                 err_var.set("Hãy nhập tài khoản và mật khẩu phụ huynh.")
                 return
-            try:
-                target_origin, pins, ca_path = _ensure_trust_for_child()
-            except ValueError as exc:
-                err_var.set(str(exc))
+            profile = read_child_runner_profile(ROOT)
+            snapshot = state["child_snapshot"]
+            child_id = snapshot.get("child_id")
+            device_id = snapshot.get("device_id")
+            if (not child_id or not device_id or profile.get("child_id") != child_id
+                    or profile.get("device_id") != device_id or not profile.get("origin")):
+                err_var.set("Chưa xác định được thiết bị và hồ sơ đã ghép đôi.")
                 return
             btn_ok.configure(text="Đang kiểm tra...", state="disabled")
             err_var.set("")
 
             def worker():
                 ok, msg = verify_parent_unlock(
-                    origin=target_origin,
-                    pins=pins,
-                    ca_pem=ca_path,
+                    origin=profile["origin"],
+                    pins=profile.get("pins", []),
+                    ca_pem=Path(profile["ca_pem"]) if profile.get("ca_pem") else None,
+                    child_id=child_id,
+                    device_id=device_id,
                     username=u_val,
                     password=p_val,
                     otp=o_val,
-                    offline_verifier=state.get("offline_parent_verifier"),
                 )
 
                 def finish():
                     if state["closing"] or not dlg.winfo_exists():
                         return
-                    if ok:
-                        state["offline_parent_verifier"] = make_session_parent_verifier(u_val, p_val)
+                    current = state["child_snapshot"]
+                    if ok and current.get("child_id") == child_id and current.get("device_id") == device_id:
                         parent_login_var.set(u_val)
                         close_dlg()
                         on_verified(msg)
                     else:
                         btn_ok.configure(text="Xác nhận", state="normal")
                         p_var.set("")
-                        err_var.set(msg)
+                        err_var.set(msg if not ok else "Thiết bị đã thay đổi. Hãy xác thực lại.")
                         p_entry.focus_set()
 
                 _schedule_ui(finish)
@@ -1616,16 +1622,8 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         state["lock_header_var"] = None
 
     def _show_simulated_lock_modal(notice: str):
-        body_text = (
-            (notice or "Phụ huynh đã chọn Khóa ngay.")
-            + "\n\n(Đang chạy chế độ Máy Con: cần mật khẩu phụ huynh hoặc lệnh Mở khóa từ Web phụ huynh để gỡ khóa.)"
-        )
-        lowered = (notice or "").lower()
-        hdr_text = (
-            "🔒 Đã tạm khóa theo quy tắc thời gian"
-            if ("hạn mức" in lowered or "ngân sách" in lowered or "khung giờ" in lowered)
-            else "🔒 Phụ huynh đã gửi lệnh Khóa ngay"
-        )
+        body_text = (notice or "Đã đến giới hạn mô phỏng.") + "\n\nWindows vẫn sử dụng bình thường."
+        hdr_text = "Mô phỏng giới hạn thời gian"
         existing = state.get("lock_win")
         if existing is not None and existing.winfo_exists():
             if state.get("lock_notice_var") is not None:
@@ -1635,7 +1633,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
             existing.lift()
             return
         lw = tk.Toplevel(root)
-        lw.title("OpenGuard Kids – Tạm Khóa Máy Con")
+        lw.title("OpenGuard Kids – Mô phỏng giới hạn")
         lw.geometry("500x245")
         lw.configure(background=SURFACE)
         lw.transient(root)
@@ -1664,7 +1662,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
             if state["child_locked"]:
                 _prompt_parent_auth(
                     title="Phụ huynh gỡ khóa tạm thời",
-                    subtitle="Nhập tài khoản & mật khẩu phụ huynh để gỡ màn hình khóa trên Máy Con.",
+                    subtitle="Nhập tài khoản phụ huynh quản lý hồ sơ thử nghiệm để đóng thông báo mô phỏng.",
                     on_verified=lambda _msg: do_dismiss(),
                 )
             else:
@@ -1779,6 +1777,8 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         )
 
     def _refresh_child_panel():
+        if not demo_child:
+            return
         snap = state["child_snapshot"]
         enrolled = bool(snap.get("enrolled"))
         running = bool(snap.get("running") and child_runner.is_running())
@@ -1819,7 +1819,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
             child_detail_lbl.configure(bg=bg)
         else:
             btn_pair_and_run.configure(
-                text="⏳  Đang xác thực mã ghép đôi..." if state["child_busy"] else "🔗  Ghép đôi bằng mã & Chạy Máy Con",
+                text="⏳  Đang xác thực mã ghép đôi..." if state["child_busy"] else "🔗  Ghép đôi hồ sơ thử & chạy mô phỏng",
                 state="disabled" if state["child_busy"] else "normal",
             )
         _refresh_child_board()
@@ -2167,7 +2167,10 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
             on_open_child_web()
 
     def on_one_click_child():
-        """Chuyển sang chế độ Máy Con: nếu đã ghép đôi thì tự chạy & khóa vào Bảng của trẻ; nếu chưa thì yêu cầu mã 8 ký tự."""
+        if not demo_child:
+            select_mode("lan-child")
+            on_open_vm_installer()
+            return
         mode_var.set("lan-child")
         sync_mode_panels()
         if state["child_snapshot"].get("enrolled"):
@@ -2352,14 +2355,22 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         log(f"[OK] Đã sao chép {label}.")
 
     def on_open_vm_installer():
-        extra = ["--gui"]
-        if origin_var.get().strip():
-            extra.extend(["--origin", origin_var.get().strip()])
-        if pin_var.get().strip():
-            extra.extend(["--pin", pin_var.get().strip()])
-        if ca_var.get().strip():
-            extra.extend(["--ca", ca_var.get().strip()])
-        subprocess.Popen([sys.executable, str(CHILD_INST_PY), *extra], cwd=str(ROOT), env=child_inst.utf8_subprocess_env())
+        command = child_installer_command(
+            origin=origin_var.get(), pins=[pin_var.get()], ca_pem=ca_var.get().strip(),
+        )
+        try:
+            subprocess.Popen(command, cwd=ROOT, env=child_inst.utf8_subprocess_env())
+        except OSError as exc:
+            messagebox.showerror("OpenGuard Kids", f"Không mở được trình cài đặt: {exc}", parent=root)
+
+    def on_open_child_demo():
+        try:
+            subprocess.Popen(
+                [sys.executable, str(ROOT / "start_openguardkids.py"), "--demo-child"],
+                cwd=ROOT, env=child_inst.utf8_subprocess_env(),
+            )
+        except OSError as exc:
+            messagebox.showerror("OpenGuard Kids", f"Không mở được bản mô phỏng: {exc}", parent=root)
 
     # ------------------------------------------------------------------
     # CỬA SỔ CÔNG CỤ NÂNG CAO (3 TAB)
@@ -2483,7 +2494,6 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                 def done():
                     if state["closing"]:
                         return
-                    state["offline_parent_verifier"] = make_session_parent_verifier(login_var.get(), pw)
                     state["parent_client"] = c
                     state["children"] = kids
                     labels = [f"{r['nickname']} ({r['id']})" for r in kids]
@@ -2686,24 +2696,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         stop_server_process(state.get("server_proc"))
         root.destroy()
 
-    def on_close():
-        if state["child_locked"]:
-            _prompt_parent_auth(
-                title="Xác thực phụ huynh để thoát",
-                subtitle="Máy đang chạy chế độ Máy Con. Không thể tắt bảng điều khiển nếu thiếu mật khẩu phụ huynh.",
-                on_verified=lambda _msg: _force_close(),
-            )
-            return
-        _force_close()
-
-    def _on_alt_f4(_event=None):
-        if state["child_locked"]:
-            on_close()
-            return "break"
-        return None
-
-    root.protocol("WM_DELETE_WINDOW", on_close)
-    root.bind_all("<Alt-F4>", _on_alt_f4)
+    root.protocol("WM_DELETE_WINDOW", _force_close)
 
     btn_local_start.configure(command=lambda: _start_mode("localhost"))
     btn_local_open.configure(command=on_open_parent_web)
@@ -2800,7 +2793,7 @@ def run_cli_menu(*, open_browser: bool = True) -> int:
             print("----------------------------------------------------")
             print("1. [Chế độ 1] Chạy đơn máy (Localhost 127.0.0.1) & Mở Web")
             print("2. [Chế độ 2] Ghép đôi 2 máy LAN/VM — MÁY MẸ (Parent Host) & Mở Web")
-            print("3. [Chế độ 3] Ghép đôi 2 máy LAN/VM — MÁY CON (Kiểm tra & Mở Web Trẻ)")
+            print("3. [Chế độ 3] Máy Con — Mở trình cài Windows Service")
             print("4. [Máy Mẹ] Đăng nhập tạo mã ghép đôi 8 ký tự / xem thiết bị")
             print("5. [VM] Cài cố định Windows Service (install_child_agent.py --cli)")
             print("6. [Điều khiển] Dừng Server đang chạy (hoặc gõ 'stop')")
@@ -2895,6 +2888,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--port", type=int, default=8443, help="Cổng HTTPS (mặc định 8443).")
     parser.add_argument("--ca", help="Đường dẫn tệp CA PEM (cho lan-child).")
     parser.add_argument("--pin", action="append", default=[], help="SPKI SHA-256 pin (cho lan-child).")
+    parser.add_argument("--demo-child", action="store_true",
+                        help="Thử giao diện và bộ đếm với hồ sơ thử; không thực thi kiểm soát Windows.")
     parser.add_argument("--no-browser", action="store_true", help="Không tự mở trình duyệt web.")
     parser.add_argument("--status", action="store_true", help="In trạng thái hệ thống dạng JSON rồi thoát.")
     return parser
@@ -2908,6 +2903,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.status:
         print(json.dumps(collect_system_status(ROOT), ensure_ascii=False, indent=2))
         return 0
+    if args.demo_child and (args.cli or args.mode or args.panel not in (None, "lan-child")):
+        parser.error("--demo-child mở riêng giao diện mô phỏng Máy Con")
     if args.mode and not args.gui:
         res = execute_mode_pipeline(
             args.mode,
@@ -2923,12 +2920,13 @@ def main(argv: list[str] | None = None) -> int:
         if proc is not None:
             atexit.register(lambda: stop_server_process(proc))
             return wait_for_server_in_cmd(proc)
-        return 0
+        return res.get("installer_exit_code", 0)
     if args.cli:
         return run_cli_menu(open_browser=not args.no_browser)
-    selected_panel = args.mode or args.panel or "localhost"
+    selected_panel = "lan-child" if args.demo_child else args.mode or args.panel or "localhost"
     try:
-        return launch_gui(initial_mode=selected_panel, auto_open_browser=not args.no_browser)
+        return launch_gui(initial_mode=selected_panel, auto_open_browser=not args.no_browser,
+                          demo_child=args.demo_child)
     except Exception as exc:
         if args.gui:
             raise

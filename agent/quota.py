@@ -14,6 +14,9 @@ from .filter_policy import app_group, approved_study_app, study_slot_open
 from .transport import HTTPError
 
 
+EXHAUSTED_RETRY_SECONDS = 5
+
+
 class Counter:
     def __init__(self, store):
         self.store = store
@@ -39,6 +42,7 @@ class Counter:
         self.ready = False  # reboot always needs authenticated reconciliation first
         self.funding_checked = set()
         self.server_exhausted = {}
+        self.exhausted_retry_at = 0
         self.eligible = True
         self.prefetch_capped = None
         self.credentials = None
@@ -121,6 +125,7 @@ class Counter:
                 self.funding_checked = {ctx for ctx in self.funding_checked if ctx[0] != day}
                 self.server_exhausted = {k: v for k, v in self.server_exhausted.items() if k[0] != day}
             self.study_wait = (None, 0)
+            self.exhausted_retry_at = 0
             self.prefetch_capped = None
             self.data["exhausted_group"] = None
             if seal_common_online:
@@ -160,12 +165,28 @@ class Counter:
             unreported = max(0, self.data["daily_consumed"].get(day, 0) - p.get("device_consumed", 0))
             self.remaining = None if total is None else max(0, total - unreported + self.credit)
 
-    def sync_server_remaining(self, day, version, server_remaining, local_at_fetch=0):
+    def _clear_available_pools(self, day, version, pools):
+        recovered = False
+        for context, exhausted in list(self.server_exhausted.items()):
+            if (context[0], context[2]) != (day, version) or not exhausted.intersection(pools):
+                continue
+            recovered = True
+            pending = exhausted.difference(pools)
+            if pending:
+                self.server_exhausted[context] = pending
+            else:
+                del self.server_exhausted[context]
+                self.funding_checked.discard(context)
+        return recovered
+
+    def sync_server_remaining(self, day, version, server_remaining, local_at_fetch=0, *, available_sec=0):
         if not day or version is None:
-            return
+            return False
         with self.guard:
             if self.context and (self.context[0], self.context[2]) != (day, version):
-                return
+                return False
+            recovered = (available_sec is None or available_sec > 0) and self._clear_available_pools(
+                day, version, {"common"})
             has_live_common = any(
                 "common" in r["grant"]["pools"]
                 and r["grant"]["day"] == day
@@ -174,24 +195,24 @@ class Counter:
                 for r in self.data["leases"].values()
             )
             if has_live_common:
-                return
+                return recovered
             common_exhausted = any(
-                k[0] == day and k[2] == version and "common" in str(msg)
-                for k, msg in self.server_exhausted.items()
+                key[0] == day and key[2] == version and "common" in exhausted
+                for key, exhausted in self.server_exhausted.items()
             )
-            if common_exhausted and server_remaining != 0:
-                return
+            if common_exhausted:
+                return recovered
             if server_remaining is None:
                 self.remaining = None
             else:
                 unreported = max(0, self.data["daily_consumed"].get(day, 0) - max(0, int(local_at_fetch or 0)))
                 self.remaining = max(0, int(server_remaining) - unreported + self.credit)
-            if not common_exhausted and (self.remaining is None or self.remaining > 0):
+            if self.remaining is None or self.remaining > 0:
                 self.funding_checked = {
                     ctx for ctx in self.funding_checked
                     if not (ctx[0] == day and ctx[2] == version and ctx not in self.server_exhausted)
                 }
-                self.prefetch_capped = None
+            return recovered
 
     def seal_active_online(self):
         with self.guard:
@@ -422,8 +443,8 @@ class Counter:
                     notices.append(("eye", 20))
             waiting_budget = False
             any_common_exhausted = (not studying) and any(
-                k[0] == day and k[2] == policy["version"] and "common" in str(msg)
-                for k, msg in self.server_exhausted.items()
+                key[0] == day and key[2] == policy["version"] and "common" in exhausted
+                for key, exhausted in self.server_exhausted.items()
             )
             if reason in ("quota", "group") and context not in self.funding_checked:
                 has_offline = any(
@@ -600,12 +621,11 @@ class Counter:
             )
             if has_offline:
                 return
-            if (day, group, version) in self.server_exhausted:
-                return
-            if not studying and any(
-                k[0] == day and k[2] == version and "common" in str(msg)
-                for k, msg in self.server_exhausted.items()
-            ):
+            blocked = (day, group, version) in self.server_exhausted or (
+                not studying and any(key[0] == day and key[2] == version and "common" in exhausted
+                                     for key, exhausted in self.server_exhausted.items())
+            )
+            if blocked and stamp < self.exhausted_retry_at:
                 return
             usable_online = [
                 r for r in self.data["leases"].values()
@@ -625,10 +645,10 @@ class Counter:
                         "group_id": group, "requested_sec": 10}
                 self.data["request"] = body
                 self.save()
+            request_context = (body["day"], body["group_id"], body["version"])
         try:
             env = api("POST", "/quota/leases", body)
         except Exception as exc:
-            from .transport import HTTPError
             if isinstance(exc, HTTPError) and exc.status == 409:
                 with self.guard:
                     self.data["request"] = None
@@ -636,24 +656,31 @@ class Counter:
                         self.prefetch_capped = (day, version, tuple(pools), usable_ids)
                         self.save()
                         return
-                    self.funding_checked.add((day, group, version))
-                    # Only a server-confirmed group exhaustion can block an app.
+                    self.funding_checked.add(request_context)
                     if exc.detail.get("code") == "quota_exhausted":
-                        exhausted_msg = exc.detail.get("message_vi", "")
-                        self.server_exhausted[(day, group, version)] = exhausted_msg
-                        if "common" in exhausted_msg and self.context and (self.context[0], self.context[2]) == (day, version):
+                        message = exc.detail.get("message_vi", "")
+                        names = set(message.split(","))
+                        if "common" in message.split():
+                            names.add("common")
+                        exhausted = frozenset(names.intersection(lease_pools(policy, request_context[1])))
+                        if exhausted:
+                            self.server_exhausted[request_context] = exhausted
+                            self.exhausted_retry_at = stamp + EXHAUSTED_RETRY_SECONDS
+                        if ("common" in exhausted and self.context
+                                and (self.context[0], self.context[2]) == (request_context[0], request_context[2])):
                             self.remaining = 0
-                        elif ("group:" in exhausted_msg or exhausted_msg == STUDY_POOL) and "common" not in exhausted_msg:
-                            self.data["exhausted_group"] = group
+                        elif exhausted and self.context == request_context:
+                            self.data["exhausted_group"] = request_context[1]
                     self.save()
                 return
             with self.guard:
-                self.funding_checked.add((day, group, version))
+                self.funding_checked.add(request_context)
             raise
         self.accept(env, credentials, keys)
         with self.guard:
-            self.funding_checked.discard((day, group, version))
-            self.server_exhausted.pop((day, group, version), None)
+            grant = env["payload"]
+            self._clear_available_pools(grant["day"], grant["version"], grant["pools"])
+            self.funding_checked.discard(request_context)
             self.prefetch_capped = None
             self.data["request"] = None
             self.data["exhausted_group"] = None

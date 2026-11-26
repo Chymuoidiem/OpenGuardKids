@@ -158,8 +158,10 @@ class TrayBridge:
 
 
 class Agent:
-    def __init__(self, store, transport, bridge, stop, *, clock=time.monotonic, activity=None, sid=None):
+    def __init__(self, store, transport, bridge, stop, *, clock=time.monotonic, activity=None, sid=None,
+                 windows_lock_available=True):
         self.store, self.transport, self.bridge, self.stop, self.clock = store, transport, bridge, stop, clock
+        self.windows_lock_available = windows_lock_available
         self.state = self.store.read()
         self.boot = str(uuid4())
         self.sequence = 0
@@ -496,6 +498,10 @@ class Agent:
                                  override_until=(self.now() or command.created_at) + 900)
             self.notice = UNLOCK_NOTICE
         elif command.kind == "lock_now":
+            if not self.windows_lock_available:
+                self._record_command(command_id, "failed", active_lock=None)
+                self.notice = "Chế độ mô phỏng không thể khóa phiên Windows."
+                return
             active = self.state.get("active_lock")
             if active is None or active["id"] != command_id:
                 self.lock_attempt = None
@@ -527,6 +533,13 @@ class Agent:
         stamp = self.now()
         active = self.state.get("active_lock")
         transitions = self.bridge.changes()
+        if not self.windows_lock_available:
+            if active:
+                if active["id"] in self.state.get("results", {}):
+                    self._save(active_lock=None)
+                else:
+                    self._record_command(active["id"], "failed", active_lock=None)
+            return
         if active is None or stamp is None or not present or self.policy is None or stamp >= active["expires_at"]:
             self.lock_attempt = None
             self.bridge.set_action(None)
@@ -585,9 +598,12 @@ class Agent:
         today_day = today.get("day")
         policy = self.policy
         if policy and fresh_version == policy["version"] and today_day and "remaining_sec" in today:
-            self.counter.sync_server_remaining(
-                today_day, fresh_version, today.get("remaining_sec"), local_before.get(today_day, 0)
+            recovered = self.counter.sync_server_remaining(
+                today_day, fresh_version, today["remaining_sec"], local_before.get(today_day, 0),
+                available_sec=today.get("available_sec", 0),
             )
+            if recovered:
+                self.quota_needed.set()
         history = RequestHistory.model_validate(
             self._api("GET", base + "/agent-requests")).model_dump(mode="json")["items"]
         if self.history:
