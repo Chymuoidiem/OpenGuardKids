@@ -142,6 +142,12 @@ class StudySignalHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.allowed_request() or self.headers.get("Content-Type") != "application/json":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if 0 < length <= 512 and not self.headers.get("Transfer-Encoding"):
+                    self.rfile.read(length)
+            except (ValueError, OSError):
+                pass
             self.reply(403)
             return
         try:

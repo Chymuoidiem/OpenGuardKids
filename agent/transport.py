@@ -1,11 +1,16 @@
 """Direct HTTPS and WSS, both pinned before any application bytes are sent."""
 import base64
+import errno
 import hashlib
 import hmac
 import http.client
 import json
+import os
 import re
+import select
+import socket
 import ssl
+import time
 from urllib.parse import urlsplit
 
 from cryptography import x509
@@ -61,6 +66,85 @@ class PinnedTLS(ssl.SSLContext):
             raise
 
 
+def _fast_create_connection(address, timeout=TIMEOUT, source_address=None):
+    """Fast Happy-Eyeballs TCP connect (avoids 2s Windows localhost ::1 fallback delay)."""
+    host, port = address
+    addrs = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    if not addrs:
+        raise OSError("getaddrinfo returns an empty list")
+    if len(addrs) == 1:
+        return socket.create_connection(address, timeout=timeout, source_address=source_address)
+    t = TIMEOUT if timeout is socket._GLOBAL_DEFAULT_TIMEOUT else (None if timeout is None else float(timeout))
+    deadline = None if t is None else time.monotonic() + max(0.05, t)
+    in_flight = []
+    idx = 0
+    last_err = None
+    next_start = 0.0
+    try:
+        while idx < len(addrs) or in_flight:
+            now = time.monotonic()
+            if idx < len(addrs) and (not in_flight or now >= next_start):
+                af, socktype, proto, _, sa = addrs[idx]
+                idx += 1
+                next_start = now + 0.02
+                sock = socket.socket(af, socktype, proto)
+                try:
+                    if source_address is not None:
+                        sock.bind(source_address)
+                    sock.setblocking(False)
+                    err = sock.connect_ex(sa)
+                    if err == 0:
+                        sock.setblocking(True)
+                        sock.settimeout(t)
+                        return sock
+                    if err in (errno.EINPROGRESS, errno.EALREADY, errno.EWOULDBLOCK, 10035, 10036):
+                        in_flight.append(sock)
+                    else:
+                        last_err = OSError(err, os.strerror(err) if hasattr(os, "strerror") else "connect failed")
+                        sock.close()
+                except BaseException:
+                    sock.close()
+                    raise
+                continue
+            if not in_flight:
+                break
+            rem = 1.0 if deadline is None else deadline - now
+            if rem <= 0:
+                last_err = TimeoutError("timed out")
+                break
+            wait = min(rem, max(0.001, next_start - now) if idx < len(addrs) else 1.0)
+            _, writable, exceptional = select.select([], in_flight, in_flight, wait)
+            ready = []
+            for s in writable + exceptional:
+                if s not in ready:
+                    ready.append(s)
+            for s in ready:
+                if s in in_flight:
+                    in_flight.remove(s)
+                so_err = s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+                if so_err == 0:
+                    s.setblocking(True)
+                    s.settimeout(t)
+                    return s
+                last_err = OSError(so_err, os.strerror(so_err) if hasattr(os, "strerror") else "connect failed")
+                s.close()
+        if last_err is not None:
+            raise last_err
+        raise OSError("failed to connect")
+    finally:
+        for s in in_flight:
+            try:
+                s.close()
+            except OSError:
+                pass
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _fast_create_connection
+
+
 class Transport:
     def __init__(self, origin, pins, ca_file=None):
         url = urlsplit(origin)
@@ -70,6 +154,7 @@ class Transport:
         self.origin = origin
         self.url = url
         self.tls = PinnedTLS(pins, ca_file)
+        self.timeout = TIMEOUT
 
     def http(self, method, path, *, body=None, token=None):
         headers = {"Accept": "application/json"}
@@ -78,7 +163,7 @@ class Transport:
             headers["Content-Type"] = "application/json"
         if token:
             headers["Authorization"] = "Bearer " + token
-        conn = http.client.HTTPSConnection(self.url.hostname, self.url.port, timeout=TIMEOUT, context=self.tls)
+        conn = _PinnedHTTPSConnection(self.url.hostname, self.url.port, timeout=self.timeout, context=self.tls)
         try:
             conn.request(method, API + path, body=body, headers=headers)
             response = conn.getresponse()
@@ -95,6 +180,19 @@ class Transport:
             conn.close()
 
     def socket(self, device_id, token):
-        return connect("wss://" + self.url.netloc + API + "/ws/device/" + device_id,
-                       ssl=self.tls, proxy=None, additional_headers={"Authorization": "Bearer " + token},
-                       open_timeout=TIMEOUT, close_timeout=1, max_size=4096, max_queue=4)
+        t = self.timeout
+        sock = _fast_create_connection((self.url.hostname, self.url.port or 443), timeout=t)
+        try:
+            return connect("wss://" + self.url.netloc + API + "/ws/device/" + device_id,
+                           sock=sock, ssl=self.tls, proxy=None,
+                           additional_headers={"Authorization": "Bearer " + token},
+                           open_timeout=t, close_timeout=1, max_size=4096, max_queue=4)
+        except Exception:
+            try:
+                sock.close()
+            except OSError:
+                pass
+            raise
+
+    def close(self):
+        pass

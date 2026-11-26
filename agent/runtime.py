@@ -15,6 +15,7 @@ from pydantic import ValidationError
 from websockets.exceptions import WebSocketException
 
 from server.app.policy import policy_digest, study_setting, verify_envelope
+from server.app.quota import lease_pools
 from server.app.schemas import DeviceTokens, EnrollmentResult, PolicyKey
 
 from .browser_study import browser_peer
@@ -47,6 +48,7 @@ class TrayBridge:
         self.quota_action = None
         self.activity = None
         self.block_notice = None
+        self.f1 = None
 
     def attach(self, session):
         with self.guard:
@@ -54,6 +56,7 @@ class TrayBridge:
             self.action = None
             self.quota_action = self.activity = None
             self.block_notice = None
+            self.f1 = None
             self.transitions.clear()
             self.results.clear()
             while not self.jobs.empty():
@@ -65,7 +68,7 @@ class TrayBridge:
     def forget_child(self):
         with self.guard:
             self.view = {}
-            self.action = self.quota_action = self.block_notice = None
+            self.action = self.quota_action = self.block_notice = self.f1 = None
             self.activity = None
             self.results.clear()
             self.transitions.clear()
@@ -81,7 +84,10 @@ class TrayBridge:
                     self.action = None
                 self.last_pulse = self.clock()
                 self.activity = body.get("activity")
-                return {**self.view, "action": self.action or self.quota_action, "results": list(self.results.values()),
+                view = dict(self.view)
+                if self.f1 is not None:
+                    view["f1"] = self.f1
+                return {**view, "action": self.action or self.quota_action, "results": list(self.results.values()),
                         "block": self.block_notice}
             if not self._present():
                 return {"error": "Hãy mở lại ứng dụng trong khay hệ thống."}
@@ -116,6 +122,12 @@ class TrayBridge:
     def publish(self, view):
         with self.guard:
             self.view = view
+            if "f1" in view:
+                self.f1 = view["f1"]
+
+    def set_quota_view(self, view):
+        with self.guard:
+            self.f1 = view
 
     def set_action(self, action):
         with self.guard:
@@ -151,16 +163,20 @@ class Agent:
         self.state = self.store.read()
         self.boot = str(uuid4())
         self.sequence = 0
+        self.last_heartbeat_state = None
         self.anchor = None
         self.server_floor = 0
         self.access_deadline = 0
         self.policy = None
         self.notice = ""
         self.snapshot = None
+        self.snapshot_local_consumed = {}
         self.history = None
         self.last_credit = None
         self.lock_attempt = None
         self.changed = Event()
+        self.quota_needed = Event()
+        self._view_dirty = False
         self.ws_ready = Event()
         self.ws_guard = Lock()
         self.ws_identity = None
@@ -238,6 +254,7 @@ class Agent:
         self.quota_notice = ""
         self.tasks = []
         self.anchor = self.policy = self.snapshot = self.history = self.lock_attempt = None
+        self.snapshot_local_consumed = {}
         self.server_floor = 0
         self.access_deadline = 0
         self.last_credit = None
@@ -321,6 +338,8 @@ class Agent:
         version, digest = payload["version"], policy_digest(payload)
         self._save(envelope=env, highest_version=version, highest_digest=digest, policy_ack_pending=True)
         self.policy = payload
+        if self.notice == "Máy đã ghép đôi. Đang tải quy tắc của em.":
+            self.notice = ""
 
     def _ack_policy(self):
         if self.policy and self.state.get("policy_ack_pending") and self.bridge.presence()[0]:
@@ -380,9 +399,12 @@ class Agent:
         data = {"device_id": credentials["device_id"], "nonce": nonce}
         if heartbeat:
             self.sequence += 1
+            sent_state = self.publish()
             data.update(boot_id=self.boot, sequence=self.sequence, policy_version=self.state.get("highest_version", 0),
-                        agent_state=self.publish(), tray_present=self.bridge.presence()[0],
+                        agent_state=sent_state, tray_present=self.bridge.presence()[0],
                         queued_events=self.store.count())
+        else:
+            sent_state = None
         started = self.clock()
         response = Control.model_validate(self._api("POST", "/heartbeat" if heartbeat else "/agent/control", data))
         if (response.nonce != nonce or str(response.device_id) != credentials["device_id"]
@@ -397,19 +419,51 @@ class Agent:
             self.anchor = response.server_time, started
         # A newer control response can establish that a revision is already effective.
         # It does not move the monotonic heartbeat deadline.
+        was_offline = self.offline_since is not None
         self.server_floor = max(self.server_floor, response.server_time)
         self.offline_since = None
-        if response.pause_until != self.state.get("pause_until", 0):
+        if was_offline:
+            with self.counter.guard:
+                self.counter.funding_checked = {
+                    ctx for ctx in self.counter.funding_checked
+                    if ctx in self.counter.server_exhausted
+                }
+                self.counter.prefetch_capped = None
+            self.quota_needed.set()
+        old_pause = self.state.get("pause_until", 0)
+        old_override = self.state.get("override_until") or 0
+        old_credit = self.last_credit
+        if response.pause_until != old_pause:
             self._save(pause_until=response.pause_until)
-        if self.last_credit is not None and response.bonus_seconds_today > self.last_credit:
-            self.notice = "Phụ huynh đã cộng thêm thời gian cho hồ sơ của em."
+            self._view_dirty = True
+            if response.pause_until < old_pause or response.pause_until <= response.server_time < old_pause:
+                self.counter.reset_funding_wait(seal_common_online=True, keep_credit=True)
+                self.quota_needed.set()
+        if ((old_credit is not None and response.bonus_seconds_today > old_credit)
+                or (old_credit is None and response.bonus_seconds_today > 0 and self.counter.remaining == 0)):
+            if old_credit is not None and response.bonus_seconds_today > old_credit:
+                self.notice = "Phụ huynh đã cộng thêm thời gian cho hồ sơ của em."
+            self.counter.reset_funding_wait(seal_common_online=True, keep_credit=True)
+            self.quota_needed.set()
+            self._view_dirty = True
+        elif old_credit is not None and response.bonus_seconds_today != old_credit:
+            self._view_dirty = True
         self.last_credit = response.bonus_seconds_today
         for command in response.commands:
             if (str(command.device_id) != credentials["device_id"] or str(command.child_id) != credentials["child_id"]
                     or command.status != "delivered" or command.created_at > response.server_time
                     or command.expires_at <= response.server_time):
                 continue
+            was_seen = str(command.id) in self.state.get("results", {})
             self._command(command)
+            if not was_seen:
+                self._view_dirty = True
+                if command.kind in ("add_15_minutes", "unlock"):
+                    self.counter.reset_funding_wait(seal_common_online=True, keep_credit=True)
+                    self.quota_needed.set()
+        if (self.state.get("override_until") or 0) > old_override:
+            self.counter.reset_funding_wait(seal_common_online=True, keep_credit=True)
+            self.quota_needed.set()
         if self.bridge.presence()[0] and self.now() is not None:
             if self.policy is None and "envelope" in self.state:
                 try:
@@ -418,9 +472,16 @@ class Agent:
                     pass
             if (self.policy is None or response.latest_version > self.policy["version"]
                     or self.state["envelope"]["key_id"] != self.state.get("active_key")):
+                old_ver = self.policy["version"] if self.policy else None
                 self.fetch_policy()
+                if self.policy and self.policy["version"] != old_ver:
+                    self.counter.reset_funding_wait(seal_common_online=True, keep_credit=True)
+                    self.quota_needed.set()
+                    self._view_dirty = True
             self._tick_lock()
             self._ack_policy()
+        if heartbeat:
+            self.last_heartbeat_state = sent_state
 
     def _command(self, command):
         command_id = str(command.id)
@@ -513,8 +574,20 @@ class Agent:
 
     def refresh_view(self):
         base = "/children/" + self.credentials["child_id"]
+        with self.counter.guard:
+            local_before = dict(self.counter.data.get("daily_consumed", {}))
         fresh = Transparency.model_validate(self._api("GET", base + "/transparency")).model_dump(mode="json")
         self.snapshot = fresh
+        self.snapshot_local_consumed = local_before
+        report = fresh.get("report") or {}
+        today = report.get("today") or {}
+        fresh_version = report.get("policy_version")
+        today_day = today.get("day")
+        policy = self.policy
+        if policy and fresh_version == policy["version"] and today_day and "remaining_sec" in today:
+            self.counter.sync_server_remaining(
+                today_day, fresh_version, today.get("remaining_sec"), local_before.get(today_day, 0)
+            )
         history = RequestHistory.model_validate(
             self._api("GET", base + "/agent-requests")).model_dump(mode="json")["items"]
         if self.history:
@@ -545,18 +618,34 @@ class Agent:
                 message = "Hãy nhờ phụ huynh ghép đôi máy trước."
                 retryable = True
             elif body["op"] == "refresh_view":
+                self._send_pending()
+                self.sync_quota()
                 self.refresh_view()
+                self._view_dirty = False
                 message = "Đã tải dữ liệu mới nhất."
             elif body["op"] == "task_submit":
                 self._api("POST", "/tasks/" + body["task_id"] + "/submit")
+                self._view_dirty = True
+                try:
+                    self.refresh_view()
+                    self._view_dirty = False
+                except WORK_ERRORS:
+                    pass
                 message = "Đã gửi nhiệm vụ để phụ huynh duyệt."
             else:
                 draft = ChildRequestCreate(operation_id=UUID(job_id), kind=body["kind"], domain=body.get("domain"))
                 self._api("POST", "/agent/requests", draft.model_dump(mode="json"))
+                self._view_dirty = True
+                try:
+                    self.refresh_view()
+                    self._view_dirty = False
+                except WORK_ERRORS:
+                    pass
                 message = "Đã gửi. Em có thể xem yêu cầu và câu trả lời trong khay hệ thống."
         except (HTTPError, ValidationError) as exc:
             retryable = True
-            message = ("Hãy kiểm tra lại mã hoặc tên miền và thử lại."
+            server_msg = exc.detail.get("message_vi") if isinstance(exc, HTTPError) else None
+            message = server_msg or ("Hãy kiểm tra lại mã hoặc tên miền và thử lại."
                        if not isinstance(exc, HTTPError) or exc.status in (400, 422)
                        else "Chưa gửi được. Em có thể thử lại.")
         except WORK_ERRORS:
@@ -763,6 +852,9 @@ class Agent:
         scan_due = 0
         scan = None
         scan_session = None
+        last_locked = False
+        last_paused = False
+        last_quota_day = None
         while not self.stop.is_set():
             tick_started = time.monotonic()
             next_check = 0.1
@@ -772,9 +864,21 @@ class Agent:
                 stamp = self.now()
                 credentials = self.credentials
                 if credentials is None:
+                    last_locked = False
+                    last_paused = False
+                    last_quota_day = None
                     self.stop.wait(0.1)
                     continue
                 paused = stamp is not None and stamp < max(self.state.get("pause_until", 0), self.state.get("override_until") or 0)
+                if (last_locked and not locked) or (last_paused and not paused):
+                    with self.counter.guard:
+                        ctx = self.counter.context
+                        if ctx is not None and ctx not in self.counter.server_exhausted:
+                            self.counter.funding_checked.discard(ctx)
+                        self.counter.prefetch_capped = None
+                    self.quota_needed.set()
+                last_locked = locked
+                last_paused = paused
                 sample = (self.activity_adapter.sample(value, session, self.sid)
                           if present and self.activity_adapter and stamp is not None and self.policy and not paused and not locked else None)
                 f2 = self.filter_context()
@@ -813,13 +917,46 @@ class Agent:
                     result = self.counter.step(mono=time.monotonic(), stamp=stamp, policy=self.policy,
                         credentials=credentials, sample=sample, locked=locked,
                         pause_until=self.state.get("pause_until", 0), override_until=self.state.get("override_until") or 0,
-                        wall=time.time())
+                        wall=time.time(), online=(self.transport is not None and self.offline_since is None))
                 next_check = result.get("next_check", 0.1)
-                if result["time_uncertain"] and self.counter.data["alerts"] and self.counter.data["alerts"][-1]["code"] == "elapsed_gap":
+                if not paused and self.policy is not None and stamp is not None and self.counter.ready:
+                    if result.get("waiting_budget"):
+                        self.quota_needed.set()
+                    elif not locked and self.transport is not None and self.offline_since is None:
+                        with self.counter.guard:
+                            ctx = self.counter.context
+                            if (ctx is not None and ctx not in self.counter.server_exhausted
+                                    and ctx not in self.counter.funding_checked and ctx[2] == self.policy["version"]):
+                                day, group, version = ctx
+                                pools = lease_pools(self.policy, group)
+                                has_offline = any(
+                                    r["grant"]["mode"] == "offline" and self.counter.usable(r, stamp, day, pools, version)
+                                    for r in self.counter.data["leases"].values()
+                                )
+                                if not has_offline:
+                                    balance = sum(
+                                        r["grant"]["seconds"] - r["consumed"]
+                                        for r in self.counter.data["leases"].values()
+                                        if self.counter.usable(r, stamp, day, pools, version) and r["grant"]["mode"] == "online"
+                                    )
+                                    if balance <= 5:
+                                        self.quota_needed.set()
+                if result.get("elapsed_gap"):
                     self.anchor = None
+                    self.quota_needed.set()
                     self.changed.set()
+                if not result.get("time_uncertain"):
+                    with self.counter.guard:
+                        cur_day = self.counter.context[0] if self.counter.context else None
+                    if cur_day and last_quota_day and cur_day != last_quota_day:
+                        self._view_dirty = True
+                        self.quota_needed.set()
+                    if cur_day:
+                        last_quota_day = cur_day
                 self.quota_view = {**result, "pause_until": self.state.get("pause_until", 0),
+                                   "override_until": self.state.get("override_until") or 0,
                                    "offline": not self.ws_ready.is_set()}
+                self.bridge.set_quota_view(self.quota_view)
                 for kind, amount in result["notices"]:
                     self.quota_notice_id = str(uuid4())
                     if kind == "eye":
@@ -863,6 +1000,7 @@ class Agent:
                             self.quota_lock_sent = True
                 else:
                     self.bridge.set_quota_action(None)
+                    self.quota_lock_sent = False
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
                 self.counter.ready = False
                 self.bridge.set_quota_action(None)
@@ -876,6 +1014,21 @@ class Agent:
             return
         self.counter.reconcile(self._api, self.credentials, self.state["keys"], self.now(), self.policy)
         self.counter.renew(self._api, self.credentials, self.state["keys"], self.now(), self.policy)
+        with self.counter.guard:
+            now_stamp = self.now()
+            if now_stamp is not None:
+                online_starts = [
+                    r["grant"]["valid_from"]
+                    for r in self.counter.data["leases"].values()
+                    if not r["sealed"]
+                    and r["grant"]["mode"] == "online"
+                    and r["consumed"] < r["grant"]["seconds"]
+                    and now_stamp < r["grant"]["valid_from"] <= now_stamp + 2
+                    and r["grant"]["valid_from"] < r["grant"]["expires_at"]
+                ]
+                if online_starts:
+                    self.server_floor = max(self.server_floor, max(online_starts))
+        self.offline_since = None
         with self.counter.guard:
             alerts = [dict(row) for row in self.counter.data["alerts"] if not row.get("synced")]
             warnings = [dict(row) for row in self.counter.data["warning_outbox"] if not row["synced"]]
@@ -909,6 +1062,7 @@ class Agent:
         counter_worker = Thread(target=self.quota_loop, name="ogk-counter", daemon=True)
         counter_worker.start()
         heartbeat_due = poll_due = flush_due = view_due = 0
+        reanchor_due = quota_due = 0
         errors = 0
         retry_due = prune_due = deletion_due = 0
         try:
@@ -936,26 +1090,37 @@ class Agent:
                     self.stop.wait(0.1)
                     continue
                 try:
-                    if current >= heartbeat_due:
-                        self._controls(heartbeat=True)
-                        heartbeat_due = current + HEARTBEAT_SECONDS
-                        poll_due = current + (25 if self.ws_ready.is_set() else POLL_SECONDS)
-                    elif current >= poll_due or self.changed.is_set():
+                    was_changed = self.changed.is_set()
+                    if was_changed:
                         self.changed.clear()
+                        self._view_dirty = True
+                    if current >= heartbeat_due or (self.anchor is None and current >= reanchor_due):
+                        self._controls(heartbeat=True)
+                        next_state = self.publish()
+                        if self.last_heartbeat_state in ("fail_open", "waiting_policy") and next_state in ("active", "locked"):
+                            heartbeat_due = 0
+                        else:
+                            heartbeat_due = current + HEARTBEAT_SECONDS
+                        reanchor_due = current + 3
+                        poll_due = current + (25 if self.ws_ready.is_set() else POLL_SECONDS)
+                    elif current >= poll_due or was_changed:
                         self._controls(heartbeat=False)
                         poll_due = current + (25 if self.ws_ready.is_set() else POLL_SECONDS)
-                    elif self.bridge.presence()[0] and current >= view_due:
-                        self.refresh_view()
-                        view_due = current + 20
                     if not self.credentials:
                         continue
                     needs_ack = any(not item["acked"] for item in self.state.get("results", {}).values())
-                    if needs_ack or current >= flush_due:
+                    if needs_ack or current >= flush_due or (self.quota_needed.is_set() and current >= quota_due):
+                        self.quota_needed.clear()
                         self._send_pending()
                         self.rotate_policy_key()
-                        flush_due = current + 2
+                        flush_due = current + 1.0
+                        quota_due = current + 0.25
                         if self.credentials:
                             self.sync_quota()
+                    if self.credentials and self.bridge.presence()[0] and (self._view_dirty or current >= view_due):
+                        self.refresh_view()
+                        self._view_dirty = False
+                        view_due = current + 12
                     errors = 0
                 except WORK_ERRORS as exc:
                     errors += 1

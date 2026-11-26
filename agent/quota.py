@@ -38,10 +38,9 @@ class Counter:
         self.reason = None
         self.ready = False  # reboot always needs authenticated reconciliation first
         self.funding_checked = set()
-        # Sealing an unspent online grant (lock, idle, app-group switch) must not read as an
-        # exhausted wallet: wait (bounded) for a fresh grant to become usable before locking.
-        # None = not armed; 0 = armed, deadline starts when the empty wallet is first seen.
-        self.reseal_wait = None
+        self.server_exhausted = {}
+        self.eligible = True
+        self.prefetch_capped = None
         self.credentials = None
         self.recover_segment()
         self.save()
@@ -92,13 +91,6 @@ class Counter:
                     "sealed": False, "acked": False, "pending": None}
                 self.save()  # commit before a single second can be consumed
 
-    def seal_unspent(self, row, stamp):
-        p = row["grant"]
-        if (not row["sealed"] and p["mode"] == "online" and row["consumed"] < p["seconds"]
-                and (stamp is None or stamp < p["expires_at"])):
-            self.reseal_wait = 0
-        self.seal(row)
-
     def seal(self, row):
         if not row["sealed"]:
             row["sealed"] = True
@@ -120,6 +112,101 @@ class Counter:
             if "open_segment" in self.data:
                 self.save()
 
+    def reset_funding_wait(self, *, seal_common_online=False, day=None, keep_credit=False):
+        with self.guard:
+            if day is None:
+                self.funding_checked.clear()
+                self.server_exhausted.clear()
+            else:
+                self.funding_checked = {ctx for ctx in self.funding_checked if ctx[0] != day}
+                self.server_exhausted = {k: v for k, v in self.server_exhausted.items() if k[0] != day}
+            self.study_wait = (None, 0)
+            self.prefetch_capped = None
+            self.data["exhausted_group"] = None
+            if seal_common_online:
+                for row in self.data["leases"].values():
+                    p = row["grant"]
+                    if p["mode"] == "online" and "common" in p["pools"] and not row["sealed"]:
+                        self.seal(row)
+                if not keep_credit:
+                    self.credit = 0
+                    self.credit_key = None
+            self.save()
+
+    def _has_usable_common(self, stamp, day, version):
+        return any("common" in r["grant"]["pools"] and
+                   self.usable(r, stamp, day, r["grant"]["pools"], version)
+                   for r in self.data["leases"].values())
+
+    def _refresh_remaining(self, day, version):
+        row = self.data["leases"].get(self.credit_key)
+        if (row and row["grant"]["day"] == day and row["grant"]["version"] == version
+                and "common" in row["grant"]["pools"] and not row["sealed"]):
+            p = row["grant"]
+            total = p["remaining"]["common"]
+            unreported = max(0, self.data["daily_consumed"].get(day, 0) - p.get("device_consumed", 0))
+            self.remaining = None if total is None else max(0, total - unreported + self.credit)
+            return
+        candidates = [
+            r for r in self.data["leases"].values()
+            if r["grant"]["day"] == day and r["grant"]["version"] == version
+            and "common" in r["grant"]["pools"]
+        ]
+        if candidates:
+            candidates.sort(key=lambda r: (not r["sealed"], r["grant"].get("valid_from", 0), r["grant"]["id"]))
+            best = candidates[-1]
+            p = best["grant"]
+            total = p["remaining"]["common"]
+            unreported = max(0, self.data["daily_consumed"].get(day, 0) - p.get("device_consumed", 0))
+            self.remaining = None if total is None else max(0, total - unreported + self.credit)
+
+    def sync_server_remaining(self, day, version, server_remaining, local_at_fetch=0):
+        if not day or version is None:
+            return
+        with self.guard:
+            if self.context and (self.context[0], self.context[2]) != (day, version):
+                return
+            has_live_common = any(
+                "common" in r["grant"]["pools"]
+                and r["grant"]["day"] == day
+                and r["grant"]["version"] == version
+                and (not r["sealed"] or not r["acked"])
+                for r in self.data["leases"].values()
+            )
+            if has_live_common:
+                return
+            common_exhausted = any(
+                k[0] == day and k[2] == version and "common" in str(msg)
+                for k, msg in self.server_exhausted.items()
+            )
+            if common_exhausted and server_remaining != 0:
+                return
+            if server_remaining is None:
+                self.remaining = None
+            else:
+                unreported = max(0, self.data["daily_consumed"].get(day, 0) - max(0, int(local_at_fetch or 0)))
+                self.remaining = max(0, int(server_remaining) - unreported + self.credit)
+            if not common_exhausted and (self.remaining is None or self.remaining > 0):
+                self.funding_checked = {
+                    ctx for ctx in self.funding_checked
+                    if not (ctx[0] == day and ctx[2] == version and ctx not in self.server_exhausted)
+                }
+                self.prefetch_capped = None
+
+    def seal_active_online(self):
+        with self.guard:
+            self.end_segment()
+            paid = self.data["leases"].get(self.credit_key)
+            for row in self.data["leases"].values():
+                if row["grant"]["mode"] == "online" and not row["sealed"]:
+                    self.seal(row)
+            if paid and paid["sealed"] and not self.studying:
+                self.credit = 0
+            if self.context:
+                self._refresh_remaining(self.context[0], self.context[2])
+            self.active = False
+            self.save()
+
     def usable(self, row, stamp, day, pools, version):
         p = row["grant"]
         return (not row["sealed"] and p["day"] == day and p["version"] == version
@@ -127,7 +214,7 @@ class Counter:
                 and row["consumed"] < p["seconds"])
 
     def step(self, *, mono, stamp, policy, credentials, sample, locked=False, pause_until=0,
-             override_until=0, wall=None):
+             override_until=0, wall=None, online=True):
         """Called at 10 Hz independently of networking. Prepay at most one second.
 
         The residual prepaid fraction survives ordinary idle/app transitions in memory;
@@ -143,22 +230,69 @@ class Counter:
                     awake_elapsed = max(0, sample["awake_mono"]-self.awake_last)
                 self.awake_last = sample["awake_mono"]
             notices = []
-            if delta < 0 or delta > 2:
+            has_gap = delta < 0 or delta > 2
+            if has_gap:
                 self.ready = False
                 self.alert("elapsed_gap", stamp or 0)
-            valid = (stamp is not None and policy is not None and credentials is not None and sample is not None and self.ready)
-            if valid and wall is not None and abs(wall-stamp) > 120:
+            invalid = (stamp is None or policy is None or credentials is None or not self.ready)
+            if not invalid and sample is not None and wall is not None and abs(wall-stamp) > 120:
                 self.alert("clock_tamper", stamp)
-            if not valid:
+            if invalid:
                 self.end_segment()
                 for row in self.data["leases"].values():
                     if row["grant"]["mode"] == "online":
-                        self.seal_unspent(row, stamp)
+                        self.seal(row)
                 self.active, self.reason, self.context = False, None, None
                 self.studying = False
-                return {"reason": None, "notices": [], "time_uncertain": not self.ready}
+                return {"reason": None, "notices": [], "time_uncertain": not self.ready,
+                        "elapsed_gap": has_gap,
+                        "local_consumed": dict(self.data.get("daily_consumed", {}))}
             local = datetime.fromtimestamp(stamp, ZoneInfo(policy["timezone"]))
             day = local.date().isoformat()
+            slot = local.hour * 2 + local.minute // 30
+            paused = stamp < max(pause_until, override_until)
+            scheduled = policy["schedule"]["days"][local.weekday()][slot]
+            if self.context and (self.context[0], self.context[2]) != (day, policy["version"]):
+                self.credit = 0
+                self.credit_key = None
+                self.remaining = None
+                self.group_credit.clear()
+                self.group_keys.clear()
+            for row in self.data["leases"].values():
+                p = row["grant"]
+                if not row["sealed"] and (p["expires_at"] <= stamp or p["version"] != policy["version"]):
+                    self.seal(row)
+            paid = self.data["leases"].get(self.credit_key)
+            if paid and (paid["grant"]["expires_at"] <= stamp or paid["grant"]["version"] != policy["version"]):
+                self.credit = 0
+            if sample is None:
+                self.end_segment()
+                prior_group = (self.context[1] if self.context
+                               and (self.context[0], self.context[2]) == (day, policy["version"]) else None)
+                pools = lease_pools(policy, prior_group)
+                studying = STUDY_POOL in pools
+                context = (day, prior_group, policy["version"])
+                self.context = context
+                self.studying = studying
+                self.eligible = False
+                if locked or paused:
+                    for row in self.data["leases"].values():
+                        p = row["grant"]
+                        if p["mode"] == "online" and not row["sealed"] and STUDY_POOL not in p["pools"]:
+                            self.seal(row)
+                    if paid and paid["sealed"]:
+                        self.credit = 0
+                self._refresh_remaining(day, policy["version"])
+                reason = None if paused else ("schedule" if not scheduled else None)
+                if reason is None and locked and not paused and scheduled and not studying:
+                    if self.remaining == 0 or (context in self.funding_checked and self.credit <= 1e-7
+                                               and not self._has_usable_common(stamp, day, policy["version"])):
+                        reason = "quota"
+                self.active, self.reason = False, reason
+                return {"reason": reason, "notices": [], "remaining": self.remaining,
+                        "group": prior_group, "time_uncertain": False, "elapsed_gap": False, "waiting_budget": False,
+                        "local_consumed": dict(self.data.get("daily_consumed", {})),
+                        "next_check": 0.1}
             groups = {r["group_id"] for r in policy["group_budgets"]}
             group = app_group(policy["application_rules"], sample["app"], sample.get("sha256"))
             group = group if group in groups else None
@@ -171,11 +305,9 @@ class Counter:
             studying = STUDY_POOL in pools
             group_pool = pools[-1] if group else None
             context = (day, group, policy["version"])
-            slot = local.hour * 2 + local.minute // 30
-            paused = stamp < max(pause_until, override_until)
-            scheduled = policy["schedule"]["days"][local.weekday()][slot]
             study_closed = scheduled and studying and not study_slot_open(policy, local.weekday(), slot)
             current_active = not locked and not paused and scheduled and not study_closed and sample["idle_sec"] < 300
+            self.eligible = current_active
             observed = min(max(0, delta), awake_elapsed) if self.active else 0
             if sample["idle_sec"] >= 300:
                 observed = min(observed, max(0, 300-(sample["idle_sec"]-delta)))
@@ -200,25 +332,13 @@ class Counter:
                 self.data["eye_seconds"] += elapsed
             if self.segment and (not current_active or self.context != context or self.segment[2] != sample["app"]):
                 self.end_segment()
-            if self.context and (self.context[0], self.context[2]) != (day, policy["version"]):
-                self.credit = 0
-                self.credit_key = None
-                self.remaining = None
-                self.group_credit.clear()
-                self.group_keys.clear()
             self.context = context
             self.studying = studying
             for row in self.data["leases"].values():
                 p = row["grant"]
-                if not row["sealed"] and (p["expires_at"] <= stamp or p["version"] != policy["version"] or
-                    (p["mode"] == "online" and not studying and p["pools"] != pools and STUDY_POOL not in p["pools"])):
-                    if p["version"] == policy["version"]:
-                        self.seal_unspent(row, stamp)
-                    else:
-                        self.seal(row)
-            paid = self.data["leases"].get(self.credit_key)
-            if paid and (paid["grant"]["expires_at"] <= stamp or paid["grant"]["version"] != policy["version"]):
-                self.credit = 0
+                if (not row["sealed"] and p["mode"] == "online" and not studying
+                        and p["pools"] != pools and STUDY_POOL not in p["pools"]):
+                    self.seal(row)
             reason = None if paused else "schedule" if not scheduled else None
             if not paused and study_closed:
                 reason = "study_schedule"
@@ -244,7 +364,6 @@ class Counter:
                 if reason is None:
                     if need_common:
                         row = candidates[0]
-                        self.reseal_wait = None  # a fresh grant is being spent again
                         row["consumed"] += 1
                         self.data["daily_consumed"][day] = self.data["daily_consumed"].get(day, 0)+1
                         self.credit_key = row["grant"]["id"]
@@ -275,11 +394,14 @@ class Counter:
                     self.data["eye_seconds"] += paid_tail
                 # Display the latest server total adjusted for this lease's local use.
                 row = self.data["leases"].get(self.credit_key)
-                if row:
+                if row and not row["sealed"]:
                     p = row["grant"]
                     total = p["remaining"]["common"]
                     unreported = max(0, self.data["daily_consumed"].get(day, 0)-p.get("device_consumed", 0))
                     self.remaining = None if total is None else max(0, total-unreported+self.credit)
+                else:
+                    self._refresh_remaining(day, policy["version"])
+                    row = row or self.data["leases"].get(self.credit_key)
                 if row and not studying:
                     grace = policy["warnings"]["grace_duration_sec"] if policy["warnings"]["grace_mode"] == "after_quota" else 0
                     nominal = None if self.remaining is None else max(0, self.remaining-grace)
@@ -298,24 +420,48 @@ class Counter:
                     self.data["eye_seconds"] = max(0, self.data["eye_seconds"] - 1200)
                     self.save()
                     notices.append(("eye", 20))
-            waiting_budget = (reason in ("quota", "group") and context not in self.funding_checked
-                              and (studying or not self.data["leases"]))
-            if studying and waiting_budget:
-                if self.study_wait[0] != context:
-                    self.study_wait = (context, mono + 3)
-                waiting_budget = mono < self.study_wait[1]
-                if not waiting_budget:
-                    self.funding_checked.add(context)
-            # During initial enrollment, allow the first lease request to finish
-            # before declaring an empty wallet exhausted. No retroactive usage.
-            if reason in ("quota", "group") and current_active and self.reseal_wait is not None and not waiting_budget:
-                if not self.reseal_wait:
-                    self.reseal_wait = mono + 6
-                waiting_budget = mono < self.reseal_wait
-                if not waiting_budget:
-                    self.reseal_wait = None
+            waiting_budget = False
+            any_common_exhausted = (not studying) and any(
+                k[0] == day and k[2] == policy["version"] and "common" in str(msg)
+                for k, msg in self.server_exhausted.items()
+            )
+            if reason in ("quota", "group") and context not in self.funding_checked:
+                has_offline = any(
+                    r["grant"]["mode"] == "offline" and r["grant"]["day"] == day
+                    and r["grant"]["version"] == policy["version"]
+                    and (STUDY_POOL in r["grant"]["pools"]) == studying
+                    for r in self.data["leases"].values()
+                )
+                upcoming_online = any(
+                    not r["sealed"] and r["grant"]["mode"] == "online"
+                    and r["grant"]["day"] == day and r["grant"]["version"] == policy["version"]
+                    and r["grant"]["pools"] == pools and r["consumed"] < r["grant"]["seconds"]
+                    and stamp < r["grant"]["valid_from"] <= stamp + 3
+                    for r in self.data["leases"].values()
+                )
+                pool_has_budget = True if studying else (self.remaining is None or self.remaining > 0)
+                online_budget_possible = (
+                    online and not has_offline and pool_has_budget
+                    and not any_common_exhausted
+                    and (context not in self.server_exhausted or upcoming_online)
+                )
+                waiting_budget = upcoming_online or online_budget_possible
+                if waiting_budget:
+                    if upcoming_online:
+                        self.study_wait = (context, max(self.study_wait[1] if self.study_wait[0] == context else 0, mono + 1.0))
+                    elif self.study_wait[0] != context:
+                        self.study_wait = (context, mono + 3)
+                    waiting_budget = mono < self.study_wait[1]
+                    if not waiting_budget:
+                        self.funding_checked.add(context)
             if waiting_budget:
                 reason = None
+            elif reason is None and self.study_wait[0] == context:
+                self.study_wait = (None, 0)
+            if reason == "quota" and not waiting_budget and any_common_exhausted:
+                self.remaining = 0
+            # During initial enrollment, allow the first lease request to finish
+            # before declaring an empty wallet exhausted. No retroactive usage.
             self.active = current_active and reason is None and not waiting_budget
             self.reason = reason
             if not self.active:
@@ -323,10 +469,14 @@ class Counter:
                 if not current_active:
                     for row in self.data["leases"].values():
                         if row["grant"]["mode"] == "online" and STUDY_POOL not in row["grant"]["pools"]:
-                            self.seal_unspent(row, stamp)
+                            self.seal(row)
+                    if paid and paid["sealed"] and not studying:
+                        self.credit = 0
+                    self._refresh_remaining(day, policy["version"])
             return {"reason": reason, "notices": notices, "remaining": self.remaining,
-                    "group": group, "time_uncertain": False,
+                    "group": group, "time_uncertain": False, "elapsed_gap": False,
                     "waiting_budget": waiting_budget,
+                    "local_consumed": dict(self.data.get("daily_consumed", {})),
                     "next_check": min([0.1] + ([self.credit] if not studying and self.credit > 1e-7 else []) +
                                       ([self.group_credit[group]] if group and self.group_credit.get(group, 0) > 1e-7 else []))}
 
@@ -431,16 +581,44 @@ class Counter:
 
     def renew(self, api, credentials, keys, stamp, policy):
         with self.guard:
-            if not self.ready or self.context is None:
+            if not self.ready or self.context is None or not self.eligible:
                 return
             day, group, version = self.context
-            if version != policy["version"]:
+            current_day = datetime.fromtimestamp(stamp, ZoneInfo(policy["timezone"])).date().isoformat()
+            if day != current_day:
                 return
+            if version != policy["version"]:
+                version = policy["version"]
+                if group is not None and group not in {r["group_id"] for r in policy["group_budgets"]}:
+                    group = None
+                self.context = (day, group, version)
             pools = lease_pools(policy, group)
-            balance = sum(r["grant"]["seconds"]-r["consumed"] for r in self.data["leases"].values()
-                          if self.usable(r, stamp, day, pools, version) and r["grant"]["mode"] == "online")
+            studying = STUDY_POOL in pools
+            has_offline = any(
+                r["grant"]["mode"] == "offline" and self.usable(r, stamp, day, pools, version)
+                for r in self.data["leases"].values()
+            )
+            if has_offline:
+                return
+            if (day, group, version) in self.server_exhausted:
+                return
+            if not studying and any(
+                k[0] == day and k[2] == version and "common" in str(msg)
+                for k, msg in self.server_exhausted.items()
+            ):
+                return
+            usable_online = [
+                r for r in self.data["leases"].values()
+                if self.usable(r, stamp, day, pools, version) and r["grant"]["mode"] == "online"
+            ]
+            balance = sum(r["grant"]["seconds"] - r["consumed"] for r in usable_online)
             if balance > 5:
                 return
+            usable_ids = frozenset(r["grant"]["id"] for r in usable_online)
+            if usable_ids and self.prefetch_capped == (day, version, tuple(pools), usable_ids):
+                return
+            if not usable_ids:
+                self.prefetch_capped = None
             body = self.data.get("request")
             if body is None:
                 body = {"operation_id": str(uuid4()), "day": day, "version": version,
@@ -453,15 +631,20 @@ class Counter:
             from .transport import HTTPError
             if isinstance(exc, HTTPError) and exc.status == 409:
                 with self.guard:
-                    self.funding_checked.add((day, group, version))
-                    self.reseal_wait = None  # the server confirmed there is nothing left to grant
                     self.data["request"] = None
+                    if usable_ids and exc.detail.get("code") in ("quota_exhausted", "reconcile_first"):
+                        self.prefetch_capped = (day, version, tuple(pools), usable_ids)
+                        self.save()
+                        return
+                    self.funding_checked.add((day, group, version))
                     # Only a server-confirmed group exhaustion can block an app.
-                    if (exc.detail.get("code") == "quota_exhausted" and
-                            "common" not in exc.detail.get("message_vi", "") and
-                            ("group:" in exc.detail.get("message_vi", "") or
-                             exc.detail.get("message_vi") == STUDY_POOL)):
-                        self.data["exhausted_group"] = group
+                    if exc.detail.get("code") == "quota_exhausted":
+                        exhausted_msg = exc.detail.get("message_vi", "")
+                        self.server_exhausted[(day, group, version)] = exhausted_msg
+                        if "common" in exhausted_msg and self.context and (self.context[0], self.context[2]) == (day, version):
+                            self.remaining = 0
+                        elif ("group:" in exhausted_msg or exhausted_msg == STUDY_POOL) and "common" not in exhausted_msg:
+                            self.data["exhausted_group"] = group
                     self.save()
                 return
             with self.guard:
@@ -469,7 +652,11 @@ class Counter:
             raise
         self.accept(env, credentials, keys)
         with self.guard:
-            self.funding_checked.add((day, group, version))
+            self.funding_checked.discard((day, group, version))
+            self.server_exhausted.pop((day, group, version), None)
+            self.prefetch_capped = None
             self.data["request"] = None
             self.data["exhausted_group"] = None
+            if self.context and (self.context[0], self.context[2]) == (day, version):
+                self._refresh_remaining(day, version)
             self.save()
