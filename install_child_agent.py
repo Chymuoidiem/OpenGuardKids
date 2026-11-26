@@ -5,6 +5,7 @@ import argparse
 import base64
 import ctypes
 from dataclasses import dataclass
+import errno
 import hashlib
 import hmac
 import http.client
@@ -12,14 +13,18 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import socket
 import ssl
 import struct
 import subprocess
 import sys
+import tempfile
 from threading import Thread
+import time
 from urllib.parse import urlsplit
+import zipfile
 
 ROOT = Path(__file__).resolve().parent
 SCRIPTS_DIR = ROOT / "scripts"
@@ -36,19 +41,140 @@ PEM_CERT_RE = re.compile(
     rb"-----BEGIN CERTIFICATE-----\s+([A-Za-z0-9+/=\r\n]+?)\s+-----END CERTIFICATE-----"
 )
 
+DEFAULT_CHILD_ZIP_NAME = "OpenGuardKids-ChildPC.zip"
 BUNDLE_ROOT_FILES = (
     "pyproject.toml",
     "uv.lock",
     "agent_bootstrap.py",
     "install_child_agent.py",
-    "install_child_agent.bat",
+    "start_openguardkids.py",
 )
 BUNDLE_SCRIPTS = (
     "Install-WindowsAgent.ps1",
     "Test-WindowsAgentVm.ps1",
     "Set-F2LabNetwork.ps1",
 )
-FORBIDDEN_BUNDLE_NAMES = frozenset({"lab.key", "demo-master.key", "demo.sqlite3"})
+FORBIDDEN_BUNDLE_NAMES = frozenset({
+    "lab.key",
+    "lan.key",
+    "demo-master.key",
+    "lan-master.key",
+    "demo.sqlite3",
+    "lan.sqlite3",
+})
+
+
+def _build_bat_launcher(
+    *,
+    title: str,
+    banner: str,
+    script_name: str,
+    extra_args: str = "",
+    missing_python_hint: str,
+) -> str:
+    """Build a standalone Windows .bat launcher that discovers Python 3.11+ or uv."""
+    arg_suffix = f" {extra_args.strip()}" if extra_args.strip() else ""
+    return f"""@echo off
+title {title}
+setlocal EnableExtensions
+set "PYTHONUTF8=1"
+cd /d "%~dp0"
+
+echo ========================================================
+echo {banner}
+echo ========================================================
+
+if not exist "{script_name}" goto :NO_SCRIPT
+
+if not exist ".venv\\Scripts\\python.exe" goto :CHECK_PF
+".venv\\Scripts\\python.exe" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
+if errorlevel 1 goto :CHECK_PF
+".venv\\Scripts\\python.exe" "{script_name}"{arg_suffix} %*
+goto :CHECK_ERR
+
+:CHECK_PF
+set "PF_PY="
+for /f "delims=" %%D in ('dir /b /ad /o-n "%ProgramFiles%\\Python3*" 2^>nul') do call :TRY_PF "%ProgramFiles%\\%%D\\python.exe"
+if defined PF_PY goto :USE_PF_PY
+if not defined ProgramW6432 goto :CHECK_PYTHON
+for /f "delims=" %%D in ('dir /b /ad /o-n "%ProgramW6432%\\Python3*" 2^>nul') do call :TRY_PF "%ProgramW6432%\\%%D\\python.exe"
+if defined PF_PY goto :USE_PF_PY
+goto :CHECK_PYTHON
+
+:TRY_PF
+if defined PF_PY exit /b 0
+if not exist "%~1" exit /b 0
+"%~1" -I -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
+if not errorlevel 1 set "PF_PY=%~1"
+exit /b 0
+
+:USE_PF_PY
+"%PF_PY%" "{script_name}"{arg_suffix} %*
+goto :CHECK_ERR
+
+:CHECK_PYTHON
+where python >nul 2>nul
+if errorlevel 1 goto :CHECK_PY_LAUNCHER
+python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
+if errorlevel 1 goto :CHECK_PY_LAUNCHER
+python "{script_name}"{arg_suffix} %*
+goto :CHECK_ERR
+
+:CHECK_PY_LAUNCHER
+where py >nul 2>nul
+if errorlevel 1 goto :CHECK_UV
+py -3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
+if errorlevel 1 goto :CHECK_UV
+py -3 "{script_name}"{arg_suffix} %*
+goto :CHECK_ERR
+
+:CHECK_UV
+where uv >nul 2>nul
+if not errorlevel 1 goto :USE_UV
+if exist "%USERPROFILE%\\.local\\bin\\uv.exe" goto :USE_LOCAL_UV
+goto :NO_PYTHON
+
+:USE_UV
+uv run --no-project python "{script_name}"{arg_suffix} %*
+goto :CHECK_ERR
+
+:USE_LOCAL_UV
+"%USERPROFILE%\\.local\\bin\\uv.exe" run --no-project python "{script_name}"{arg_suffix} %*
+goto :CHECK_ERR
+
+:NO_PYTHON
+echo [LOI] Khong tim thay Python 3.11+ tren may nay.
+echo {missing_python_hint}
+pause
+exit /b 1
+
+:NO_SCRIPT
+echo [LOI] Khong tim thay file {script_name} trong thu muc hien tai.
+pause
+exit /b 1
+
+:CHECK_ERR
+if not errorlevel 1 exit /b 0
+echo.
+echo [LOI] Chuong trinh ket thuc voi loi (%ERRORLEVEL%).
+pause
+exit /b %ERRORLEVEL%
+"""
+
+
+CHAY_MAY_CON_BAT = _build_bat_launcher(
+    title="OpenGuard Kids - May Con",
+    banner="      OPENGUARD KIDS - GHEP DOI VA CHAY MAY CON",
+    script_name="start_openguardkids.py",
+    extra_args="--panel lan-child",
+    missing_python_hint="Hay cai Python 3.11+ (kem Tcl/Tk) hoac uv roi chay lai.",
+)
+CHILD_LAUNCHER_BAT = _build_bat_launcher(
+    title="OpenGuard Kids - Child PC Installer",
+    banner="    OPENGUARD KIDS - CAI DAT TREN MAY CUA TRE",
+    script_name="install_child_agent.py",
+    missing_python_hint='Hay cai Python 3.11+ x64 (chon "Install Python for all users" vao Program Files, kem Tcl/Tk).',
+)
 
 
 @dataclass(frozen=True)
@@ -340,15 +466,44 @@ def _powershell_exe() -> str:
     return str(candidate) if candidate.is_file() else "powershell.exe"
 
 
+def _clean_ps_lines(text: str) -> list[str]:
+    """Loại bỏ dòng rỗng và khối tiến trình XML (#< CLIXML / <Objs>...</Objs>) từ PowerShell."""
+    if not text:
+        return []
+    clean: list[str] = []
+    in_xml = False
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#< CLIXML"):
+            continue
+        if stripped.startswith("<Objs"):
+            if "</Objs>" not in stripped:
+                in_xml = True
+            continue
+        if in_xml:
+            if "</Objs>" in stripped:
+                in_xml = False
+            continue
+        if stripped.startswith("</Objs"):
+            continue
+        clean.append(stripped)
+    return clean
+
+
 def run_ps_encoded(
     script: str,
     *,
     cwd: Path = ROOT,
     timeout: int | None = None,
+    stdout_only: bool = False,
 ) -> tuple[int, str]:
     """Chạy PowerShell không tương tác với -EncodedCommand và trả về (exit_code, output)."""
     ps = _powershell_exe()
-    full_script = f"$ErrorActionPreference = 'Stop'; Set-Location -LiteralPath {quote_ps_literal(cwd)}; {script}"
+    full_script = (
+        "$ProgressPreference = 'SilentlyContinue'; "
+        "[Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = [System.Text.Encoding]::UTF8; "
+        f"$ErrorActionPreference = 'Stop'; Set-Location -LiteralPath {quote_ps_literal(cwd)}; {script}"
+    )
     cmd = [ps, "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encode_ps_command(full_script)]
     completed = subprocess.run(
         cmd,
@@ -359,7 +514,9 @@ def run_ps_encoded(
         errors="replace",
         timeout=timeout,
     )
-    combined = "\n".join(part.strip() for part in (completed.stdout, completed.stderr) if part and part.strip())
+    parts = (completed.stdout,) if stdout_only else (completed.stdout, completed.stderr)
+    cleaned_parts = ["\n".join(_clean_ps_lines(part)) for part in parts if part and part.strip()]
+    combined = "\n".join(item for item in cleaned_parts if item)
     return completed.returncode, combined
 
 
@@ -507,10 +664,10 @@ def list_standard_user_accounts() -> list[str]:
         "!$_.SID.Value.EndsWith('-503') -and !$_.SID.Value.EndsWith('-504') -and "
         "($admins -notcontains $_.SID.Value) } | Select-Object -ExpandProperty Name"
     )
-    code, out = run_ps_encoded(ps_script, timeout=10)
+    code, out = run_ps_encoded(ps_script, timeout=10, stdout_only=True)
     if code != 0 or not out:
         return []
-    return [line.strip() for line in out.splitlines() if line.strip()]
+    return _clean_ps_lines(out)
 
 
 def list_active_network_adapters() -> list[str]:
@@ -520,10 +677,11 @@ def list_active_network_adapters() -> list[str]:
     code, out = run_ps_encoded(
         "Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | Select-Object -ExpandProperty Name",
         timeout=10,
+        stdout_only=True,
     )
     if code != 0 or not out:
         return []
-    return [line.strip() for line in out.splitlines() if line.strip()]
+    return _clean_ps_lines(out)
 
 
 def inspect_agent_status() -> dict:
@@ -547,12 +705,15 @@ def inspect_agent_status() -> dict:
             f"$s = Get-CimInstance Win32_Service -Filter \"Name='{SERVICE_NAME}'\" -ErrorAction SilentlyContinue; "
             "if ($s) { \"$($s.State)|$($s.StartName)|$($s.ProcessId)\" }",
             timeout=10,
+            stdout_only=True,
         )
         if code == 0 and out:
-            parts = out.splitlines()[-1].split("|")
-            if len(parts) >= 2:
-                service_state = parts[0]
-                service_account = parts[1]
+            clean_lines = _clean_ps_lines(out)
+            if clean_lines:
+                parts = clean_lines[-1].split("|")
+                if len(parts) >= 2:
+                    service_state = parts[0]
+                    service_account = parts[1]
     return {
         "install_dir": str(install_dir),
         "install_exists": install_exists,
@@ -584,16 +745,86 @@ def detect_local_defaults(root: Path = ROOT) -> dict:
                 if ca_candidate.is_file():
                     defaults["ca_pem"] = str(ca_candidate)
 
-    if not defaults["ca_pem"] and (root / "lab-ca.pem").is_file():
-        defaults["ca_pem"] = str(root / "lab-ca.pem")
-    if (root / "lab-cert.pem").is_file():
-        defaults["cert_pem"] = str(root / "lab-cert.pem")
-        if not defaults["pins"]:
-            try:
-                defaults["pins"] = [spki_pin_from_cert_file(root / "lab-cert.pem")]
-            except ValueError:
-                pass
+    for ca_cand in (root / "lab-ca.pem", root / "data" / "lab-ca.pem"):
+        if not defaults["ca_pem"] and ca_cand.is_file():
+            defaults["ca_pem"] = str(ca_cand)
+            break
+    for cert_cand in (root / "lab-cert.pem", root / "data" / "lab-cert.pem"):
+        if cert_cand.is_file():
+            defaults["cert_pem"] = str(cert_cand)
+            if not defaults["pins"]:
+                try:
+                    defaults["pins"] = [spki_pin_from_cert_file(cert_cand)]
+                except ValueError:
+                    pass
+            break
     return defaults
+
+
+def _fast_create_connection(address: tuple[str, int], timeout: float = 5.0) -> socket.socket:
+    """Fast Happy-Eyeballs TCP connect (avoids 2s Windows localhost ::1 fallback delay)."""
+    host, port = address
+    addrs = socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM)
+    if not addrs:
+        raise OSError("getaddrinfo returns an empty list")
+    if len(addrs) == 1:
+        return socket.create_connection(address, timeout=timeout)
+    deadline = time.monotonic() + max(0.05, float(timeout))
+    in_flight: list[socket.socket] = []
+    idx = 0
+    last_err: OSError | None = None
+    next_start = 0.0
+    try:
+        while idx < len(addrs) or in_flight:
+            now = time.monotonic()
+            if idx < len(addrs) and (not in_flight or now >= next_start):
+                af, socktype, proto, _, sa = addrs[idx]
+                idx += 1
+                next_start = now + 0.05
+                sock = socket.socket(af, socktype, proto)
+                sock.setblocking(False)
+                err = sock.connect_ex(sa)
+                if err == 0:
+                    sock.setblocking(True)
+                    sock.settimeout(timeout)
+                    return sock
+                if err in (errno.EINPROGRESS, errno.EALREADY, errno.EWOULDBLOCK, 10035, 10036):
+                    in_flight.append(sock)
+                else:
+                    last_err = OSError(err, os.strerror(err) if hasattr(os, "strerror") else "connect failed")
+                    sock.close()
+                continue
+            if not in_flight:
+                break
+            rem = deadline - now
+            if rem <= 0:
+                last_err = TimeoutError("timed out")
+                break
+            wait = min(rem, max(0.001, next_start - now) if idx < len(addrs) else 1.0)
+            _, writable, exceptional = select.select([], in_flight, in_flight, wait)
+            ready: list[socket.socket] = []
+            for s in writable + exceptional:
+                if s not in ready:
+                    ready.append(s)
+            for s in ready:
+                if s in in_flight:
+                    in_flight.remove(s)
+                so_err = s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+                if so_err == 0:
+                    s.setblocking(True)
+                    s.settimeout(timeout)
+                    return s
+                last_err = OSError(so_err, os.strerror(so_err) if hasattr(os, "strerror") else "connect failed")
+                s.close()
+        if last_err is not None:
+            raise last_err
+        raise OSError("failed to connect")
+    finally:
+        for s in in_flight:
+            try:
+                s.close()
+            except OSError:
+                pass
 
 
 def check_server_connection(origin: str, pins: list[str] | tuple[str, ...], ca_pem: Path | None = None) -> dict:
@@ -614,7 +845,7 @@ def check_server_connection(origin: str, pins: list[str] | tuple[str, ...], ca_p
 
     conn = http.client.HTTPSConnection(host, port, timeout=5, context=ctx)
     try:
-        raw_sock = socket.create_connection((host, port), timeout=5)
+        raw_sock = _fast_create_connection((host, port), timeout=5)
         try:
             tls_sock = ctx.wrap_socket(raw_sock, server_hostname=host)
         except BaseException:
@@ -675,6 +906,8 @@ def export_child_bundle(
     cert_pem: Path | None = None,
     source_root: Path = ROOT,
     overwrite: bool = False,
+    launcher_filename: str = "install_child_agent.bat",
+    launcher_content: str | None = None,
 ) -> dict:
     """Tạo thư mục cài đặt sạch để chép sang máy trẻ (không bao gồm khóa bí mật hay SQLite server)."""
     dest = Path(dest_dir)
@@ -712,6 +945,10 @@ def export_child_bundle(
         shutil.copy2(src, dest / filename)
         copied_files += 1
 
+    bat_body = CHILD_LAUNCHER_BAT if launcher_content is None else launcher_content
+    (dest / launcher_filename).write_text(bat_body, encoding="utf-8", newline="\r\n")
+    copied_files += 1
+
     copied_files += _copy_filtered_tree(source_root / "agent", dest / "agent", ("domain_catalog.csv",))
     ext_src = source_root / "agent" / "study_extension"
     ext_dst = dest / "agent" / "study_extension"
@@ -737,6 +974,65 @@ def export_child_bundle(
     return {"destination": str(dest), "files": copied_files, "origin": valid_origin, "pins": computed_pins}
 
 
+def export_child_zip(
+    zip_path: Path = ROOT / DEFAULT_CHILD_ZIP_NAME,
+    *,
+    origin: str = "",
+    pins: list[str] | tuple[str, ...] = (),
+    ca_pem: Path | None = None,
+    cert_pem: Path | None = None,
+    source_root: Path = ROOT,
+    overwrite: bool = True,
+) -> dict:
+    """Đóng gói sạch toàn bộ bộ chạy/cài đặt Máy Con thành 1 tệp .zip duy nhất."""
+    target = Path(zip_path)
+    if target.exists() and not overwrite:
+        raise ValueError(f"Tệp .zip đã tồn tại: {target}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    archived: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="ogk_child_zip_") as tmp_dir:
+        stage_dir = Path(tmp_dir) / "stage"
+        bundle_info = export_child_bundle(
+            stage_dir,
+            origin=origin,
+            pins=pins,
+            ca_pem=ca_pem,
+            cert_pem=cert_pem,
+            source_root=source_root,
+            overwrite=True,
+            launcher_filename="Chay_May_Con.bat",
+            launcher_content=CHAY_MAY_CON_BAT,
+        )
+        tmp_zip = target.with_suffix(".zip.tmp")
+        with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for item in sorted(stage_dir.rglob("*")):
+                if not item.is_file():
+                    continue
+                rel = item.relative_to(stage_dir).as_posix()
+                if item.name.lower() in FORBIDDEN_BUNDLE_NAMES or item.suffix.lower() in {
+                    ".key",
+                    ".sqlite3",
+                    ".sqlite3-shm",
+                    ".sqlite3-wal",
+                    ".db",
+                    ".pyc",
+                }:
+                    raise ValueError(f"Phát hiện tệp cấm trong gói xuất: {rel}")
+                zf.write(item, arcname=rel)
+                archived.append(rel)
+        tmp_zip.replace(target)
+
+    return {
+        "zip_path": str(target),
+        "files": len(archived),
+        "size_bytes": target.stat().st_size,
+        "origin": bundle_info["origin"],
+        "pins": bundle_info["pins"],
+        "entries": archived,
+    }
+
+
 def pairing_instructions(child_account: str = "<tai_khoan_tre>") -> str:
     return (
         "Các bước tiếp theo trên máy của trẻ để ghép đôi:\n"
@@ -754,7 +1050,7 @@ def study_extension_path() -> Path:
 
 
 # ---------------------------------------------------------------------------
-# Giao diện đồ họa Tkinter (mặc định khi nhấp đúp install_child_agent.bat)
+# Giao diện đồ họa Tkinter: Tối giản, tự điền ngầm, tối đa 3 nút chính
 # ---------------------------------------------------------------------------
 
 def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
@@ -763,38 +1059,25 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
 
     CANVAS, SURFACE, INK, MUTED = "#f8f9fc", "#ffffff", "#293042", "#5f687a"
     HEADER, LAVENDER, WARN_BG, OK_BG = "#3c344f", "#eceaf5", "#fff3dc", "#e8f6ee"
+    OK_FG, WARN_FG = "#116329", "#8a3c00"
 
     root = tk.Tk()
     root.title("OpenGuard Kids – Trình Cài Đặt Máy Trẻ")
-    root.geometry("820x780")
-    root.minsize(680, 620)
+    root.geometry("640x430")
+    root.minsize(580, 400)
     root.configure(background=CANVAS)
 
     style = ttk.Style(root)
-    style.configure("Primary.TButton", font=("Segoe UI", 10, "bold"), padding=(12, 7))
-    style.configure("Action.TButton", font=("Segoe UI", 10), padding=(10, 6))
+    style.configure("Primary.TButton", font=("Segoe UI", 10, "bold"), padding=(14, 8))
+    style.configure("Action.TButton", font=("Segoe UI", 10), padding=(10, 7))
+    style.configure("Compact.TButton", font=("Segoe UI", 9), padding=(8, 4))
 
-    # Scrollable container so all controls remain accessible on smaller screens
-    outer = tk.Frame(root, bg=CANVAS)
-    outer.pack(fill="both", expand=True)
-    canvas = tk.Canvas(outer, bg=CANVAS, highlightthickness=0)
-    vscroll = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
-    canvas.configure(yscrollcommand=vscroll.set)
-    vscroll.pack(side="right", fill="y")
-    canvas.pack(side="left", fill="both", expand=True)
-    body = tk.Frame(canvas, bg=CANVAS)
-    win_id = canvas.create_window(0, 0, window=body, anchor="nw")
-    canvas.bind("<Configure>", lambda e: canvas.itemconfigure(win_id, width=e.width))
-    body.bind("<Configure>", lambda _: canvas.configure(scrollregion=canvas.bbox("all")))
-    root.bind("<MouseWheel>", lambda e: canvas.yview_scroll(-(e.delta // 120), "units"))
-
-    # Header
-    hdr = tk.Frame(body, bg=HEADER, padx=16, pady=12)
-    hdr.pack(fill="x", padx=12, pady=(12, 6))
+    hdr = tk.Frame(root, bg=HEADER, padx=14, pady=8)
+    hdr.pack(fill="x", padx=12, pady=(8, 4))
     tk.Label(hdr, text="OpenGuard Kids – Cài Đặt Trên Máy Của Trẻ", bg=HEADER, fg=SURFACE,
-             font=("Segoe UI", 15, "bold"), anchor="w").pack(fill="x")
-    tk.Label(hdr, text="Cài Windows Service minh bạch (LocalSystem), khay hệ thống (Standard User) và kiểm tra kết nối tới Server",
-             bg=HEADER, fg=LAVENDER, font=("Segoe UI", 10), anchor="w").pack(fill="x", pady=(2, 0))
+             font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x")
+    tk.Label(hdr, text="Tự kiểm tra môi trường, xác minh kết nối Máy Mẹ và cài Windows Service minh bạch",
+             bg=HEADER, fg=LAVENDER, font=("Segoe UI", 9), anchor="w").pack(fill="x", pady=(2, 0))
 
     defaults = detect_local_defaults(ROOT)
     initial_pins = getattr(initial_args, "pin", None) or defaults["pins"]
@@ -805,18 +1088,37 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
     child_var = tk.StringVar(value=getattr(initial_args, "child_account", None) or "")
     python_var = tk.StringVar(value=getattr(initial_args, "python_exe", None) or "")
     uv_var = tk.StringVar(value=getattr(initial_args, "uv_exe", None) or "")
-    admin_status_var = tk.StringVar()
-    svc_status_var = tk.StringVar()
-    env_warn_var = tk.StringVar()
 
-    # Status bar
+    ready_title_var = tk.StringVar(value="Đang kiểm tra môi trường trên máy...")
+    ready_detail_var = tk.StringVar()
+    svc_summary_var = tk.StringVar(value="Service: Đang kiểm tra...")
+    iface_var = tk.StringVar()
+    upstream_var = tk.StringVar(value="10.0.2.3")
+    manage_doh_var = tk.BooleanVar(value=True)
+
+    state: dict = {
+        "closing": False,
+        "log_visible": False,
+        "adv_win": None,
+        "py_paths": [],
+        "adapters": [],
+        "service_installed": False,
+    }
+
+    main_area = tk.Frame(root, bg=CANVAS)
+    main_area.pack(fill="both", expand=True, padx=12, pady=2)
+
+    # 1. Thanh kiểm tra sẵn sàng tự động
     admin_ok = is_admin()
-    status_box = tk.Frame(body, bg=OK_BG if admin_ok else WARN_BG, padx=14, pady=10, relief="groove", bd=1)
-    status_box.pack(fill="x", padx=12, pady=6)
-    status_top = tk.Frame(status_box, bg=status_box["bg"])
-    status_top.pack(fill="x")
-    tk.Label(status_top, textvariable=admin_status_var, bg=status_box["bg"], fg=INK,
-             font=("Segoe UI", 10, "bold"), anchor="w").pack(side="left", fill="x", expand=True)
+    ready_box = tk.Frame(main_area, bg=OK_BG, padx=12, pady=6, relief="groove", bd=1)
+    ready_box.pack(fill="x", pady=(2, 6))
+    ready_top = tk.Frame(ready_box, bg=OK_BG)
+    ready_top.pack(fill="x")
+    ready_lbl = tk.Label(ready_top, textvariable=ready_title_var, bg=OK_BG, fg=OK_FG,
+                         font=("Segoe UI", 10, "bold"), anchor="w")
+    ready_lbl.pack(side="left", fill="x", expand=True)
+    quick_fix_frame = tk.Frame(ready_top, bg=OK_BG)
+    quick_fix_frame.pack(side="right")
 
     def on_elevate():
         extra = ["--gui"]
@@ -831,122 +1133,89 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
         if pin2_var.get().strip():
             extra.extend(["--pin", pin2_var.get().strip()])
         if relaunch_as_admin(extra):
-            root.destroy()
+            on_close()
         else:
             messagebox.showerror("OpenGuard Kids", "Không thể yêu cầu quyền Administrator (UAC bị hủy hoặc lỗi hệ thống).", parent=root)
 
-    if not admin_ok and sys.platform == "win32":
-        ttk.Button(status_top, text="Mở lại với quyền Administrator", command=on_elevate).pack(side="right")
+    btn_fix_admin = ttk.Button(quick_fix_frame, text="Mở quyền Admin", style="Compact.TButton", command=on_elevate)
+    btn_fix_uv = ttk.Button(quick_fix_frame, text="Cài uv", style="Compact.TButton")
 
-    tk.Label(status_box, textvariable=svc_status_var, bg=status_box["bg"], fg=INK,
-             font=("Segoe UI", 10), anchor="w", justify="left").pack(fill="x", pady=(4, 0))
-    warn_lbl = tk.Label(status_box, textvariable=env_warn_var, bg=status_box["bg"], fg="#8a3c00",
-                        font=("Segoe UI", 10), anchor="w", justify="left", wraplength=760)
-    warn_lbl.pack(fill="x", pady=(2, 0))
+    ready_detail_lbl = tk.Label(ready_box, textvariable=ready_detail_var, bg=OK_BG, fg=WARN_FG,
+                                font=("Segoe UI", 9), anchor="w", justify="left", wraplength=580)
 
-    def card(title: str) -> tk.Frame:
-        frame = tk.LabelFrame(body, text=f" {title} ", bg=SURFACE, fg=HEADER,
-                              font=("Segoe UI", 10, "bold"), padx=14, pady=10)
-        frame.pack(fill="x", padx=12, pady=6)
-        frame.columnconfigure(1, weight=1)
-        return frame
+    # 2. Biểu mẫu chính tối giản (chỉ 2 trường + chú thích + CA dự phòng nếu thiếu)
+    form_card = tk.LabelFrame(main_area, text=" Thông tin kết nối & tài khoản Windows trên máy trẻ ", bg=SURFACE, fg=HEADER,
+                              font=("Segoe UI", 10, "bold"), padx=12, pady=5)
+    form_card.pack(fill="x", pady=(0, 5))
+    form_card.columnconfigure(1, weight=1)
 
-    # Section 1: Environment
-    env_card = card("1. Môi trường trên máy trẻ")
-    tk.Label(env_card, text="Python x64 (Program Files):", bg=SURFACE, fg=INK).grid(row=0, column=0, sticky="w", pady=4)
-    py_combo = ttk.Combobox(env_card, textvariable=python_var)
-    py_combo.grid(row=0, column=1, sticky="ew", padx=6, pady=4)
-    ttk.Button(env_card, text="Chọn...", command=lambda: _browse_file(python_var, [("Python", "python.exe")])).grid(row=0, column=2, pady=4)
+    tk.Label(form_card, text="Địa chỉ Máy Mẹ (HTTPS):", bg=SURFACE, fg=INK, font=("Segoe UI", 10)).grid(row=0, column=0, sticky="w", pady=2)
+    ttk.Entry(form_card, textvariable=origin_var, font=("Segoe UI", 10)).grid(row=0, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=2)
 
-    tk.Label(env_card, text="Đường dẫn uv.exe:", bg=SURFACE, fg=INK).grid(row=1, column=0, sticky="w", pady=4)
-    ttk.Entry(env_card, textvariable=uv_var).grid(row=1, column=1, sticky="ew", padx=6, pady=4)
-    uv_btns = tk.Frame(env_card, bg=SURFACE)
-    uv_btns.grid(row=1, column=2, pady=4)
-    ttk.Button(uv_btns, text="Chọn...", command=lambda: _browse_file(uv_var, [("uv.exe", "uv.exe")])).pack(side="left")
+    tk.Label(form_card, text="Tài khoản Windows (Standard User):", bg=SURFACE, fg=INK, font=("Segoe UI", 10)).grid(row=1, column=0, sticky="w", pady=2)
+    child_combo = ttk.Combobox(form_card, textvariable=child_var, font=("Segoe UI", 10))
+    child_combo.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(8, 0), pady=2)
 
-    tk.Label(env_card, text="Tài khoản trẻ (Standard User):", bg=SURFACE, fg=INK).grid(row=2, column=0, sticky="w", pady=4)
-    child_combo = ttk.Combobox(env_card, textvariable=child_var)
-    child_combo.grid(row=2, column=1, sticky="ew", padx=6, pady=4)
-    env_actions = tk.Frame(env_card, bg=SURFACE)
-    env_actions.grid(row=2, column=2, pady=4)
+    tk.Label(
+        form_card,
+        text="Tài khoản đăng nhập Windows trên máy trẻ (khác với tên hồ sơ tạo trên Web)",
+        bg=SURFACE, fg=MUTED, font=("Segoe UI", 8), anchor="w",
+    ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(0, 2))
 
-    # Section 2: Server & Trust
-    srv_card = card("2. Kết nối & Tin cậy Server phụ huynh")
-    tk.Label(srv_card, text="Origin (HTTPS):", bg=SURFACE, fg=INK).grid(row=0, column=0, sticky="w", pady=4)
-    ttk.Entry(srv_card, textvariable=origin_var).grid(row=0, column=1, sticky="ew", padx=6, pady=4)
-    tk.Label(srv_card, text="VD: https://ogk-lab.local:8443", bg=SURFACE, fg=MUTED, font=("Segoe UI", 9)).grid(row=0, column=2, sticky="w")
+    ca_lbl = tk.Label(form_card, text="Chứng chỉ CA (.pem):", bg=SURFACE, fg=INK, font=("Segoe UI", 10))
+    ca_entry = ttk.Entry(form_card, textvariable=ca_var, font=("Segoe UI", 10))
+    ca_btn = ttk.Button(form_card, text="Chọn tệp...", style="Compact.TButton",
+                        command=lambda: _browse_file(ca_var, [("PEM/CRT", "*.pem *.crt *.cer")]))
 
-    tk.Label(srv_card, text="Chứng chỉ CA (.pem):", bg=SURFACE, fg=INK).grid(row=1, column=0, sticky="w", pady=4)
-    ttk.Entry(srv_card, textvariable=ca_var).grid(row=1, column=1, sticky="ew", padx=6, pady=4)
-    ttk.Button(srv_card, text="Chọn tệp...", command=lambda: _browse_file(ca_var, [("PEM/CRT", "*.pem *.crt *.cer")])).grid(row=1, column=2, sticky="ew", pady=4)
-
-    tk.Label(srv_card, text="SPKI Pin chính:", bg=SURFACE, fg=INK).grid(row=2, column=0, sticky="w", pady=4)
-    ttk.Entry(srv_card, textvariable=pin1_var).grid(row=2, column=1, sticky="ew", padx=6, pady=4)
-    ttk.Button(srv_card, text="Tính từ chứng chỉ...", command=lambda: on_pick_cert_for_pin()).grid(row=2, column=2, sticky="ew", pady=4)
-
-    tk.Label(srv_card, text="SPKI Pin phụ (tùy chọn):", bg=SURFACE, fg=INK).grid(row=3, column=0, sticky="w", pady=4)
-    ttk.Entry(srv_card, textvariable=pin2_var).grid(row=3, column=1, sticky="ew", padx=6, pady=4)
-    ttk.Button(srv_card, text="Kiểm tra kết nối Server", command=lambda: on_check_server()).grid(row=3, column=2, sticky="ew", pady=4)
-
-    # Section 3: Main Actions
-    act_card = card("3. Cài đặt, kiểm tra và quản lý Agent")
-    btn_row1 = tk.Frame(act_card, bg=SURFACE)
-    btn_row1.grid(row=0, column=0, columnspan=3, sticky="ew", pady=3)
-    btn_install = ttk.Button(btn_row1, text="Cài đặt Agent lên máy trẻ", style="Primary.TButton")
+    # 3. Tối đa 3 nút hành động chính
+    act_row = tk.Frame(main_area, bg=CANVAS)
+    act_row.pack(fill="x", pady=(0, 6))
+    btn_install = ttk.Button(act_row, text="Cài đặt lên máy trẻ", style="Primary.TButton")
     btn_install.pack(side="left", padx=(0, 8))
-    btn_plan = ttk.Button(btn_row1, text="Xem trước kế hoạch (Dry-run)", style="Action.TButton")
-    btn_plan.pack(side="left", padx=(0, 8))
-    btn_update_trust = ttk.Button(btn_row1, text="Cập nhật Pin / CA", style="Action.TButton")
-    btn_update_trust.pack(side="left")
-
-    btn_row2 = tk.Frame(act_card, bg=SURFACE)
-    btn_row2.grid(row=1, column=0, columnspan=3, sticky="ew", pady=4)
-    btn_chk_svc = ttk.Button(btn_row2, text="Kiểm tra Service (CheckService)", style="Action.TButton")
-    btn_chk_svc.pack(side="left", padx=(0, 8))
-    btn_chk_child = ttk.Button(btn_row2, text="Kiểm tra phiên trẻ (CheckChild)", style="Action.TButton")
-    btn_chk_child.pack(side="left", padx=(0, 8))
-    btn_remove = ttk.Button(btn_row2, text="Gỡ cài đặt (RemoveService)", style="Action.TButton")
+    btn_check = ttk.Button(act_row, text="Kiểm tra kết nối", style="Action.TButton")
+    btn_check.pack(side="left", padx=(0, 8))
+    btn_remove = ttk.Button(act_row, text="Gỡ cài đặt", style="Action.TButton", state="disabled")
     btn_remove.pack(side="left")
 
-    # Section 4: Extra Tools (Bundle + Study Extension + F2 DNS)
-    extra_card = card("4. Công cụ đóng gói, Tiện ích giờ học và Mạng lab F2")
-    extra_row1 = tk.Frame(extra_card, bg=SURFACE)
-    extra_row1.grid(row=0, column=0, columnspan=3, sticky="ew", pady=3)
-    btn_bundle = ttk.Button(extra_row1, text="Tạo gói cài đặt sạch cho máy trẻ...", style="Action.TButton")
-    btn_bundle.pack(side="left", padx=(0, 8))
-    btn_ext = ttk.Button(extra_row1, text="Sao chép đường dẫn Tiện ích Giờ học", style="Action.TButton")
-    btn_ext.pack(side="left", padx=(0, 8))
-    btn_dns_restore = ttk.Button(extra_row1, text="Khôi phục DNS gốc (Restore)", style="Action.TButton")
-    btn_dns_restore.pack(side="left")
+    # 4. Thanh đáy gọn: Trạng thái Service + Xem nhật ký + Nâng cao...
+    bottom_bar = tk.Frame(main_area, bg=LAVENDER, padx=12, pady=7)
+    bottom_bar.pack(fill="x", pady=(0, 4))
+    tk.Label(bottom_bar, textvariable=svc_summary_var, bg=LAVENDER, fg=INK,
+             font=("Segoe UI", 9, "bold"), anchor="w").pack(side="left", fill="x", expand=True)
+    btn_adv = ttk.Button(bottom_bar, text="Nâng cao...", style="Compact.TButton")
+    btn_adv.pack(side="right", padx=(6, 0))
+    btn_toggle_log = ttk.Button(bottom_bar, text="Xem nhật ký", style="Compact.TButton")
+    btn_toggle_log.pack(side="right")
 
-    dns_row = tk.Frame(extra_card, bg=SURFACE)
-    dns_row.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(6, 2))
-    iface_var = tk.StringVar()
-    upstream_var = tk.StringVar(value="10.0.2.3")
-    manage_doh_var = tk.BooleanVar(value=True)
-    tk.Label(dns_row, text="DNS Lab F2 · Card mạng:", bg=SURFACE, fg=INK).pack(side="left")
-    iface_combo = ttk.Combobox(dns_row, textvariable=iface_var, width=16)
-    iface_combo.pack(side="left", padx=4)
-    tk.Label(dns_row, text="Upstream IP:", bg=SURFACE, fg=INK).pack(side="left")
-    ttk.Entry(dns_row, textvariable=upstream_var, width=14).pack(side="left", padx=4)
-    ttk.Checkbutton(dns_row, text="Tắt DoH trình duyệt", variable=manage_doh_var).pack(side="left", padx=4)
-    btn_dns_enable = ttk.Button(dns_row, text="Bật DNS Lab")
-    btn_dns_enable.pack(side="left", padx=4)
-
-    # Section 5: Log
-    log_card = card("5. Nhật ký & Hướng dẫn ghép đôi")
-    log_frame = tk.Frame(log_card, bg=SURFACE)
-    log_frame.grid(row=0, column=0, columnspan=3, sticky="nsew")
-    log_card.rowconfigure(0, weight=1)
-    log_scroll = ttk.Scrollbar(log_frame, orient="vertical")
-    log_text = tk.Text(log_frame, height=13, wrap="word", bg="#1f2430", fg="#e6edf3",
-                       font=("Consolas", 10), yscrollcommand=log_scroll.set)
+    # Khung nhật ký thu gọn (mặc định ẩn; tự mở khi cài đặt hoặc gặp lỗi)
+    log_box = tk.LabelFrame(main_area, text=" Nhật ký cài đặt & hướng dẫn ", bg=SURFACE, fg=HEADER,
+                            font=("Segoe UI", 9, "bold"), padx=8, pady=6)
+    log_scroll = ttk.Scrollbar(log_box, orient="vertical")
+    log_text = tk.Text(log_box, height=8, wrap="word", bg="#1f2430", fg="#e6edf3",
+                       font=("Consolas", 9), yscrollcommand=log_scroll.set)
     log_scroll.config(command=log_text.yview)
     log_scroll.pack(side="right", fill="y")
     log_text.pack(fill="both", expand=True)
     log_text.configure(state="disabled")
 
+    def set_log_visible(show: bool):
+        if state["closing"] or show == state["log_visible"]:
+            return
+        state["log_visible"] = show
+        if show:
+            log_box.pack(fill="both", expand=True, pady=(4, 4))
+            btn_toggle_log.configure(text="Ẩn nhật ký")
+            max_h = max(560, min(620, root.winfo_screenheight() - 80))
+            if root.winfo_height() < max_h:
+                root.geometry(f"{max(root.winfo_width(), 640)}x{max_h}")
+        else:
+            log_box.pack_forget()
+            btn_toggle_log.configure(text="Xem nhật ký")
+            root.geometry(f"{max(root.winfo_width(), 640)}x430")
+
     def log(message: str):
+        if state["closing"]:
+            return
         log_text.configure(state="normal")
         log_text.insert("end", message.rstrip() + "\n")
         log_text.see("end")
@@ -957,22 +1226,32 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
         if chosen:
             target_var.set(chosen)
 
+    def _sync_ca_row():
+        has_trust = bool(ca_var.get().strip() or pin1_var.get().strip())
+        if has_trust:
+            ca_lbl.grid_forget()
+            ca_entry.grid_forget()
+            ca_btn.grid_forget()
+        else:
+            ca_lbl.grid(row=3, column=0, sticky="w", pady=3)
+            ca_entry.grid(row=3, column=1, sticky="ew", padx=(8, 6), pady=3)
+            ca_btn.grid(row=3, column=2, pady=3)
+
     def refresh_environment():
-        admin_status_var.set(
-            "Quyền hiện tại: Administrator (sẵn sàng cài đặt / gỡ dịch vụ)"
-            if admin_ok
-            else "Quyền hiện tại: Tài khoản thường (cần Administrator để cài đặt hoặc gỡ dịch vụ)"
-        )
+        if state["closing"]:
+            return
         svc = inspect_agent_status()
+        installed = bool(svc["install_exists"] or svc["service_state"] != "Chưa cài đặt")
+        state["service_installed"] = installed
+        btn_remove.configure(state="normal" if installed else "disabled")
         svc_line = f"Service '{SERVICE_NAME}': {svc['service_state']}"
         if svc["service_account"]:
             svc_line += f" ({svc['service_account']})"
-        svc_line += f"  |  Cài đặt: {'Có' if svc['install_exists'] else 'Chưa'}  |  Dữ liệu: {svc['data_note']}"
-        svc_status_var.set(svc_line)
+        svc_summary_var.set(svc_line)
 
         pythons = find_all_users_pythons()
         py_paths = [item["path"] for item in pythons]
-        py_combo["values"] = py_paths
+        state["py_paths"] = py_paths
         if py_paths and not python_var.get().strip():
             python_var.set(py_paths[0])
 
@@ -986,73 +1265,91 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
             child_var.set(users[0])
 
         adapters = list_active_network_adapters()
-        iface_combo["values"] = adapters
+        state["adapters"] = adapters
         if adapters and not iface_var.get().strip():
             iface_var.set(adapters[0])
 
-        warnings = []
-        if not is_windows_64bit():
-            warnings.append("Yêu cầu Windows 10/11 64-bit.")
-        if not pythons:
-            warnings.append(
-                "Chưa thấy Python x64 >= 3.11 (có Tcl/Tk) trong Program Files. "
-                "Hãy cài Python chính thức và chọn 'Install Python for all users'."
-            )
+        missing: list[str] = []
+        if sys.platform == "win32" and not is_windows_64bit():
+            missing.append("Yêu cầu Windows 10/11 64-bit.")
+        if sys.platform == "win32" and not admin_ok:
+            missing.append("Chưa có quyền Administrator để cài/gỡ Windows Service.")
+        if not pythons and not python_var.get().strip():
+            missing.append("Thiếu Python x64 >= 3.11 (Install Python for all users trong Program Files).")
         if not uv_found and not uv_var.get().strip():
-            warnings.append("Chưa thấy uv.exe. Bạn có thể bấm 'Cài uv' hoặc cài thủ công.")
+            missing.append("Thiếu uv.exe.")
         if not users:
-            warnings.append("Chưa phát hiện tài khoản Standard User cục bộ nào cho trẻ (có thể tự nhập tên tài khoản nếu là domain user).")
-        env_warn_var.set(" ".join(warnings))
+            missing.append("Chưa phát hiện tài khoản Standard User cục bộ (hãy nhập tay nếu dùng tài khoản domain).")
+
+        btn_fix_admin.pack_forget()
+        btn_fix_uv.pack_forget()
+        if sys.platform == "win32" and not admin_ok:
+            btn_fix_admin.pack(side="left", padx=(0, 4))
+        if (pythons or python_var.get().strip()) and not uv_found and not uv_var.get().strip():
+            btn_fix_uv.pack(side="left")
+
+        if not missing:
+            bg = OK_BG
+            py_ver = pythons[0]["version"] if pythons else "tùy chỉnh"
+            ready_title_var.set(f"✓ Sẵn sàng cài đặt · Admin · Python {py_ver} · uv.exe đã sẵn sàng")
+            ready_lbl.configure(bg=bg, fg=OK_FG)
+            ready_detail_lbl.pack_forget()
+        else:
+            bg = WARN_BG
+            ready_title_var.set("⚠ Cần chuẩn bị trước khi cài đặt lên máy trẻ")
+            ready_lbl.configure(bg=bg, fg=WARN_FG)
+            ready_detail_var.set(" ".join(missing))
+            ready_detail_lbl.configure(bg=bg, fg=WARN_FG)
+            ready_detail_lbl.pack(fill="x", pady=(4, 0))
+
+        ready_box.configure(bg=bg)
+        ready_top.configure(bg=bg)
+        quick_fix_frame.configure(bg=bg)
+        _sync_ca_row()
 
     def on_install_uv():
         py_str = python_var.get().strip()
         if not py_str or not Path(py_str).is_file():
-            messagebox.showerror("OpenGuard Kids", "Hãy chọn Python trong Program Files trước khi cài uv.", parent=root)
+            messagebox.showerror("OpenGuard Kids", "Chưa tìm thấy Python trong Program Files để cài uv.", parent=root)
             return
+        set_log_visible(True)
         log(f"> Đang cài uv bằng {py_str} -m pip install uv ...")
+
         def worker():
             code, out = install_uv_with_python(Path(py_str))
+
             def done():
+                if state["closing"]:
+                    return
                 if out:
                     log(out)
                 if code == 0:
                     uv_found = find_uv_exe([{"path": py_str}])
                     if uv_found:
                         uv_var.set(str(uv_found))
-                    log("[OK] Đã cài uv.")
+                    log("[OK] Đã cài xong uv.")
                     refresh_environment()
                 else:
                     messagebox.showerror("OpenGuard Kids", "Không cài được uv qua pip.", parent=root)
             root.after(0, done)
+
         Thread(target=worker, daemon=True).start()
 
-    ttk.Button(uv_btns, text="Cài uv", command=on_install_uv).pack(side="left", padx=(4, 0))
-    ttk.Button(env_actions, text="Quét lại", command=refresh_environment).pack(side="left")
-
-    def on_pick_cert_for_pin():
-        chosen = filedialog.askopenfilename(
-            parent=root,
-            initialdir=str(ROOT),
-            title="Chọn chứng chỉ máy chủ (ví dụ lab-cert.pem)",
-            filetypes=[("Chứng chỉ PEM/CRT/CER", "*.pem *.crt *.cer *.der"), ("Tất cả tệp", "*.*")],
-        )
-        if not chosen:
-            return
-        try:
-            pin = spki_pin_from_cert_file(Path(chosen))
-            pin1_var.set(pin)
-            log(f"[OK] Đã tính SPKI pin từ {chosen}: {pin}")
-        except Exception as exc:
-            messagebox.showerror("OpenGuard Kids", f"Không đọc được SPKI pin: {exc}", parent=root)
+    btn_fix_uv.configure(command=on_install_uv)
 
     def _collect_pins() -> list[str]:
         return [p.strip() for p in (pin1_var.get(), pin2_var.get()) if p.strip()]
 
     def _run_ps_bg(title: str, script: str, on_success=None):
+        set_log_visible(True)
         log(f"\n=== {title} ===")
+
         def worker():
             code, out = run_ps_encoded(script, cwd=ROOT)
+
             def done():
+                if state["closing"]:
+                    return
                 if out:
                     log(out)
                 if code == 0:
@@ -1064,54 +1361,8 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
                     messagebox.showerror("OpenGuard Kids", f"{title} thất bại (mã {code}). Xem chi tiết trong nhật ký.", parent=root)
                 refresh_environment()
             root.after(0, done)
-        Thread(target=worker, daemon=True).start()
 
-    def on_check_server():
-        try:
-            ca_path = Path(ca_var.get().strip()) if ca_var.get().strip() else None
-            pins = _collect_pins()
-            origin = validate_origin(origin_var.get())
-            validate_pins(pins)
-        except ValueError as exc:
-            messagebox.showerror("OpenGuard Kids", str(exc), parent=root)
-            return
-        log(f"\n> Đang kiểm tra kết nối TLS + SPKI pin tới {origin} ...")
-        def worker():
-            res = check_server_connection(origin, pins, ca_path)
-            def done():
-                log(res["message"])
-                if res["ok"]:
-                    messagebox.showinfo("OpenGuard Kids", res["message"], parent=root)
-                else:
-                    messagebox.showwarning("OpenGuard Kids", res["message"], parent=root)
-            root.after(0, done)
         Thread(target=worker, daemon=True).start()
-
-    def on_plan():
-        try:
-            cfg = validate_install_config(
-                origin=origin_var.get(),
-                pins=_collect_pins(),
-                child_account=child_var.get(),
-                python_exe=python_var.get(),
-                uv_exe=uv_var.get(),
-                ca_pem=ca_var.get(),
-            )
-        except ValueError as exc:
-            messagebox.showerror("OpenGuard Kids", str(exc), parent=root)
-            return
-        script = build_install_ps_script(
-            action="Install",
-            origin=cfg.origin,
-            pins=cfg.pins,
-            child_account=cfg.child_account,
-            ca_pem=cfg.ca_pem,
-            python_exe=cfg.python_exe,
-            uv_exe=cfg.uv_exe,
-            apply=False,
-        )
-        log(f"Kế hoạch lệnh sẽ chạy (khi bấm Cài đặt):\n{script} -Apply")
-        _run_ps_bg("Xem trước kế hoạch (Dry-run)", script)
 
     def _require_admin_prompt() -> bool:
         if admin_ok:
@@ -1123,6 +1374,33 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
         ):
             on_elevate()
         return False
+
+    def on_check_server():
+        try:
+            ca_path = Path(ca_var.get().strip()) if ca_var.get().strip() else None
+            pins = _collect_pins()
+            origin = validate_origin(origin_var.get())
+            validate_pins(pins)
+        except ValueError as exc:
+            messagebox.showerror("OpenGuard Kids", f"{exc}\n(Có thể chọn chứng chỉ hoặc nhập SPKI Pin trong 'Nâng cao...')", parent=root)
+            return
+        log(f"\n> Đang kiểm tra kết nối TLS + SPKI pin tới {origin} ...")
+
+        def worker():
+            res = check_server_connection(origin, pins, ca_path)
+
+            def done():
+                if state["closing"]:
+                    return
+                log(res["message"])
+                if res["ok"]:
+                    messagebox.showinfo("OpenGuard Kids", res["message"], parent=root)
+                else:
+                    set_log_visible(True)
+                    messagebox.showwarning("OpenGuard Kids", res["message"], parent=root)
+            root.after(0, done)
+
+        Thread(target=worker, daemon=True).start()
 
     def on_install():
         if not _require_admin_prompt():
@@ -1137,17 +1415,14 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
                 ca_pem=ca_var.get(),
             )
         except ValueError as exc:
-            messagebox.showerror("OpenGuard Kids", str(exc), parent=root)
+            messagebox.showerror("OpenGuard Kids", f"{exc}\n(Kiểm tra lại thông số trong 'Nâng cao...' nếu gói chưa kèm child-setup.json)", parent=root)
             return
         summary = (
             f"Xác nhận cài đặt OpenGuard Kids lên máy trẻ?\n\n"
-            f"- Server Origin: {cfg.origin}\n"
+            f"- Máy Mẹ: {cfg.origin}\n"
             f"- Tài khoản trẻ: {cfg.child_account}\n"
-            f"- SPKI Pin: {', '.join(cfg.pins)}\n"
-            f"- CA PEM: {cfg.ca_pem or '(dùng kho chứng chỉ hệ thống)'}\n"
-            f"- Python: {cfg.python_exe}\n"
-            f"- uv: {cfg.uv_exe}\n\n"
-            "Script sẽ cài dịch vụ OpenGuardKids (LocalSystem), đồng bộ thư viện từ uv.lock và khởi động dịch vụ."
+            f"- Chứng chỉ CA: {cfg.ca_pem.name if cfg.ca_pem else '(hệ thống)'}\n\n"
+            "Trình cài đặt sẽ cấu hình Windows Service OpenGuardKids (LocalSystem), đồng bộ uv.lock và khởi động dịch vụ."
         )
         if not messagebox.askyesno("Xác nhận cài đặt", summary, parent=root):
             return
@@ -1161,40 +1436,15 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
             uv_exe=cfg.uv_exe,
             apply=True,
         )
+
         def after_install():
             _run_ps_bg(
                 "Kiểm tra Service sau cài đặt",
                 build_test_ps_script(stage="CheckService"),
                 on_success=lambda: log("\n" + pairing_instructions(cfg.child_account)),
             )
+
         _run_ps_bg("Cài đặt OpenGuard Kids Agent", script, on_success=after_install)
-
-    def on_update_trust():
-        if not _require_admin_prompt():
-            return
-        try:
-            origin = validate_origin(origin_var.get())
-            pins = validate_pins(_collect_pins())
-            ca_path = Path(ca_var.get().strip()) if ca_var.get().strip() else None
-            if ca_path is not None and not ca_path.is_file():
-                raise ValueError(f"Không tìm thấy tệp CA: {ca_path}")
-        except ValueError as exc:
-            messagebox.showerror("OpenGuard Kids", str(exc), parent=root)
-            return
-        if not messagebox.askyesno("Xác nhận cập nhật Pin / CA", f"Cập nhật trust cho {origin} với pin:\n{', '.join(pins)}?", parent=root):
-            return
-        script = build_install_ps_script(action="UpdateTrust", origin=origin, pins=pins, ca_pem=ca_path, apply=True)
-        _run_ps_bg("Cập nhật Trust (UpdateTrust)", script)
-
-    def on_check_service():
-        _run_ps_bg("Kiểm tra Service (CheckService)", build_test_ps_script(stage="CheckService"))
-
-    def on_check_child():
-        account = child_var.get().strip()
-        if not account:
-            messagebox.showerror("OpenGuard Kids", "Hãy nhập tên tài khoản trẻ (-ChildAccount).", parent=root)
-            return
-        _run_ps_bg("Kiểm tra phiên trẻ (CheckChild)", build_test_ps_script(stage="CheckChild", child_account=account))
 
     def on_remove():
         if not _require_admin_prompt():
@@ -1202,8 +1452,8 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
         choice = messagebox.askyesnocancel(
             "Gỡ cài đặt OpenGuard Kids",
             "Chọn phương thức gỡ cài đặt:\n\n"
-            "- YES: Gỡ chuẩn có xác thực phụ huynh trên máy chủ (khuyên dùng; mở cửa sổ dòng lệnh để nhập tài khoản/mật khẩu/TOTP).\n"
-            "- NO: Gỡ khẩn cấp ngoại tuyến (-OfflineAdminRecovery, khi server không liên lạc được).\n"
+            "- YES: Gỡ chuẩn có xác thực phụ huynh trên máy chủ.\n"
+            "- NO: Gỡ khẩn cấp ngoại tuyến (-OfflineAdminRecovery).\n"
             "- CANCEL: Hủy.",
             parent=root,
         )
@@ -1212,87 +1462,214 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
         offline = not choice
         if offline and not messagebox.askyesno(
             "Cảnh báo gỡ ngoại tuyến",
-            "Gỡ ngoại tuyến KHÔNG thu hồi thiết bị trên server. Sau khi có mạng, phụ huynh cần thu hồi thiết bị trong Dashboard.\nTiếp tục?",
+            "Gỡ ngoại tuyến KHÔNG thu hồi thiết bị trên server. Phụ huynh cần thu hồi trong Dashboard sau khi có mạng.\nTiếp tục?",
             parent=root,
         ):
             return
         script = build_install_ps_script(action="RemoveService", offline_admin_recovery=offline, apply=True)
-        log(f"\n> Đang mở cửa sổ PowerShell tương tác để gỡ cài đặt (offline={offline})...")
+        set_log_visible(True)
+        log(f"\n> Đang mở PowerShell tương tác để gỡ cài đặt (offline={offline})...")
         run_ps_interactive_console(script, cwd=ROOT, new_window=True)
 
-    def on_export_bundle():
-        dest = filedialog.askdirectory(parent=root, title="Chọn thư mục đích để xuất gói cài đặt máy trẻ")
-        if not dest:
+    def on_open_advanced():
+        existing = state.get("adv_win")
+        if existing is not None and existing.winfo_exists():
+            existing.lift()
+            existing.focus_force()
             return
-        try:
-            ca_path = Path(ca_var.get().strip()) if ca_var.get().strip() else None
-            cert_path = Path(defaults["cert_pem"]) if defaults.get("cert_pem") and Path(defaults["cert_pem"]).is_file() else None
-            res = export_child_bundle(
-                Path(dest),
-                origin=origin_var.get().strip(),
-                pins=_collect_pins(),
-                ca_pem=ca_path,
-                cert_pem=cert_path,
-                source_root=ROOT,
+
+        adv = tk.Toplevel(root)
+        adv.title("OpenGuard Kids – Tùy Chọn Kỹ Thuật & Nâng Cao")
+        adv.geometry("700x560")
+        adv.minsize(620, 480)
+        adv.configure(background=CANVAS)
+        adv.transient(root)
+        state["adv_win"] = adv
+
+        cfg_card = tk.LabelFrame(adv, text=" Đường dẫn Python / uv & Tin cậy TLS/SPKI ", bg=SURFACE, fg=HEADER,
+                                 font=("Segoe UI", 10, "bold"), padx=12, pady=8)
+        cfg_card.pack(fill="x", padx=12, pady=(10, 6))
+        cfg_card.columnconfigure(1, weight=1)
+
+        tk.Label(cfg_card, text="Python x64:", bg=SURFACE, fg=INK).grid(row=0, column=0, sticky="w", pady=3)
+        adv_py_combo = ttk.Combobox(cfg_card, textvariable=python_var, values=state["py_paths"])
+        adv_py_combo.grid(row=0, column=1, sticky="ew", padx=6, pady=3)
+        ttk.Button(cfg_card, text="Chọn...", style="Compact.TButton",
+                   command=lambda: _browse_file(python_var, [("Python", "python.exe")])).grid(row=0, column=2, pady=3)
+
+        tk.Label(cfg_card, text="uv.exe:", bg=SURFACE, fg=INK).grid(row=1, column=0, sticky="w", pady=3)
+        ttk.Entry(cfg_card, textvariable=uv_var).grid(row=1, column=1, sticky="ew", padx=6, pady=3)
+        uv_row_btns = tk.Frame(cfg_card, bg=SURFACE)
+        uv_row_btns.grid(row=1, column=2, pady=3)
+        ttk.Button(uv_row_btns, text="Chọn...", style="Compact.TButton",
+                   command=lambda: _browse_file(uv_var, [("uv.exe", "uv.exe")])).pack(side="left", padx=(0, 4))
+        ttk.Button(uv_row_btns, text="Cài uv", style="Compact.TButton", command=on_install_uv).pack(side="left")
+
+        tk.Label(cfg_card, text="Chứng chỉ CA (.pem):", bg=SURFACE, fg=INK).grid(row=2, column=0, sticky="w", pady=3)
+        ttk.Entry(cfg_card, textvariable=ca_var).grid(row=2, column=1, sticky="ew", padx=6, pady=3)
+        ttk.Button(cfg_card, text="Chọn...", style="Compact.TButton",
+                   command=lambda: _browse_file(ca_var, [("PEM/CRT", "*.pem *.crt *.cer")])).grid(row=2, column=2, pady=3)
+
+        def pick_cert_pin():
+            chosen = filedialog.askopenfilename(
+                parent=adv, initialdir=str(ROOT), title="Chọn chứng chỉ máy chủ (.pem/.crt/.cer)",
+                filetypes=[("Chứng chỉ PEM/CRT/CER", "*.pem *.crt *.cer *.der"), ("Tất cả tệp", "*.*")],
             )
-            msg = f"Đã tạo gói cài đặt sạch tại:\n{res['destination']}\n({res['files']} tệp; không chứa khóa bí mật hay SQLite server)."
-            log("\n[OK] " + msg.replace("\n", " "))
-            messagebox.showinfo("OpenGuard Kids", msg, parent=root)
-        except Exception as exc:
-            messagebox.showerror("OpenGuard Kids", f"Không thể tạo gói cài đặt: {exc}", parent=root)
+            if not chosen:
+                return
+            try:
+                pin = spki_pin_from_cert_file(Path(chosen))
+                pin1_var.set(pin)
+                _sync_ca_row()
+                log(f"[OK] Đã tính SPKI pin từ {chosen}: {pin}")
+            except Exception as exc:
+                messagebox.showerror("OpenGuard Kids", f"Không đọc được SPKI pin: {exc}", parent=adv)
 
-    def on_copy_ext():
-        ext_path = str(study_extension_path())
-        root.clipboard_clear()
-        root.clipboard_append(ext_path)
-        msg = (
-            f"Đã sao chép đường dẫn tiện ích:\n{ext_path}\n\n"
-            "Mở Chrome/Edge trong hồ sơ của trẻ -> chrome://extensions (hoặc edge://extensions) -> "
-            "bật 'Chế độ nhà phát triển' -> 'Tải tiện ích đã giải nén' và dán đường dẫn này."
-        )
-        log("\n" + msg)
-        messagebox.showinfo("Tiện ích Giờ học", msg, parent=root)
+        tk.Label(cfg_card, text="SPKI Pin chính:", bg=SURFACE, fg=INK).grid(row=3, column=0, sticky="w", pady=3)
+        ttk.Entry(cfg_card, textvariable=pin1_var).grid(row=3, column=1, sticky="ew", padx=6, pady=3)
+        ttk.Button(cfg_card, text="Tính từ cert...", style="Compact.TButton", command=pick_cert_pin).grid(row=3, column=2, pady=3)
 
-    def on_dns_enable():
-        if not _require_admin_prompt():
-            return
-        try:
-            script = build_f2_network_ps_script(
-                action="Enable",
-                interface_alias=iface_var.get(),
-                upstream=upstream_var.get(),
-                manage_browser_dns=manage_doh_var.get(),
-                apply=True,
+        tk.Label(cfg_card, text="SPKI Pin phụ:", bg=SURFACE, fg=INK).grid(row=4, column=0, sticky="w", pady=3)
+        ttk.Entry(cfg_card, textvariable=pin2_var).grid(row=4, column=1, sticky="ew", padx=6, pady=3)
+        ttk.Button(cfg_card, text="Quét lại môi trường", style="Compact.TButton", command=refresh_environment).grid(row=4, column=2, pady=3)
+
+        diag_card = tk.LabelFrame(adv, text=" Kiểm tra kỹ thuật & Cập nhật Pin/CA ", bg=SURFACE, fg=HEADER,
+                                  font=("Segoe UI", 10, "bold"), padx=12, pady=8)
+        diag_card.pack(fill="x", padx=12, pady=6)
+
+        def do_plan():
+            try:
+                cfg = validate_install_config(
+                    origin=origin_var.get(), pins=_collect_pins(), child_account=child_var.get(),
+                    python_exe=python_var.get(), uv_exe=uv_var.get(), ca_pem=ca_var.get(),
+                )
+            except ValueError as exc:
+                messagebox.showerror("OpenGuard Kids", str(exc), parent=adv)
+                return
+            script = build_install_ps_script(
+                action="Install", origin=cfg.origin, pins=cfg.pins, child_account=cfg.child_account,
+                ca_pem=cfg.ca_pem, python_exe=cfg.python_exe, uv_exe=cfg.uv_exe, apply=False,
             )
-        except ValueError as exc:
-            messagebox.showerror("OpenGuard Kids", str(exc), parent=root)
-            return
-        if not messagebox.askyesno(
-            "Xác nhận đổi DNS Lab F2",
-            f"Đổi DNS của card '{iface_var.get()}' về 127.0.0.1 (upstream {upstream_var.get()}) để thử lọc DNS F2?\n"
-            "(Script sẽ tự sao lưu cấu hình gốc để khôi phục sau.)",
-            parent=root,
-        ):
-            return
-        _run_ps_bg("Bật DNS Lab F2", script)
+            log(f"Kế hoạch lệnh (Dry-run):\n{script} -Apply")
+            _run_ps_bg("Xem trước kế hoạch (Dry-run)", script)
 
-    def on_dns_restore():
-        if not _require_admin_prompt():
-            return
-        if not messagebox.askyesno("Khôi phục DNS gốc", "Khôi phục cấu hình DNS/DoH từ bản sao lưu F2?", parent=root):
-            return
-        _run_ps_bg("Khôi phục DNS gốc", build_f2_network_ps_script(action="Restore", apply=True))
+        def do_update_trust():
+            if not _require_admin_prompt():
+                return
+            try:
+                origin = validate_origin(origin_var.get())
+                pins = validate_pins(_collect_pins())
+                ca_path = Path(ca_var.get().strip()) if ca_var.get().strip() else None
+                if ca_path is not None and not ca_path.is_file():
+                    raise ValueError(f"Không tìm thấy tệp CA: {ca_path}")
+            except ValueError as exc:
+                messagebox.showerror("OpenGuard Kids", str(exc), parent=adv)
+                return
+            if not messagebox.askyesno("Xác nhận cập nhật Pin / CA", f"Cập nhật trust cho {origin}?", parent=adv):
+                return
+            _run_ps_bg("Cập nhật Trust (UpdateTrust)",
+                       build_install_ps_script(action="UpdateTrust", origin=origin, pins=pins, ca_pem=ca_path, apply=True))
 
-    btn_plan.configure(command=on_plan)
+        def do_check_child():
+            account = child_var.get().strip()
+            if not account:
+                messagebox.showerror("OpenGuard Kids", "Hãy nhập tên tài khoản trẻ (-ChildAccount).", parent=adv)
+                return
+            _run_ps_bg("Kiểm tra phiên trẻ (CheckChild)", build_test_ps_script(stage="CheckChild", child_account=account))
+
+        d_row = tk.Frame(diag_card, bg=SURFACE)
+        d_row.pack(fill="x", pady=2)
+        ttk.Button(d_row, text="Xem trước Dry-run", style="Compact.TButton", command=do_plan).pack(side="left", padx=(0, 6))
+        ttk.Button(d_row, text="Cập nhật Pin / CA", style="Compact.TButton", command=do_update_trust).pack(side="left", padx=(0, 6))
+        ttk.Button(d_row, text="CheckService", style="Compact.TButton",
+                   command=lambda: _run_ps_bg("Kiểm tra Service (CheckService)", build_test_ps_script(stage="CheckService"))).pack(side="left", padx=(0, 6))
+        ttk.Button(d_row, text="CheckChild", style="Compact.TButton", command=do_check_child).pack(side="left")
+
+        extra_card = tk.LabelFrame(adv, text=" Xuất gói, Tiện ích Giờ học & DNS Lab F2 ", bg=SURFACE, fg=HEADER,
+                                   font=("Segoe UI", 10, "bold"), padx=12, pady=8)
+        extra_card.pack(fill="x", padx=12, pady=(6, 10))
+
+        def do_export_bundle():
+            dest = filedialog.askdirectory(parent=adv, title="Chọn thư mục đích để xuất gói cài đặt máy trẻ")
+            if not dest:
+                return
+            try:
+                ca_path = Path(ca_var.get().strip()) if ca_var.get().strip() else None
+                cert_path = Path(defaults["cert_pem"]) if defaults.get("cert_pem") and Path(defaults["cert_pem"]).is_file() else None
+                res = export_child_bundle(
+                    Path(dest), origin=origin_var.get().strip(), pins=_collect_pins(),
+                    ca_pem=ca_path, cert_pem=cert_path, source_root=ROOT,
+                )
+                msg = f"Đã tạo gói cài đặt sạch tại:\n{res['destination']}\n({res['files']} tệp; không chứa khóa bí mật hay SQLite server)."
+                set_log_visible(True)
+                log("\n[OK] " + msg.replace("\n", " "))
+                messagebox.showinfo("OpenGuard Kids", msg, parent=adv)
+            except Exception as exc:
+                messagebox.showerror("OpenGuard Kids", f"Không thể tạo gói cài đặt: {exc}", parent=adv)
+
+        def do_copy_ext():
+            ext_path = str(study_extension_path())
+            root.clipboard_clear()
+            root.clipboard_append(ext_path)
+            msg = (
+                f"Đã sao chép đường dẫn tiện ích:\n{ext_path}\n\n"
+                "Chrome/Edge -> chrome://extensions -> bật Chế độ nhà phát triển -> Tải tiện ích đã giải nén."
+            )
+            set_log_visible(True)
+            log("\n" + msg)
+            messagebox.showinfo("Tiện ích Giờ học", msg, parent=adv)
+
+        def do_dns_enable():
+            if not _require_admin_prompt():
+                return
+            try:
+                script = build_f2_network_ps_script(
+                    action="Enable", interface_alias=iface_var.get(), upstream=upstream_var.get(),
+                    manage_browser_dns=manage_doh_var.get(), apply=True,
+                )
+            except ValueError as exc:
+                messagebox.showerror("OpenGuard Kids", str(exc), parent=adv)
+                return
+            if not messagebox.askyesno(
+                "Xác nhận đổi DNS Lab F2",
+                f"Đổi DNS của card '{iface_var.get()}' về 127.0.0.1 (upstream {upstream_var.get()})?", parent=adv,
+            ):
+                return
+            _run_ps_bg("Bật DNS Lab F2", script)
+
+        def do_dns_restore():
+            if not _require_admin_prompt():
+                return
+            if not messagebox.askyesno("Khôi phục DNS gốc", "Khôi phục cấu hình DNS/DoH từ bản sao lưu F2?", parent=adv):
+                return
+            _run_ps_bg("Khôi phục DNS gốc", build_f2_network_ps_script(action="Restore", apply=True))
+
+        ex_r1 = tk.Frame(extra_card, bg=SURFACE)
+        ex_r1.pack(fill="x", pady=3)
+        ttk.Button(ex_r1, text="Tạo gói cài đặt sạch...", style="Compact.TButton", command=do_export_bundle).pack(side="left", padx=(0, 6))
+        ttk.Button(ex_r1, text="Chép đường dẫn Tiện ích Giờ học", style="Compact.TButton", command=do_copy_ext).pack(side="left", padx=(0, 6))
+        ttk.Button(ex_r1, text="Khôi phục DNS gốc", style="Compact.TButton", command=do_dns_restore).pack(side="left")
+
+        dns_r = tk.Frame(extra_card, bg=SURFACE)
+        dns_r.pack(fill="x", pady=(6, 0))
+        tk.Label(dns_r, text="Card mạng:", bg=SURFACE, fg=INK).pack(side="left")
+        ttk.Combobox(dns_r, textvariable=iface_var, values=state["adapters"], width=15).pack(side="left", padx=4)
+        tk.Label(dns_r, text="Upstream:", bg=SURFACE, fg=INK).pack(side="left")
+        ttk.Entry(dns_r, textvariable=upstream_var, width=12).pack(side="left", padx=4)
+        ttk.Checkbutton(dns_r, text="Tắt DoH", variable=manage_doh_var).pack(side="left", padx=4)
+        ttk.Button(dns_r, text="Bật DNS Lab", style="Compact.TButton", command=do_dns_enable).pack(side="left", padx=4)
+
+    def on_close():
+        state["closing"] = True
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", on_close)
+
     btn_install.configure(command=on_install)
-    btn_update_trust.configure(command=on_update_trust)
-    btn_chk_svc.configure(command=on_check_service)
-    btn_chk_child.configure(command=on_check_child)
+    btn_check.configure(command=on_check_server)
     btn_remove.configure(command=on_remove)
-    btn_bundle.configure(command=on_export_bundle)
-    btn_ext.configure(command=on_copy_ext)
-    btn_dns_enable.configure(command=on_dns_enable)
-    btn_dns_restore.configure(command=on_dns_restore)
+    btn_toggle_log.configure(command=lambda: set_log_visible(not state["log_visible"]))
+    btn_adv.configure(command=on_open_advanced)
 
     refresh_environment()
     log(pairing_instructions(child_var.get() or "<tai_khoan_tre>"))
@@ -1340,7 +1717,12 @@ def run_cli_menu() -> int:
         if choice == "0":
             return 0
         if choice == "1":
-            path_str = _prompt_with_default("Đường dẫn tệp chứng chỉ", defaults.get("cert_pem") or "lab-cert.pem")
+            default_cert = defaults.get("cert_pem") or (
+                "lab-cert.pem"
+                if (ROOT / "lab-cert.pem").is_file()
+                else ("data/lab-cert.pem" if (ROOT / "data" / "lab-cert.pem").is_file() else "lab-cert.pem")
+            )
+            path_str = _prompt_with_default("Đường dẫn tệp chứng chỉ", default_cert)
             try:
                 pin = spki_pin_from_cert_file(Path(path_str))
                 defaults["pins"] = [pin]
@@ -1493,6 +1875,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--cert")
     p_exp.add_argument("--overwrite", action="store_true")
 
+    p_zip = sub.add_parser("export-zip", help="Đóng gói sạch Máy Con thành 1 tệp .zip (OpenGuardKids-ChildPC.zip).")
+    p_zip.add_argument("--dest", default=str(ROOT / DEFAULT_CHILD_ZIP_NAME))
+    p_zip.add_argument("--origin", default="")
+    p_zip.add_argument("--pin", action="append", default=[])
+    p_zip.add_argument("--ca")
+    p_zip.add_argument("--cert")
+    p_zip.add_argument("--overwrite", action="store_true")
+
     return parser
 
 
@@ -1555,6 +1945,18 @@ def main(argv: list[str] | None = None) -> int:
             overwrite=args.overwrite,
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 0
+    if args.command == "export-zip":
+        res = export_child_zip(
+            Path(args.dest),
+            origin=args.origin,
+            pins=args.pin,
+            ca_pem=Path(args.ca) if args.ca else None,
+            cert_pem=Path(args.cert) if args.cert else None,
+            overwrite=True if args.overwrite or Path(args.dest).name == DEFAULT_CHILD_ZIP_NAME else False,
+        )
+        summary = {k: v for k, v in res.items() if k != "entries"}
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
         return 0
 
     if args.cli:
