@@ -1,5 +1,14 @@
 # Tiến độ OpenGuard Kids
 
+## Cập nhật thời gian thực SSE cho Web phụ huynh (26/11/2026)
+
+- Bổ sung hub thông báo nhẹ trong tiến trình [`LiveHub`](../server/app/live.py) gắn vào `app.state.live` và đánh thức khi thay đổi quota/usage, lệnh cộng giờ, tạm dừng, nhiệm vụ, yêu cầu, heartbeat, policy hoặc xóa hồ sơ.
+- Bổ sung hai endpoint chỉ đọc [`GET /api/v1/reports/{child_id}/live`](../server/app/reports.py) và SSE [`GET /api/v1/reports/{child_id}/stream`](../server/app/reports.py) (`text/event-stream`), phát `event: snapshot` ngay khi trạng thái thay đổi (tối đa mỗi 1 giây theo mốc thời gian) và phát `unauthorized`/`close` nếu phiên hết hạn hoặc hồ sơ bị xóa.
+- Cập nhật [`dashboard.js`](../dashboard/dashboard.js) và [`index.html`](../dashboard/index.html) để Web phụ huynh kết nối `EventSource` tự động (tạm đóng khi ẩn tab/ngoại tuyến/đổi hồ sơ, kết nối lại có backoff), cập nhật liên tục thẻ thời gian còn lại, vòng tiến trình, bảng số dư, trạng thái danh mục, thiết bị và biểu đồ tuần hiện tại trong khi giữ nguyên định dạng `HH:MM` theo `D54`.
+- Tệp thay đổi: `server/app/live.py`, `server/app/main.py`, `server/app/quota.py`, `server/app/agent_control.py`, `server/app/resources.py`, `server/app/devices.py`, `server/app/privacy.py`, `server/app/reports.py`, `dashboard/dashboard.js`, `dashboard/index.html`, `tests/test_live_sse.py`, `docs/API.md`, `docs/UI_API_MAPPING.md`, `docs/PROGRESS.md`.
+- Kiểm thử chạy sau chỉnh sửa mã: `.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider -o faulthandler_timeout=300` đạt **217 passed in 368.59s** (gồm [`test_live_sse.py`](../tests/test_live_sse.py) kiểm tra quyền P/C, đối soát số liệu với `/reports` và `/quota`, luồng SSE TLS thật cùng `EmbeddedChildRunner` tăng từng 1 giây, cộng 15 phút tức thời và đóng stream sau logout).
+- Giới hạn: môi trường hiện tại không cài `node` hay `playwright`, nên chưa chạy kiểm thử trình duyệt Chrome trực tiếp cho `EventSource` phía DOM; kiểm tra mới chạy ở lớp HTTP/TLS SSE và phân tích DOM/JS tĩnh.
+
 ## Màu thanh điều hướng và ô Tổng quan (26/11/2026)
 
 - Ô Tổng quan, thanh điều hướng trên máy tính và menu trên điện thoại dùng cùng dải màu tím pha xanh với phần chào của trẻ. Mục đang chọn và nhãn phiên bản có nền tím đậm hơn. [Giao diện](../dashboard/index.html)
