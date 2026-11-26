@@ -18,6 +18,7 @@ from agent.protocol import (
 from .agent_models import AgentChildRequest, AgentCommand, AgentPresence
 from .db import transaction
 from .http import ApiError, active_device, audit, browser, child_query, engine, missing, now, owned_child, owned_device, peer, rate
+from .live import publish_live
 from .models import Child, Device, Outbox, Policy, PolicyVersion, Receipt, events
 from .policy import canonical
 from .privacy_models import EventDelivery
@@ -63,11 +64,15 @@ def control(body, request, *, heartbeat):
                              AgentCommand.status.in_(PENDING)).order_by(AgentCommand.created_at)).all()
         for command in waiting:
             command.status = "delivered"
-        return dict(device_id=device.id, credential_epoch=device.credential_epoch, nonce=body.nonce,
-                    server_time=timestamp, latest_version=db.get(Policy, device.child_id).current_version,
-                    bonus_seconds_today=bonus_seconds(db, db.get(Child, device.child_id), timestamp),
-                    pause_until=pause_until(db, device.child_id, timestamp),
-                    commands=[command_view(item) for item in waiting])
+        child_id = device.child_id
+        result = dict(device_id=device.id, credential_epoch=device.credential_epoch, nonce=body.nonce,
+                      server_time=timestamp, latest_version=db.get(Policy, child_id).current_version,
+                      bonus_seconds_today=bonus_seconds(db, db.get(Child, child_id), timestamp),
+                      pause_until=pause_until(db, child_id, timestamp),
+                      commands=[command_view(item) for item in waiting])
+    if heartbeat:
+        publish_live(request, child_id)
+    return result
 
 
 @router.post("/heartbeat", response_model=Control)
@@ -178,7 +183,11 @@ def issue_command(body: CommandCreate, request: Request):
             db.add(Outbox(id=new_id(), topic="agent.command", target=target, payload={}, created_at=timestamp))
         audit(db, request, actor.user.id, "agent.command_created", row.id, child_id=device.child_id,
               new={"kind": body.kind, "expires_at": row.expires_at, "device_id": device.id})
-        return command_view(row)
+        child_id = device.child_id
+        result = command_view(row)
+    if is_credit:
+        publish_live(request, child_id)
+    return result
 
 
 @router.get("/commands/{command_id}", response_model=Command)
@@ -226,6 +235,7 @@ def batch_events(body: EventBatch, request: Request):
         device, _ = active_device(db, request)
         timestamp = now(request)
         existing = db.get(Receipt, receipt_key)
+        notify_child = None
         if existing:
             if existing.request_hash != request_hash:
                 raise conflict()
@@ -242,7 +252,11 @@ def batch_events(body: EventBatch, request: Request):
                            expires_at=max(event["ts"] for event in data) + 90 * 86400))
             db.flush()
             db.add(EventDelivery(scope=receipt_key, device_id=device.id))
-        return {"batch_id": body.batch_id, "accepted": len(data)}
+            if any(event["type"] in ("blocked_app", "blocked_domain") for event in data):
+                notify_child = device.child_id
+    if notify_child:
+        publish_live(request, notify_child)
+    return {"batch_id": body.batch_id, "accepted": len(data)}
 
 
 def bonus_seconds(db, child, timestamp):
@@ -304,7 +318,9 @@ def submit_child_view(child_id: UUID, body: ChildRequestCreate, request: Request
     with transaction(engine(request)) as db:
         actor = browser(db, request, roles={"child-view"}, write=True)
         child = owned_child(db, actor, child_id)
-        return save_request(db, request, child.id, None, body, actor.user.id)
+        result = save_request(db, request, child.id, None, body, actor.user.id)
+    publish_live(request, child_id)
+    return result
 
 
 def save_request(db, request, child_id, device_id, body, actor_id):
@@ -325,7 +341,10 @@ def submit_request(body: ChildRequestCreate, request: Request):
     rate(request, "agent-request", authenticate(request), 10, 60)
     with transaction(engine(request)) as db:
         device, _ = active_device(db, request)
-        return save_request(db, request, device.child_id, device.id, body, device.id)
+        child_id = device.child_id
+        result = save_request(db, request, child_id, device.id, body, device.id)
+    publish_live(request, child_id)
+    return result
 
 
 @router.get("/children/{child_id}/agent-requests", response_model=RequestHistory)
@@ -357,4 +376,7 @@ def review_request(request_id: UUID, body: ChildRequestDecision, request: Reques
                   old={"status": "pending"}, new={"status": row.status})
         elif (row.status, row.feedback) != (body.status, body.feedback):
             raise conflict()
-        return request_view(row)
+        child_id = row.child_id
+        result = request_view(row)
+    publish_live(request, child_id)
+    return result

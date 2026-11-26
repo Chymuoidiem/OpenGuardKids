@@ -15,6 +15,7 @@ from .agent_models import AgentChildRequest, AgentCommand, AgentPresence
 from .auth import use_capability
 from .db import transaction
 from .http import ApiError, browser, engine, missing, now, owned_child, peer, rate, settings
+from .live import publish_live
 from .models import (Audit, AuthSession, Child, Device, DeviceCredential, DevicePolicyKey,
                      Enrollment, Outbox, ParentProfile, Policy, PolicyVersion, RateBucket, Reauth,
                      Receipt, Totp, events)
@@ -193,7 +194,10 @@ def start_deletion(body: Deletion, request: Request):
         append_journal(settings(request).journal_path, {
             "type": "deletion", "job_id": job.id, "owner_id": actor.user.id, "child_id": child.id,
             "requested_at": stamp, "targets": targets})
-        return job_view(db, job)
+        child_id = child.id
+        result = job_view(db, job)
+    publish_live(request, child_id)
+    return result
 
 
 @router.get("/privacy/deletion")

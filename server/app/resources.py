@@ -10,6 +10,7 @@ from .http import (
     ApiError, active_device, audit, browser, child_query, engine, missing, now, owned_child,
     page, settings,
 )
+from .live import publish_live
 from .models import Audit, Child, PolicyVersion, Receipt
 from .policy import (apply_preset, current_revision, default_draft, draft_from_payload, policy_digest,
                      policy_document, save_revision, signed_envelope)
@@ -193,7 +194,9 @@ def replace_policy(child_id: UUID, body: PolicyDraft | PresetChange, request: Re
               new=summarize(revision) | {"filters": filter_audit(revision.payload)})
         save_receipt(db, replay, revision.id)
         response.headers["ETag"] = tag(revision)
-        return summarize(revision)
+        result = summarize(revision)
+    publish_live(request, child_id)
+    return result
 
 
 @router.get("/policy/{child_id}/history")
@@ -222,6 +225,7 @@ def acknowledge_policy(child_id: UUID, body: PolicyAck, request: Request):
             device.current_policy_version = revision.version
             audit(db, request, device.id, "policy.applied", revision.id,
                   child_id=device.child_id, new={"version": revision.version})
+    publish_live(request, child_id)
 
 
 @router.get("/audit")

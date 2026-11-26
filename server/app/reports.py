@@ -1,24 +1,28 @@
 """Shared read model for reports, child transparency and weekly exports."""
+import asyncio
 import csv
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 from io import StringIO
+import json
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request, Response
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from agent.filter_policy import (CATEGORY_NAMES, catalog_category, category_action, category_budget_group,
                                  category_slot_open, decide_category, load_catalog, match_domain_rule, study_slot_open, suffixes)
 
-from .agent_models import AgentPresence
+from .agent_models import AgentChildRequest, AgentPresence
 from .http import ApiError, browser, engine, now, owned_child
 from .privacy import ACTIVITY_AGE
 from .models import Device, PolicyVersion, events
 from .policy import current_revision, study_setting
-from .quota import STUDY_POOL, day_bounds, limit, local_day, pause_until
+from .quota import STUDY_POOL, day_bounds, lease_pools, limit, local_day, open_reservations, pause_until, serialize_pool
 from .quota_models import LeaseAllocation, QuotaAccount, QuotaLease
 
 router = APIRouter(tags=["reports"])
@@ -110,6 +114,42 @@ def allowed_categories_today(db, child_id, policy, today, stamp, reset_at, pause
     return rows
 
 
+def day_quota_summary(day_iso, base, reward, used, reserved, study_used, blocked_apps, blocked_domains):
+    return {
+        "day": day_iso,
+        "used_sec": used + study_used,
+        "common_used_sec": used,
+        "study_used_sec": study_used,
+        "quota_sec": base,
+        "reward_sec": reward,
+        "reserved_sec": reserved,
+        "remaining_sec": None if base is None else max(0, base + reward - used),
+        "available_sec": None if base is None else max(0, base + reward - used - reserved),
+        "blocked_apps": blocked_apps,
+        "blocked_domains": blocked_domains,
+    }
+
+
+def device_presences(db, child_id, stamp):
+    return [
+        {
+            "id": device.id,
+            "status": device.status,
+            "online": bool(device.status == "active" and presence and presence.last_heartbeat > stamp - 125),
+            "last_heartbeat": presence.last_heartbeat if presence else None,
+            "agent_state": presence.agent_state if presence else None,
+            "queued_events": presence.queued_events if presence else 0,
+            "applied_version": device.current_policy_version,
+        }
+        for device, presence in db.execute(
+            select(Device, AgentPresence)
+            .outerjoin(AgentPresence, AgentPresence.device_id == Device.id)
+            .where(Device.child_id == child_id)
+            .order_by(Device.enrolled_at, Device.id)
+        )
+    ]
+
+
 def report(db, child, stamp, week=None, *, include_devices=False):
     revision = current_revision(db, child.id)
     today = datetime.fromtimestamp(stamp, ZoneInfo(child.timezone)).date()
@@ -173,11 +213,10 @@ def report(db, child, stamp, week=None, *, include_devices=False):
                 row.base_sec if row else limit(historical.payload, day, "common") if historical else None)
         reward, used, reserved = (row.reward_sec, row.consumed_sec, row.reserved_sec) if row else (0, 0, 0)
         study_used = study.consumed_sec if study else 0
-        daily[day] = {"day": day.isoformat(), "used_sec": used + study_used, "common_used_sec": used,
-                      "study_used_sec": study_used, "quota_sec": base, "reward_sec": reward,
-                      "reserved_sec": reserved, "remaining_sec": None if base is None else max(0, base + reward - used),
-                      "available_sec": None if base is None else max(0, base + reward - used - reserved),
-                      "blocked_apps": blocks[day]["blocked_app"], "blocked_domains": blocks[day]["blocked_domain"]}
+        daily[day] = day_quota_summary(
+            day.isoformat(), base, reward, used, reserved, study_used,
+            blocks[day]["blocked_app"], blocks[day]["blocked_domain"],
+        )
 
     selected = [monday + timedelta(days=i) for i in range(7)]
     weekly_apps, weekly_domains, categories = Counter(), Counter(), Counter()
@@ -211,17 +250,148 @@ def report(db, child, stamp, week=None, *, include_devices=False):
     result["allowed_categories_today"] = allowed_categories_today(
         db, child.id, revision.payload, daily[today], stamp, result["day_reset_at"], bool(result["pause_until"]))
     if include_devices:
-        result["devices"] = [
-            {"id": device.id, "status": device.status,
-             "online": bool(device.status == "active" and presence and presence.last_heartbeat > stamp - 125),
-             "last_heartbeat": presence.last_heartbeat if presence else None,
-             "agent_state": presence.agent_state if presence else None,
-             "queued_events": presence.queued_events if presence else 0,
-             "applied_version": device.current_policy_version}
-            for device, presence in db.execute(select(Device, AgentPresence)
-                .outerjoin(AgentPresence, AgentPresence.device_id == Device.id)
-                .where(Device.child_id == child.id).order_by(Device.enrolled_at, Device.id))]
+        result["devices"] = device_presences(db, child.id, stamp)
     return result
+
+
+def live_report(db, child, stamp, *, include_devices=False):
+    """Build a lightweight read-only snapshot of today's quota, categories, and device presence."""
+    revision = current_revision(db, child.id)
+    today = datetime.fromtimestamp(stamp, ZoneInfo(child.timezone)).date()
+    today_iso = today.isoformat()
+    start, end = day_bounds(today, {"timezone": child.timezone})
+    pools_order = list(dict.fromkeys(
+        ["common"] + [lease_pools(revision.payload, row["group_id"])[-1]
+                      for row in revision.payload["group_budgets"]]
+    ))
+    accounts = {
+        row.pool: row
+        for row in db.scalars(
+            select(QuotaAccount).where(
+                QuotaAccount.child_id == child.id,
+                QuotaAccount.day == today_iso,
+                QuotaAccount.pool.in_(set(pools_order) | {STUDY_POOL}),
+            )
+        )
+    }
+    pools = {}
+    for pool in pools_order:
+        base = limit(revision.payload, today, pool)
+        row = accounts.get(pool)
+        reward, consumed, reserved = (row.reward_sec, row.consumed_sec, row.reserved_sec) if row else (0, 0, 0)
+        pools[pool] = serialize_pool(base, reward, consumed, reserved)
+    common = pools["common"]
+    study_row = accounts.get(STUDY_POOL)
+    study_used = study_row.consumed_sec if study_row else 0
+    block_counts = dict(db.execute(
+        select(events.c.type, func.count())
+        .where(
+            events.c.child_id == child.id,
+            events.c.ts >= start,
+            events.c.ts <= stamp,
+            events.c.type.in_(("blocked_app", "blocked_domain")),
+        )
+        .group_by(events.c.type)
+    ).all())
+    today_summary = day_quota_summary(
+        today_iso, common["base"], common["reward"], common["consumed"], common["reserved"],
+        study_used, block_counts.get("blocked_app", 0), block_counts.get("blocked_domain", 0),
+    )
+    pause = pause_until(db, child.id, stamp)
+    result = {
+        "timezone": child.timezone,
+        "day": today_iso,
+        "today": today_summary,
+        "pause_until": pause,
+        "policy_version": revision.version,
+        "day_reset_at": end,
+        "separate_study": study_setting(revision.payload) is not None,
+        "allowed_categories_today": allowed_categories_today(
+            db, child.id, revision.payload, today_summary, stamp, end, bool(pause),
+        ),
+    }
+    if include_devices:
+        result["pools"] = pools
+        result["reservations"] = open_reservations(db, child.id, today_iso, stamp)
+        result["devices"] = device_presences(db, child.id, stamp)
+        result["pending_requests"] = db.scalar(
+            select(func.count()).select_from(AgentChildRequest).where(
+                AgentChildRequest.child_id == child.id,
+                AgentChildRequest.status == "pending",
+            )
+        ) or 0
+    return result
+
+
+def _read_live_snapshot(request: Request, child_id: UUID):
+    with Session(engine(request)) as db:
+        db.execute(text("BEGIN"))
+        actor = browser(db, request, roles={"parent", "child-view"})
+        return live_report(db, owned_child(db, actor, child_id), now(request),
+                           include_devices=actor.session.role == "parent")
+
+
+@router.get("/reports/{child_id}/live")
+def read_live_report(child_id: UUID, request: Request):
+    return _read_live_snapshot(request, child_id)
+
+
+@router.get("/reports/{child_id}/stream")
+async def stream_report(child_id: UUID, request: Request):
+    target_id = str(child_id)
+    hub = getattr(request.app.state, "live", None)
+    shutdown = getattr(request.app.state, "shutdown", None)
+    ver_before = hub.version(target_id) if hub is not None else 0
+    initial = await run_in_threadpool(_read_live_snapshot, request, child_id)
+
+    async def event_stream():
+        loop = asyncio.get_running_loop()
+        wakeup = asyncio.Event()
+        subscribed = hub.subscribe(target_id, loop, wakeup) if hub is not None else False
+        if subscribed and hub.version(target_id) != ver_before:
+            wakeup.set()
+        last_sent = json.dumps(initial, separators=(",", ":"), sort_keys=True)
+        idle_ticks = 0
+        try:
+            yield f"event: snapshot\ndata: {last_sent}\n\n"
+            while not (shutdown and shutdown.is_set()):
+                if await request.is_disconnected():
+                    break
+                if not wakeup.is_set():
+                    try:
+                        await asyncio.wait_for(wakeup.wait(), timeout=1.0)
+                    except TimeoutError:
+                        pass
+                if (shutdown and shutdown.is_set()) or await request.is_disconnected():
+                    break
+                wakeup.clear()
+                try:
+                    snapshot = await run_in_threadpool(_read_live_snapshot, request, child_id)
+                except ApiError as exc:
+                    event = "unauthorized" if exc.status in (401, 403) else "close"
+                    yield f"event: {event}\ndata: {{}}\n\n"
+                    break
+                encoded = json.dumps(snapshot, separators=(",", ":"), sort_keys=True)
+                if encoded != last_sent:
+                    last_sent = encoded
+                    idle_ticks = 0
+                    yield f"event: snapshot\ndata: {encoded}\n\n"
+                else:
+                    idle_ticks += 1
+                    if idle_ticks >= 15:
+                        idle_ticks = 0
+                        yield ": keepalive\n\n"
+        except asyncio.CancelledError:
+            return
+        finally:
+            if subscribed and hub is not None:
+                hub.unsubscribe(target_id, loop, wakeup)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/reports/{child_id}")

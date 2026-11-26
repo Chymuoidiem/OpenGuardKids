@@ -16,6 +16,7 @@ from . import agent_control, auth, devices, privacy, reports, resources, quota
 from .config import Settings
 from .db import make_engine
 from .http import API, ApiError, ApiMiddleware, browser, engine, error_response, rate
+from .live import LiveHub
 from .security import passwords, token
 
 
@@ -61,11 +62,13 @@ def create_app(config: Settings | None = None, *, clock=time.time):
         # A restored backup must not serve erased profiles, even briefly.
         await run_in_threadpool(privacy.reapply_deletions, database, config.journal_path)
         stop = asyncio.Event()
+        _app.state.shutdown = stop
         cleanup = asyncio.create_task(maintenance(stop, _app))
         try:
             yield
         finally:
             stop.set()
+            _app.state.live.close()
             await cleanup
             database.dispose()
 
@@ -77,6 +80,8 @@ def create_app(config: Settings | None = None, *, clock=time.time):
     app.state.settings = config
     app.state.engine = database
     app.state.clock = clock
+    app.state.live = LiveHub()
+    app.state.shutdown = None
     app.state.dummy_password_hash = passwords.hash(token())
     app.add_middleware(ApiMiddleware)
 

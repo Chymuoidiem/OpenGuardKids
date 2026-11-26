@@ -13,6 +13,7 @@ from .agent_control import child_context, conflict, authenticate
 from .db import transaction
 from .devices import current_key, key_bytes
 from .http import active_device, audit, browser, engine, missing, now, owned_child, owned_device, rate, settings, ApiError
+from .live import publish_live
 from .models import Device, Outbox, Receipt
 from .policy import canonical, current_revision, study_setting
 from .quota_models import (QuotaAccount, QuotaLedger, QuotaLease, LeaseAllocation, LeaseReceipt,
@@ -266,12 +267,43 @@ def signer(db, request, device):
     return lambda: (key.key_id, key_bytes(request, key))
 
 
+def serialize_pool(base, reward, consumed, reserved):
+    return {
+        "base": base,
+        "reward": reward,
+        "consumed": consumed,
+        "reserved": reserved,
+        "available": None if base is None else max(0, base + reward - consumed - reserved),
+    }
+
+
+def open_reservations(db, child_id, day_iso, stamp):
+    return [
+        {
+            "id": lease.id,
+            "device_id": lease.device_id,
+            "mode": lease.mode,
+            "expired_unsettled": lease.expires_at <= stamp,
+        }
+        for lease in db.scalars(
+            select(QuotaLease).where(
+                QuotaLease.child_id == child_id,
+                QuotaLease.day == day_iso,
+                QuotaLease.state == "open",
+            )
+        )
+    ]
+
+
 @router.post("/quota/leases")
 def online_lease(body: LeaseDraft, request: Request):
     rate(request, "quota-lease", authenticate(request), 30, 60)
     with transaction(engine(request)) as db:
         device, _ = active_device(db, request)
-        return reserve(db, device, body, "online", now(request), signer(db, request, device))
+        child_id = device.child_id
+        result = reserve(db, device, body, "online", now(request), signer(db, request, device))
+    publish_live(request, child_id)
+    return result
 
 
 @router.post("/quota/offline-grants")
@@ -281,10 +313,12 @@ def offline_grant(body: OfflineDraft, request: Request):
         device = owned_device(db, actor, body.device_id)
         if device.status != "active":
             raise missing()
+        child_id = device.child_id
         result = reserve(db, device, body, "offline", now(request), signer(db, request, device))
-        audit(db, request, actor.user.id, "quota.offline_reserved", str(body.operation_id), child_id=device.child_id)
-        notify(db, device.child_id, now(request))
-        return result
+        audit(db, request, actor.user.id, "quota.offline_reserved", str(body.operation_id), child_id=child_id)
+        notify(db, child_id, now(request))
+    publish_live(request, child_id)
+    return result
 
 
 @router.get("/quota/leases")
@@ -303,7 +337,10 @@ def usage(lease_id: UUID, body: Usage, request: Request):
     rate(request, "quota-usage", authenticate(request), 90, 60)
     with transaction(engine(request)) as db:
         device, _ = active_device(db, request)
-        return settle(db, device, lease_id, body, now(request))
+        child_id = device.child_id
+        result = settle(db, device, lease_id, body, now(request))
+    publish_live(request, child_id)
+    return result
 
 
 @router.post("/quota/leases/{lease_id}/close")
@@ -318,20 +355,18 @@ def balances(child_id: UUID, request: Request, day: date | None = None):
     with transaction(engine(request)) as db:
         child = child_context(db, request, child_id)
         revision = current_revision(db, child.id)
-        today = local_day(now(request), revision.payload)
+        stamp = now(request)
+        today = local_day(stamp, revision.payload)
         chosen = day or today
         # Reading balances materializes ledger rows; keep it to days a grant can address.
         if not today - timedelta(days=7) <= chosen <= today + timedelta(days=2):
             raise ApiError(422, "quota_day", "Ngày nằm ngoài phạm vi ngân sách.")
         pools = ["common"] + [lease_pools(revision.payload, row["group_id"])[-1]
                               for row in revision.payload["group_budgets"]]
-        rows = [account(db, child.id, chosen, pool, revision, now(request)) for pool in pools]
-        return {"day": chosen.isoformat(), "pause_until": pause_until(db, child.id, now(request)),
-                "pools": {row.pool: dict(base=row.base_sec, reward=row.reward_sec,
-                consumed=row.consumed_sec, reserved=row.reserved_sec, available=available(row)) for row in rows},
-                "reservations": [{"id": lease.id, "device_id": lease.device_id, "mode": lease.mode,
-                    "expired_unsettled": lease.expires_at <= now(request)} for lease in db.scalars(select(QuotaLease).where(
-                        QuotaLease.child_id == child.id, QuotaLease.day == chosen.isoformat(), QuotaLease.state == "open"))]}
+        rows = [account(db, child.id, chosen, pool, revision, stamp) for pool in pools]
+        return {"day": chosen.isoformat(), "pause_until": pause_until(db, child.id, stamp),
+                "pools": {row.pool: serialize_pool(row.base_sec, row.reward_sec, row.consumed_sec, row.reserved_sec) for row in rows},
+                "reservations": open_reservations(db, child.id, chosen.isoformat(), stamp)}
 
 
 def pause_until(db, child_id, stamp):
@@ -353,7 +388,9 @@ def pause(child_id: UUID, body: Operation, request: Request):
             db.add(row)
             audit(db, request, actor.user.id, "quota.pause", row.id, child_id=child.id)
             notify(db, child.id, stamp)
-        return {"id": row.id, "ends_at": row.ends_at, "cancelled": row.cancelled_at is not None}
+        result = {"id": row.id, "ends_at": row.ends_at, "cancelled": row.cancelled_at is not None}
+    publish_live(request, child_id)
+    return result
 
 
 @router.delete("/children/{child_id}/pause")
@@ -365,7 +402,8 @@ def cancel_pause(child_id: UUID, request: Request):
             row.cancelled_at = now(request)
         audit(db, request, actor.user.id, "quota.pause_cancelled", child.id, child_id=child.id)
         notify(db, child.id, now(request))
-        return {"ends_at": 0}
+    publish_live(request, child_id)
+    return {"ends_at": 0}
 
 
 def task_view(row, stamp, key):
@@ -434,7 +472,10 @@ def decide_task(task_id: UUID, body: TaskDecision, request: Request):
             row.approved_day = reward(db, row.child_id, row.reward_sec, "task/" + row.id, now(request))
         audit(db, request, actor.user.id, "quota.task_" + state, row.id, child_id=row.child_id)
         notify(db, row.child_id, now(request))
-        return task_view(row, now(request), settings(request).master_key)
+        child_id = row.child_id
+        result = task_view(row, now(request), settings(request).master_key)
+    publish_live(request, child_id)
+    return result
 
 
 @router.post("/quota/warnings/claim")

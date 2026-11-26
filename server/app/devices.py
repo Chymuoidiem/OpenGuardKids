@@ -13,6 +13,7 @@ from .http import (
     ApiError, active_device, audit, browser, device_query, engine, missing, now,
     owned_child, owned_device, page, peer, rate, settings, unauthorized,
 )
+from .live import publish_live
 from .models import Child, Device, DeviceCredential, DevicePolicyKey, Enrollment, Outbox
 from .schemas import (
     Capability, DeviceTokens, DeviceViewResponse, EnrollmentCode, EnrollmentResult,
@@ -96,7 +97,10 @@ def revoke(device_id: UUID, body: Capability, request: Request):
         timestamp = now(request)
         use_capability(db, actor, body.reauth_token, "device-revoke", timestamp)
         revoke_device(db, request, actor.user.id, device, timestamp)
-        return serialize_device(device)
+        child_id = device.child_id
+        result = serialize_device(device)
+    publish_live(request, child_id)
+    return result
 
 
 def revoke_device(db, request, actor_id, device, timestamp, *, action="device.revoked"):
@@ -186,11 +190,19 @@ def enroll_complete(body: EnrollComplete, request: Request):
                 key, raw = create_policy_key(db, request, device, timestamp)
                 audit(db, request, record.parent_id, "device.enrolled", device.id, child_id=record.child_id,
                       new={"enrollment_id": record.id, "consent_version": record.consent_version})
-                return {
+                enrolled_child_id = record.child_id
+                result = {
                     **issue_tokens(db, device, timestamp), "child_id": record.child_id,
                     "credential_epoch": device.credential_epoch,
                     "policy_key": {"key_id": key.key_id, "key": encode(raw)},
                 }
+            else:
+                result = None
+        else:
+            result = None
+    if result is not None:
+        publish_live(request, enrolled_child_id)
+        return result
     raise ApiError(400, "invalid_enrollment", "Mã ghép đôi hoặc chứng minh cài đặt không hợp lệ.")
 
 
