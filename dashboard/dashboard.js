@@ -10,6 +10,17 @@ let scopeVersion = 0;
 let savedSchedule;
 let connectionState = 'checking';
 let toastAnchor;
+let parentRecentDays = null;
+let parentReportData = null;
+let liveSource = null;
+let liveChildId = null;
+let liveScopeVersion = 0;
+let liveReconnectTimer = null;
+let liveReconnectDelay = 1000;
+let lastLiveDay = null;
+let lastLivePendingCount = null;
+let lastLiveDevicesKey = null;
+let lastLivePauseUntil = null;
 
 function updateConnection(state) {
   connectionState = state;
@@ -29,8 +40,18 @@ function updateConnection(state) {
   }
 }
 
-window.addEventListener('offline', () => updateConnection(connectionState));
-window.addEventListener('online', () => updateConnection('checking'));
+window.addEventListener('offline', () => {
+  closeLiveStream();
+  updateConnection(connectionState);
+});
+window.addEventListener('online', () => {
+  updateConnection('checking');
+  startLiveStream();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) closeLiveStream();
+  else startLiveStream();
+});
 updateConnection(connectionState);
 
 function showToast(text, tone = 'info') {
@@ -77,6 +98,7 @@ function setSessionView(role) {
   $('childPrivacyLink').hidden = !child;
   if (!parent) $('startChildView').hidden = true;
   if (!parent) {
+    closeLiveStream();
     clearTotpSetup();
     clearRecoveryCodes();
     clearPairCode();
@@ -266,6 +288,8 @@ function setScopeState(state, error) {
     $('overviewDate').hidden = true;
     $('overviewFacts').hidden = true;
   }
+  if (state === 'ready') startLiveStream();
+  else closeLiveStream();
   renderNavigation();
 }
 
@@ -279,6 +303,7 @@ function renderPendingRequests(requests) {
   $('recentRequests').replaceChildren(...(recent.length ? recent : [node('li', 'Chưa có yêu cầu.')]));
   const count = requests.filter(request => request.status === 'pending').length;
   const capped = requests.length === 50;
+  if (!capped) lastLivePendingCount = count;
   const label = capped && count ? 'Ít nhất ' + count : String(count);
   $('pendingToday').textContent = capped && !count ? '0 trong 50 gần nhất' : label;
   for (const id of ['navRequestCount', 'notificationCount']) {
@@ -791,6 +816,7 @@ async function loadDevices(currentReport) {
 
 function renderPause(endsAt, cancelled = false) {
   pauseUntil = endsAt || null;
+  lastLivePauseUntil = pauseUntil || 0;
   clearTimeout(pauseTimer);
   $('pauseResult').textContent = endsAt ? 'Máy chủ đã ghi tạm nghỉ đến ' +
     timestampLabel(endsAt, policy.timezone) + '. Các máy nhận thay đổi khi đồng bộ.' :
@@ -928,6 +954,12 @@ function resetParentActivity() {
   requestDecision = null;
   requestRows = [];
   taskRows = [];
+  parentRecentDays = null;
+  parentReportData = null;
+  lastLiveDay = null;
+  lastLivePendingCount = null;
+  lastLiveDevicesKey = null;
+  lastLivePauseUntil = null;
   $('taskForm').reset();
   $('taskEditor').open = false;
   $('taskFields').disabled = false;
@@ -1006,12 +1038,14 @@ function renderRequestRows() {
   renderPendingRequests(requestRows);
 }
 
-async function refreshRequests() {
+async function refreshRequests({silent = false} = {}) {
   const scope = currentParentScope();
   if (!scope.id) return;
-  $('childRequests').hidden = true;
-  $('falseBlockRequests').replaceChildren(node('li', 'Đang tải yêu cầu…'));
-  featureState('request', 'loading', 'Đang tải yêu cầu…');
+  if (!silent || $('childRequests').hidden) {
+    $('childRequests').hidden = true;
+    $('falseBlockRequests').replaceChildren(node('li', 'Đang tải yêu cầu…'));
+    featureState('request', 'loading', 'Đang tải yêu cầu…');
+  }
   try {
     const {data} = await api('/children/' + scope.id + '/agent-requests');
     if (!scope.current()) return;
@@ -1358,6 +1392,22 @@ function renderGroupDuration({day, pools}) {
     {distribution:true});
 }
 
+function renderReportPeriodAndCharts(data, childMode) {
+  const appBlocks = data.days.reduce((sum, row) => sum + row.blocked_apps, 0);
+  const domainBlocks = data.days.reduce((sum, row) => sum + row.blocked_domains, 0);
+  chart('dailyChart', data.days, 'day', childMode);
+  chart('weeklyChart', data.weeks, 'week', childMode);
+  if (childMode) {
+    $('weekBlockCounts').textContent = 'Trong tuần đã chọn · ' + appBlocks +
+      ' lượt chặn ứng dụng · ' + domainBlocks + ' lượt chặn website';
+  } else {
+    renderStats('reportPeriodMetrics', [
+      ['Thời lượng trong tuần', clockDuration(data.days.reduce((sum, row) => sum + row.used_sec, 0))],
+      ['Lượt chặn ứng dụng', appBlocks], ['Lượt chặn website', domainBlocks],
+    ]);
+  }
+}
+
 function renderReport(data, childMode, childId) {
   const day = data.today;
   const period = civilDate(data.days[0].day) + ' – ' + civilDate(data.days.at(-1).day);
@@ -1367,10 +1417,7 @@ function renderReport(data, childMode, childId) {
   const oldest = moveDate(day.day, -90);
   $('week').min = moveDate(oldest, -((new Date(oldest + 'T00:00:00Z').getUTCDay() + 6) % 7));
   $('week').max = data.today.day;
-  const appBlocks = data.days.reduce((sum, row) => sum + row.blocked_apps, 0);
-  const domainBlocks = data.days.reduce((sum, row) => sum + row.blocked_domains, 0);
-  chart('dailyChart', data.days, 'day', childMode);
-  chart('weeklyChart', data.weeks, 'week', childMode);
+  renderReportPeriodAndCharts(data, childMode);
   $('appRankingTitle').textContent = childMode ? 'Ứng dụng em dùng nhiều hôm nay' : 'Top 10 ứng dụng trong tuần';
   const queries = value => value.toLocaleString('vi-VN') + ' lượt';
   $('recentBlocks').replaceChildren(...(data.recent_blocks.length ? data.recent_blocks.map(row => {
@@ -1388,16 +1435,10 @@ function renderReport(data, childMode, childId) {
       day.quota_sec === null ? null : day.quota_sec + day.reward_sec);
     renderStats('reportNumbers', [['Đã dùng hôm nay', childDuration(day.used_sec)],
       ['Giờ thưởng', childDuration(day.reward_sec)], ['Lượt chặn hôm nay', day.blocked_apps + day.blocked_domains]]);
-    $('weekBlockCounts').textContent = 'Trong tuần đã chọn · ' + appBlocks +
-      ' lượt chặn ứng dụng · ' + domainBlocks + ' lượt chặn website';
     horizontalBars('appRanking', data.today_apps, 'seconds', childDuration, {icon:'monitor'});
   } else {
     $('downloadCsv').href = '/api/v1/reports/' + childId + '/weekly.csv?week=' + data.week;
     $('downloadCsv').hidden = false;
-    renderStats('reportPeriodMetrics', [
-      ['Thời lượng trong tuần', clockDuration(data.days.reduce((sum, row) => sum + row.used_sec, 0))],
-      ['Lượt chặn ứng dụng', appBlocks], ['Lượt chặn website', domainBlocks],
-    ]);
     horizontalBars('appRanking', data.top_apps, 'seconds', clockDuration, {icon:'monitor'});
   }
   $('domainRankingTitle').textContent = childMode ? 'Tên miền máy đã hỏi địa chỉ trong tuần' : 'Top 10 tên miền trong tuần';
@@ -1408,18 +1449,20 @@ function renderReport(data, childMode, childId) {
     {distribution:true});
 }
 
-async function loadReport(week, currentReport) {
+async function loadReport(week, currentReport, {silent = false} = {}) {
   const id = childScope || $('child').value;
   if (!id) return;
   const sequence = ++reportSequence;
   const version = scopeVersion;
   const path = '/reports/' + id;
   const isCurrent = () => version === scopeVersion && sequence === reportSequence && id === (childScope || $('child').value);
-  $('reportData').hidden = true;
-  $('downloadCsv').hidden = true;
-  $('downloadCsv').removeAttribute('href');
-  $('reportZone').textContent = '';
-  featureState('report', 'loading', 'Đang tải báo cáo…');
+  if (!silent || $('reportData').hidden) {
+    $('reportData').hidden = true;
+    $('downloadCsv').hidden = true;
+    $('downloadCsv').removeAttribute('href');
+    $('reportZone').textContent = '';
+    featureState('report', 'loading', 'Đang tải báo cáo…');
+  }
   try {
     const {data} = await (currentReport || api(path + (week ? '?week=' + encodeURIComponent(week) : '')));
     if (!isCurrent()) return;
@@ -1432,15 +1475,185 @@ async function loadReport(week, currentReport) {
         recentDays = previous.data.days.concat(recentDays).slice(-7);
       }
     }
+    if (!childScope) {
+      parentReportData = structuredClone(data);
+      if (recentDays) parentRecentDays = recentDays.map(row => ({...row}));
+      lastLiveDay = data.today.day;
+      lastLiveDevicesKey = JSON.stringify({devices: data.devices, version: data.policy_version});
+    }
     renderReport(data, !!childScope, id);
-    if (!childScope) renderOverview(data, recentDays);
+    if (!childScope) renderOverview(data, recentDays || parentRecentDays);
     $('reportData').hidden = false;
     featureState('report', 'ready');
   } catch (error) {
     if (!isCurrent()) return;
     if (error.status === 401 && await hasExpiredSession()) return location.reload();
-    if (isCurrent()) featureState('report', 'error', 'Chưa tải được báo cáo. ' + errorText(error));
+    if (isCurrent() && (!silent || $('reportData').hidden)) {
+      featureState('report', 'error', 'Chưa tải được báo cáo. ' + errorText(error));
+    }
   }
+}
+
+function renderQuotaData(data, {updateOfflineDay = true} = {}) {
+  renderQuotaPools(data.pools);
+  renderGroupDuration(data);
+  const table = node('table');
+  const headers = table.createTHead().insertRow();
+  for (const title of ['Ngân sách', 'Hạn mức', 'Thưởng', 'Đã dùng', 'Giữ chỗ', 'Còn có thể cấp']) {
+    const heading = node('th', title);
+    heading.scope = 'col';
+    headers.append(heading);
+  }
+  const body = table.createTBody();
+  for (const [pool, row] of Object.entries(data.pools)) {
+    const line = body.insertRow();
+    const name = pool === 'common' ? 'Hạn mức chung' : pool === 'study' ? 'Học tập riêng' : groupLabel(pool.slice(6));
+    const heading = node('th', name);
+    heading.scope = 'row';
+    line.append(heading);
+    for (const key of ['base', 'reward', 'consumed', 'reserved', 'available']) {
+      line.append(node('td', duration(row[key])));
+    }
+  }
+  $('balances').replaceChildren(table);
+  const nextPause = data.pause_until || 0;
+  if (updateOfflineDay || lastLivePauseUntil === null || lastLivePauseUntil !== nextPause) {
+    renderPause(nextPause, Boolean(lastLivePauseUntil && !nextPause));
+  }
+  lastLivePauseUntil = nextPause;
+  $('reservations').textContent = data.reservations.map(row =>
+    row.device_id.slice(0, 8) + ' · ' + row.mode + (row.expired_unsettled ? ' · hết hạn, chờ đối soát' : '')).join(' | ');
+  if (updateOfflineDay || !$('offlineDay').value || (lastLiveDay && $('offlineDay').value === lastLiveDay)) {
+    $('offlineDay').value = data.day;
+  }
+}
+
+function applyLiveSnapshot(live) {
+  if (sessionRole !== 'parent' || parentScopeState !== 'ready' || !policy) return;
+  const dayChanged = Boolean(lastLiveDay && live.today.day !== lastLiveDay);
+  if (parentRecentDays) {
+    const index = parentRecentDays.findIndex(row => row.day === live.today.day);
+    if (index >= 0) parentRecentDays[index] = {...parentRecentDays[index], ...live.today};
+  }
+  renderOverview(live, parentRecentDays);
+  if (live.pools) renderQuotaData(live, {updateOfflineDay: false});
+
+  const devicesKey = JSON.stringify({devices: live.devices, version: live.policy_version});
+  if (devicesKey !== lastLiveDevicesKey) {
+    lastLiveDevicesKey = devicesKey;
+    const presence = new Map(live.devices.map(device => [device.id, device]));
+    const knownIds = new Set(deviceRows.map(device => device.id));
+    const listChanged = live.devices.some(device => !knownIds.has(device.id)) ||
+      deviceRows.some(device => {
+        const next = presence.get(device.id);
+        return !next || next.status !== device.status;
+      });
+    if (deviceDataLoaded && !listChanged) {
+      deviceRows = deviceRows.map(device => ({
+        ...device,
+        ...presence.get(device.id),
+        applied_version: presence.get(device.id)?.applied_version ?? device.current_policy_version,
+      }));
+      if (!$('deviceStatus').contains(document.activeElement)) {
+        const scope = currentParentScope();
+        const cards = deviceRows.map(device => deviceCard(device, live.policy_version, live.timezone, scope));
+        $('deviceStatus').replaceChildren(...(cards.length ? cards : [node('p', 'Chưa ghép đôi thiết bị cho hồ sơ này.')]));
+      }
+      renderDeviceLinks();
+    } else if (deviceDataLoaded) {
+      void loadDevices(Promise.resolve({data: live}));
+    }
+  }
+
+  if (parentReportData && parentReportData.days.some(row => row.day === live.today.day)) {
+    parentReportData.today = live.today;
+    parentReportData.pause_until = live.pause_until;
+    parentReportData.policy_version = live.policy_version;
+    parentReportData.days = parentReportData.days.map(row => row.day === live.today.day ? live.today : row);
+    if (parentReportData.weeks.length && parentReportData.weeks.at(-1).week === parentReportData.week) {
+      parentReportData.weeks.at(-1).used_sec = parentReportData.days.reduce((sum, row) => sum + row.used_sec, 0);
+    }
+    renderReportPeriodAndCharts(parentReportData, false);
+  }
+
+  if (dayChanged) {
+    lastLiveDay = live.today.day;
+    void Promise.all([loadReport($('week').value, undefined, {silent: true}), refreshRequests({silent: true})]);
+  } else {
+    lastLiveDay = live.today.day;
+    if (typeof live.pending_requests === 'number') {
+      if (lastLivePendingCount !== null && live.pending_requests !== lastLivePendingCount) {
+        void refreshRequests({silent: true});
+      }
+      lastLivePendingCount = live.pending_requests;
+    }
+  }
+}
+
+function closeLiveStream() {
+  clearTimeout(liveReconnectTimer);
+  liveReconnectTimer = null;
+  if (liveSource) {
+    liveSource.close();
+    liveSource = null;
+  }
+  liveChildId = null;
+}
+
+function startLiveStream() {
+  if (sessionRole !== 'parent' || parentScopeState !== 'ready' || document.hidden || !navigator.onLine) return;
+  const id = $('child').value;
+  if (!id) return;
+  if (liveSource && liveChildId === id && liveScopeVersion === scopeVersion &&
+      liveSource.readyState !== EventSource.CLOSED) {
+    return;
+  }
+  closeLiveStream();
+  const version = scopeVersion;
+  const source = new EventSource('/api/v1/reports/' + encodeURIComponent(id) + '/stream');
+  liveSource = source;
+  liveChildId = id;
+  liveScopeVersion = version;
+  source.addEventListener('snapshot', event => {
+    if (source !== liveSource || sessionRole !== 'parent' || parentScopeState !== 'ready' ||
+        id !== $('child').value || version !== scopeVersion) return;
+    liveReconnectDelay = 1000;
+    if (connectionState !== 'connected') updateConnection('connected');
+    try {
+      applyLiveSnapshot(JSON.parse(event.data));
+    } catch {
+      // Ignore malformed frame and wait for next snapshot.
+    }
+  });
+  source.addEventListener('unauthorized', async () => {
+    if (source !== liveSource) return;
+    closeLiveStream();
+    if (await hasExpiredSession()) location.reload();
+  });
+  source.addEventListener('close', () => {
+    if (source !== liveSource) return;
+    closeLiveStream();
+  });
+  source.onerror = async () => {
+    if (source !== liveSource) return;
+    if (!navigator.onLine) {
+      closeLiveStream();
+      return;
+    }
+    if (source.readyState === EventSource.CLOSED) {
+      closeLiveStream();
+      if (await hasExpiredSession()) {
+        location.reload();
+        return;
+      }
+      if (sessionRole === 'parent' && parentScopeState === 'ready' && !document.hidden &&
+          id === $('child').value && version === scopeVersion) {
+        const delay = liveReconnectDelay;
+        liveReconnectDelay = Math.min(15000, liveReconnectDelay * 2);
+        liveReconnectTimer = setTimeout(startLiveStream, delay);
+      }
+    }
+  };
 }
 
 function slotClock(slot) {
@@ -2211,6 +2424,7 @@ $('stopTotp').onclick = () => busyControl($('stopTotp'), async () => {
 $('clearRecovery').onclick = () => { clearRecoveryCodes(); $('stopTotp').focus(); };
 $('endCurrentSession').onclick = () => $('logout').click();
 window.addEventListener('pagehide', () => {
+  closeLiveStream();
   clearTotpSetup();
   clearRecoveryCodes();
   clearPairCode();

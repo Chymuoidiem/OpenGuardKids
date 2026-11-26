@@ -2410,6 +2410,7 @@ async function init(selected) {
     scopeVersion++;
     policy = null;
     $('overviewProfile').textContent = '';
+    resetParentActivity();
     resetManagement();
     setScopeState('empty');
   }
@@ -2452,31 +2453,7 @@ async function refresh() {
   const id = $('child').value;
   const quota = await api('/quota/' + id);
   if (version !== scopeVersion || id !== $('child').value) return;
-  renderQuotaPools(quota.data.pools);
-  renderGroupDuration(quota.data);
-  const table = node('table');
-  const headers = table.createTHead().insertRow();
-  for (const title of ['Ngân sách', 'Hạn mức', 'Thưởng', 'Đã dùng', 'Giữ chỗ', 'Còn có thể cấp']) {
-    const heading = node('th', title);
-    heading.scope = 'col';
-    headers.append(heading);
-  }
-  const body = table.createTBody();
-  for (const [pool, row] of Object.entries(quota.data.pools)) {
-    const line = body.insertRow();
-    const name = pool === 'common' ? 'Hạn mức chung' : pool === 'study' ? 'Học tập riêng' : groupLabel(pool.slice(6));
-    const heading = node('th', name);
-    heading.scope = 'row';
-    line.append(heading);
-    for (const key of ['base', 'reward', 'consumed', 'reserved', 'available']) {
-      line.append(node('td', duration(row[key])));
-    }
-  }
-  $('balances').replaceChildren(table);
-  renderPause(quota.data.pause_until);
-  $('reservations').textContent = quota.data.reservations.map(row =>
-    row.device_id.slice(0,8) + ' · ' + row.mode + (row.expired_unsettled ? ' · hết hạn, chờ đối soát' : '')).join(' | ');
-  $('offlineDay').value = quota.data.day;
+  renderQuotaData(quota.data);
 }
 const actionName=action=>action==='block'?'Chặn':'Cho phép';
 const providers={google:'safeGoogle',bing:'safeBing',youtube:'safeYouTube'};
