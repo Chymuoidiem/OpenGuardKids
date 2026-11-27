@@ -150,6 +150,86 @@ def test_powershell_dry_run_via_encoded_command():
     assert "No changes without -Apply" in out2
 
 
+def test_web_filter_scripts_save_intent_and_validate_upstream():
+    auto = installer.build_f2_network_ps_script(
+        action="Auto", interface_alias="Wi-Fi 2", upstream=" 10.73.158.90 ",
+        manage_browser_dns=True, allow_additional_adapters=True, apply=True,
+    )
+    assert "-Action 'Auto'" in auto and "-InterfaceAlias 'Wi-Fi 2'" in auto
+    assert "-Upstream '10.73.158.90'" in auto and "-UpstreamPort 53" in auto
+    assert auto.endswith("-ManageBrowserDns -AllowAdditionalAdapters -Apply")
+
+    off = installer.build_f2_network_ps_script(action="AutoOff", apply=True)
+    assert off.endswith("-Action 'AutoOff' -Apply") and "-Upstream" not in off
+
+    for bad in ("127.0.0.1", "0.0.0.0", "not-an-ip", ""):
+        with pytest.raises(ValueError):
+            installer.build_f2_network_ps_script(action="Auto", interface_alias="Wi-Fi", upstream=bad)
+    with pytest.raises(ValueError):
+        installer.build_f2_network_ps_script(action="Auto", interface_alias=" ", upstream="1.1.1.1")
+    with pytest.raises(ValueError):
+        installer.build_f2_network_ps_script(action="Wipe")
+
+
+def test_web_filter_defaults_prefer_real_adapter_and_its_resolver():
+    rows = [
+        {"name": "Radmin VPN", "description": "Famatech Radmin VPN Ethernet Adapter",
+         "gateway": "26.0.0.1", "metric": 9257, "dns": []},
+        {"name": "Ethernet 2", "description": "VirtualBox Host-Only Ethernet Adapter",
+         "gateway": "", "metric": None, "dns": []},
+        {"name": "Wi-Fi", "description": "Intel(R) Wi-Fi 6 AX201",
+         "gateway": "10.73.158.90", "metric": 35, "dns": ["127.0.0.1", "10.73.158.90"]},
+    ]
+    chosen = installer.choose_web_filter_defaults(rows)
+    assert chosen == {"interface": "Wi-Fi", "upstream": "10.73.158.90", "source": "dns",
+                      "others": ["Radmin VPN", "Ethernet 2"]}
+
+    rows[2]["dns"] = ["127.0.0.1"]
+    assert installer.choose_web_filter_defaults(rows)["source"] == "gateway"
+
+    lan = {"name": "Ethernet", "description": "Realtek PCIe GbE", "gateway": "192.168.1.1",
+           "metric": 25, "dns": ["1.1.1.1"]}
+    assert installer.choose_web_filter_defaults([rows[2], lan])["interface"] == "Ethernet"
+    assert installer.choose_web_filter_defaults(rows[:2]) is None
+    assert installer.choose_web_filter_defaults([]) is None
+
+
+def test_web_filter_status_reads_intent_and_backup(tmp_path):
+    missing = installer.read_web_filter_status(tmp_path)
+    assert missing["known"] is False
+    assert "không rõ" in installer.describe_web_filter_status(missing)
+
+    (tmp_path / "config.json").write_text(json.dumps({"origin": "https://x:8443"}), encoding="utf-8")
+    off = installer.read_web_filter_status(tmp_path)
+    assert off["known"] and not off["configured"] and not off["active"]
+    assert installer.describe_web_filter_status(off) == "Lọc website: tắt"
+
+    (tmp_path / "config.json").write_text(json.dumps({
+        "origin": "https://x:8443", "dns_auto": {"interface": "Wi-Fi", "upstream": "10.73.158.90", "port": 53},
+    }), encoding="utf-8")
+    waiting = installer.read_web_filter_status(tmp_path)
+    assert waiting["configured"] and not waiting["active"] and waiting["interface"] == "Wi-Fi"
+    assert "chờ trẻ đăng nhập" in installer.describe_web_filter_status(waiting)
+
+    (tmp_path / "f2-network-backup.json").write_text("{}", encoding="utf-8")
+    assert "ĐANG BẬT (Wi-Fi)" in installer.describe_web_filter_status(installer.read_web_filter_status(tmp_path))
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell parser")
+def test_network_scripts_parse_and_auto_dry_run():
+    check = (
+        "$errors = $null; foreach ($f in @('scripts\\Set-F2LabNetwork.ps1','scripts\\Install-WindowsAgent.ps1')) { "
+        "[void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$errors); "
+        "if ($errors) { throw ('{0}: {1}' -f $f, $errors[0].Message) } }; 'parsed'"
+    )
+    code, out = installer.run_ps_encoded(check, cwd=ROOT)
+    assert code == 0 and "parsed" in out, out
+    for action in ("Auto", "AutoOff"):
+        kwargs = {"interface_alias": "Wi-Fi", "upstream": "1.1.1.1"} if action == "Auto" else {}
+        code, out = installer.run_ps_encoded(installer.build_f2_network_ps_script(action=action, **kwargs), cwd=ROOT)
+        assert code == 0 and "No changes without -Apply" in out, out
+
+
 def test_check_server_connection_against_real_tls_server(app, tmp_path):
     with tls_server(app, tmp_path) as (origin, pin, ca_path):
         ok = installer.check_server_connection(origin, [pin], ca_path)

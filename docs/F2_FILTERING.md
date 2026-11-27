@@ -41,6 +41,19 @@ Chạy PowerShell 5.1 với quyền Administrator **trong VM được ủy quy�
 .\scripts\Set-F2LabNetwork.ps1 -Action Restore -Apply
 ```
 
+### Lọc website tự động trên Máy Con
+
+Trình cài Máy Con có ô **Bật lọc website** (mặc định tắt). Có thể bật sau khi cài bằng **Nâng cao → Bật lọc website (tự động)** hoặc lệnh:
+
+```powershell
+.\install_child_agent.bat web-filter --enable            # xem trước card mạng và upstream tự nhận
+.\install_child_agent.bat web-filter --enable --apply    # lưu dns_auto (cần Administrator)
+.\install_child_agent.bat web-filter --status
+.\install_child_agent.bat web-filter --disable --apply   # xóa dns_auto và khôi phục DNS gốc
+```
+
+Chế độ này gọi `Set-F2LabNetwork.ps1 -Action Auto`, chỉ lưu `dns_auto` vào `config.json` và không đổi DNS ngay. Mỗi lần Tray của trẻ sẵn sàng, Service mở listener `127.0.0.1:53` rồi gọi `-Action Enable -SkipRestart` cho card đã lưu. Khi Service dừng vì bất kỳ lý do nào, nó khôi phục DNS từ bản sao lưu. Khi khởi động, nó khôi phục bản sao lưu còn sót sau mất điện trước khi chờ Tray. Với máy có nhiều card (VPN, máy ảo), `-AllowAdditionalAdapters` chỉ lọc card đã chọn và trình cài liệt kê các card không được lọc. Danh mục mặc định chỉ chứa tên miền mô phỏng, nên phụ huynh cần thêm quy tắc cho tên miền cụ thể. Đóng hẳn Chrome/Edge để chính sách tắt DoH có hiệu lực.
+
 Restore được gọi khi `Install-WindowsAgent.ps1 -Action RemoveService -Apply`. Manifest trong thư mục ProgramData có ACL của Service. Ghi lại hiện trạng DHCP/static và DNS registration của NIC trước bài thử để đối chiếu. Khi SCM hết số lần restart sau sự cố, quản trị viên chạy Restore từ console để phục hồi DNS. Script mặc định in kế hoạch khi thiếu `-Apply`.
 
 ### Cấu hình HTTPS lab

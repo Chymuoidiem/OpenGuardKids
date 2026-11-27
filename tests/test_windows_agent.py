@@ -329,6 +329,34 @@ def test_console_stops_when_tray_is_unavailable(monkeypatch, first_pulse):
     assert bridge.presence() == (False, False, None)
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows service module needs pywin32")
+def test_service_validates_auto_dns_intent_and_builds_enable_arguments():
+    from agent import windows_service
+
+    good = {"dns_auto": {"interface": "Wi-Fi 2", "upstream": "10.73.158.90", "port": 53,
+                         "manage_browser_dns": True, "allow_additional_adapters": True}}
+    auto = windows_service.auto_dns_settings(good)
+    assert auto == {"interface": "Wi-Fi 2", "upstream": "10.73.158.90", "port": 53,
+                    "manage_browser_dns": True, "allow_additional_adapters": True}
+    assert windows_service.auto_dns_arguments(auto) == [
+        "-Action", "Enable", "-InterfaceAlias", "Wi-Fi 2", "-Upstream", "10.73.158.90",
+        "-UpstreamPort", "53", "-Apply", "-SkipRestart", "-ManageBrowserDns", "-AllowAdditionalAdapters",
+    ]
+    plain = windows_service.auto_dns_settings({"dns_auto": {"interface": "Wi-Fi", "upstream": "1.1.1.1"}})
+    assert windows_service.auto_dns_arguments(plain)[-2:] == ["-Apply", "-SkipRestart"]
+
+    for bad in (
+        {}, {"dns_auto": "on"},
+        {"dns_auto": {"interface": "", "upstream": "1.1.1.1"}},
+        {"dns_auto": {"interface": "Wi-Fi", "upstream": "127.0.0.1"}},
+        {"dns_auto": {"interface": "Wi-Fi", "upstream": "0.0.0.0"}},
+        {"dns_auto": {"interface": "Wi-Fi", "upstream": "dns.example"}},
+        {"dns_auto": {"interface": "Wi-Fi", "upstream": "1.1.1.1", "port": True}},
+        {"dns_auto": {"interface": "Wi-Fi", "upstream": "1.1.1.1", "port": 70000}},
+    ):
+        assert windows_service.auto_dns_settings(bad) is None
+
+
 def test_freshness_and_tray_loss_suppress_lock(store):
     class Monotonic:
         stamp = 100.0

@@ -157,7 +157,7 @@ Tóm tắt; chi tiết và cách lấy SPKI pin ở [WINDOWS_AGENT.md](docs/WIND
    Nếu cài thất bại giữa chừng, script tự gỡ service và thư mục do lần chạy đó tạo; sửa nguyên nhân rồi chạy lại.
 3. **Tray:** đăng nhập console bằng tài khoản trẻ. Service tự mở Tray (biểu tượng chiếc khiên) và thông báo khởi động rồi mới chạy agent. Khi Tray không thể hiển thị hoặc mất tín hiệu, Service dừng. Khởi động lại bằng quyền quản trị sau khi đã khắc phục vấn đề hiển thị. Dùng console thay cho RDP.
 4. **Ghép đôi:** trên dashboard chọn hồ sơ → tạo mã 8 ký tự (hết hạn sau 10 phút) → nhập mã trong Tray.
-5. **Lọc DNS (tùy chọn, lab):** giữ Tray hoạt động trong console của trẻ, chạy `.\scripts\Set-F2LabNetwork.ps1 -Apply -InterfaceAlias <tên card> -Upstream <IP resolver lab> [-ManageBrowserDns]` bằng quyền quản trị. Script sao lưu DNS gốc trước khi đổi. Service dùng bản sao lưu này để khôi phục DNS nếu Tray không còn hoạt động.
+5. **Lọc website:** tick **Bật lọc website** khi cài (hoặc `install_child_agent.bat web-filter --enable --apply` sau khi cài). Service tự đổi DNS của card mạng chính sang Agent khi trẻ đăng nhập và khôi phục khi dừng ([chi tiết](docs/F2_FILTERING.md#lọc-website-tự-động-trên-máy-con)). Cách thủ công cho lab: giữ Tray hoạt động trong console của trẻ, chạy `.\scripts\Set-F2LabNetwork.ps1 -Apply -InterfaceAlias <tên card> -Upstream <IP resolver lab> [-ManageBrowserDns]` bằng quyền quản trị. Script sao lưu DNS gốc trước khi đổi. Service dùng bản sao lưu này để khôi phục DNS nếu Tray không còn hoạt động.
 
 ### Giờ học riêng cho website trên Windows
 

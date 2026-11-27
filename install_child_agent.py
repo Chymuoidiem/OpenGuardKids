@@ -9,6 +9,7 @@ import errno
 import hashlib
 import hmac
 import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -426,24 +427,164 @@ def build_f2_network_ps_script(
     upstream: str = "",
     upstream_port: int = 53,
     manage_browser_dns: bool = False,
+    allow_additional_adapters: bool = False,
     apply: bool = False,
     script_path: Path = F2_NET_PS1,
 ) -> str:
-    """Tạo lệnh PowerShell gọi scripts/Set-F2LabNetwork.ps1."""
-    if action not in ("Enable", "Restore"):
+    """Tạo lệnh PowerShell gọi scripts/Set-F2LabNetwork.ps1.
+
+    Enable/Restore đổi DNS ngay (cần Tray của trẻ đang chạy). Auto/AutoOff chỉ lưu hoặc xóa ý định
+    lọc website; Service tự chuyển DNS sang Agent khi Tray sẵn sàng và khôi phục khi dừng.
+    """
+    if action not in ("Enable", "Restore", "Auto", "AutoOff"):
         raise ValueError(f"Hành động DNS không hợp lệ: {action}")
     parts = [f"& {quote_ps_literal(script_path)}", "-Action", quote_ps_literal(action)]
-    if action == "Enable":
+    if action in ("Enable", "Auto"):
         if not interface_alias.strip() or not upstream.strip():
             raise ValueError("Cần tên card mạng (InterfaceAlias) và IP resolver (Upstream).")
+        try:
+            resolver = ipaddress.ip_address(upstream.strip())
+        except ValueError:
+            raise ValueError(f"IP resolver không hợp lệ: {upstream.strip()}") from None
+        if resolver.is_unspecified or (resolver.is_loopback and int(upstream_port) == 53):
+            raise ValueError("Upstream phải là resolver thật (không dùng 0.0.0.0 hay 127.0.0.1:53 của Agent).")
         parts.extend(["-InterfaceAlias", quote_ps_literal(interface_alias.strip())])
-        parts.extend(["-Upstream", quote_ps_literal(upstream.strip())])
+        parts.extend(["-Upstream", quote_ps_literal(str(resolver))])
         parts.extend(["-UpstreamPort", str(int(upstream_port))])
         if manage_browser_dns:
             parts.append("-ManageBrowserDns")
+        if allow_additional_adapters:
+            parts.append("-AllowAdditionalAdapters")
     if apply:
         parts.append("-Apply")
     return " ".join(parts)
+
+
+VIRTUAL_ADAPTER_TAGS = (
+    "virtualbox", "vmware", "vethernet", "hyper-v", "wsl", "loopback", "vpn", "radmin", "hamachi",
+    "zerotier", "tailscale", "wireguard", "nordlynx", "openvpn", "tap-", "tun", "wintun",
+)
+
+
+def _is_virtual_adapter(row: dict) -> bool:
+    text = f"{row.get('name', '')} {row.get('description', '')}".lower()
+    return any(tag in text for tag in VIRTUAL_ADAPTER_TAGS)
+
+
+def _usable_resolver(value) -> str:
+    try:
+        address = ipaddress.ip_address(str(value).strip())
+    except ValueError:
+        return ""
+    if address.version != 4 or address.is_loopback or address.is_unspecified or address.is_link_local:
+        return ""
+    return str(address)
+
+
+def choose_web_filter_defaults(rows: list[dict]) -> dict | None:
+    """Chọn card mạng thật có default route ưu tiên nhất và resolver gốc của nó làm upstream.
+
+    rows: [{name, description, gateway, metric, dns: [...]}] cho các card đang Up.
+    """
+    candidates = [
+        row for row in rows
+        if isinstance(row, dict) and str(row.get("name", "")).strip()
+        and _usable_resolver(row.get("gateway")) and not _is_virtual_adapter(row)
+    ]
+    if not candidates:
+        return None
+    candidates.sort(key=lambda row: row.get("metric") if isinstance(row.get("metric"), int) else 1 << 30)
+    chosen = candidates[0]
+    upstream, source = "", "gateway"
+    for item in chosen.get("dns") or []:
+        upstream = _usable_resolver(item)
+        if upstream:
+            source = "dns"
+            break
+    if not upstream:
+        upstream = _usable_resolver(chosen.get("gateway"))
+    others = [str(row.get("name")) for row in rows
+              if isinstance(row, dict) and row.get("name") and row.get("name") != chosen["name"]]
+    return {"interface": str(chosen["name"]), "upstream": upstream, "source": source, "others": others}
+
+
+def detect_web_filter_defaults() -> dict | None:
+    """Đọc (chỉ đọc) card mạng đang Up, default route và DNS hiện tại để gợi ý cấu hình lọc website."""
+    if sys.platform != "win32":
+        return None
+    script = (
+        "$routes = @(Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue); "
+        "$rows = @(Get-NetAdapter | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { "
+        "$a = $_; "
+        "$if = Get-NetIPInterface -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue; "
+        "$r = $routes | Where-Object { $_.ifIndex -eq $a.ifIndex } | Sort-Object RouteMetric | Select-Object -First 1; "
+        "$dns = (Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses; "
+        "[pscustomobject]@{ name = $a.Name; description = $a.InterfaceDescription; "
+        "gateway = $(if ($r) { [string]$r.NextHop } else { '' }); "
+        "metric = $(if ($r -and $if) { [int]$r.RouteMetric + [int]$if.InterfaceMetric } else { $null }); "
+        "dns = @($dns) } }); "
+        "ConvertTo-Json -InputObject $rows -Compress -Depth 4"
+    )
+    try:
+        code, out = run_ps_encoded(script, timeout=20, stdout_only=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if code != 0 or not out:
+        return None
+    try:
+        rows = json.loads(out.strip().splitlines()[-1])
+    except ValueError:
+        return None
+    if isinstance(rows, dict):
+        rows = [rows]
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and isinstance(row.get("dns"), str):
+            row["dns"] = [row["dns"]]
+    return choose_web_filter_defaults(rows if isinstance(rows, list) else [])
+
+
+def read_web_filter_status(data_dir: Path | None = None) -> dict:
+    """Đọc trạng thái lọc website từ config.json và bản sao lưu DNS (cần quyền Administrator)."""
+    if data_dir is None:
+        data_dir = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / INSTALL_DIR_NAME
+    status = {"known": False, "configured": False, "active": False, "interface": "", "upstream": ""}
+    try:
+        raw = (data_dir / "config.json").read_text(encoding="utf-8-sig")
+        active = (data_dir / "f2-network-backup.json").is_file()
+    except (OSError, UnicodeDecodeError):
+        return status
+    try:
+        settings = json.loads(raw)
+    except ValueError:
+        return status
+    auto = settings.get("dns_auto") if isinstance(settings, dict) else None
+    status["known"] = True
+    status["active"] = active
+    if isinstance(auto, dict):
+        status["configured"] = True
+        status["interface"] = str(auto.get("interface", ""))
+        status["upstream"] = str(auto.get("upstream", ""))
+    return status
+
+
+def describe_web_filter_status(status: dict) -> str:
+    if not status.get("known"):
+        return "Lọc website: không rõ (cần quyền Admin)"
+    if status.get("configured") and status.get("active"):
+        return f"Lọc website: ĐANG BẬT ({status.get('interface')})"
+    if status.get("configured"):
+        return "Lọc website: đã bật, chờ trẻ đăng nhập"
+    if status.get("active"):
+        return "Lọc website: DNS Lab thủ công"
+    return "Lọc website: tắt"
+
+
+WEB_FILTER_NOTE = (
+    "Lọc website đã được lưu. DNS của máy chỉ chuyển sang Agent (127.0.0.1) khi tài khoản trẻ đăng nhập "
+    "và biểu tượng chiếc khiên chạy; Service tự khôi phục DNS gốc khi dừng hoặc khi trẻ đăng xuất. "
+    "Danh mục mặc định chỉ chứa tên miền mô phỏng (.test): hãy thêm quy tắc chặn tên miền cụ thể trên Dashboard. "
+    "Đóng hẳn Chrome/Edge rồi mở lại để chính sách tắt Secure DNS (DoH) có hiệu lực."
+)
 
 
 def is_windows_64bit() -> bool:
@@ -1110,8 +1251,8 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
 
     root = tk.Tk()
     root.title("OpenGuard Kids – Trình Cài Đặt Máy Trẻ")
-    root.geometry("640x430")
-    root.minsize(580, 400)
+    root.geometry("640x480")
+    root.minsize(580, 450)
     root.configure(background=CANVAS)
 
     style = ttk.Style(root)
@@ -1140,8 +1281,10 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
     ready_detail_var = tk.StringVar()
     svc_summary_var = tk.StringVar(value="Service: Đang kiểm tra...")
     iface_var = tk.StringVar()
-    upstream_var = tk.StringVar(value="10.0.2.3")
+    upstream_var = tk.StringVar()
     manage_doh_var = tk.BooleanVar(value=True)
+    web_filter_var = tk.BooleanVar(value=bool(getattr(initial_args, "web_filter", False)))
+    web_filter_hint_var = tk.StringVar(value="Đang dò card mạng...")
 
     state: dict = {
         "closing": False,
@@ -1150,6 +1293,8 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
         "py_paths": [],
         "adapters": [],
         "service_installed": False,
+        "web_defaults": None,
+        "web_detected": False,
     }
 
     main_area = tk.Frame(root, bg=CANVAS)
@@ -1207,6 +1352,14 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
         bg=SURFACE, fg=MUTED, font=("Segoe UI", 8), anchor="w",
     ).grid(row=2, column=0, columnspan=3, sticky="w", pady=(0, 2))
 
+    ttk.Checkbutton(
+        form_card,
+        text="Bật lọc website (khi trẻ đăng nhập, đổi DNS máy này sang Agent; tự khôi phục khi dừng)",
+        variable=web_filter_var,
+    ).grid(row=4, column=0, columnspan=3, sticky="w", pady=(4, 0))
+    tk.Label(form_card, textvariable=web_filter_hint_var, bg=SURFACE, fg=MUTED, font=("Segoe UI", 8),
+             anchor="w", justify="left", wraplength=560).grid(row=5, column=0, columnspan=3, sticky="w")
+
     ca_lbl = tk.Label(form_card, text="Chứng chỉ CA (.pem):", bg=SURFACE, fg=INK, font=("Segoe UI", 10))
     ca_entry = ttk.Entry(form_card, textvariable=ca_var, font=("Segoe UI", 10))
     ca_btn = ttk.Button(form_card, text="Chọn tệp...", style="Compact.TButton",
@@ -1253,7 +1406,7 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
         else:
             log_box.pack_forget()
             btn_toggle_log.configure(text="Xem nhật ký")
-            root.geometry(f"{max(root.winfo_width(), 640)}x430")
+            root.geometry(f"{max(root.winfo_width(), 640)}x480")
 
     def log(message: str):
         if state["closing"]:
@@ -1289,6 +1442,8 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
         svc_line = f"Service '{SERVICE_NAME}': {svc['service_state']}"
         if svc["service_account"]:
             svc_line += f" ({svc['service_account']})"
+        if installed:
+            svc_line += " · " + describe_web_filter_status(read_web_filter_status())
         svc_summary_var.set(svc_line)
 
         pythons = find_all_users_pythons()
@@ -1308,6 +1463,20 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
 
         adapters = list_active_network_adapters()
         state["adapters"] = adapters
+        if not state["web_detected"]:
+            state["web_detected"] = True
+            web = detect_web_filter_defaults()
+            state["web_defaults"] = web
+            if web:
+                iface_var.set(web["interface"])
+                upstream_var.set(web["upstream"])
+                origin_label = "DNS hiện tại" if web["source"] == "dns" else "gateway"
+                hint = f"Card mạng: {web['interface']} · upstream ({origin_label}): {web['upstream']}"
+                if web["others"]:
+                    hint += f" · Card khác không được lọc: {', '.join(web['others'])}"
+                web_filter_hint_var.set(hint)
+            else:
+                web_filter_hint_var.set("Không tự nhận được card mạng thật; chỉnh trong 'Nâng cao...' trước khi bật.")
         if adapters and not iface_var.get().strip():
             iface_var.set(adapters[0])
 
@@ -1417,6 +1586,42 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
             on_elevate()
         return False
 
+    def _web_filter_script() -> str:
+        return build_f2_network_ps_script(
+            action="Auto",
+            interface_alias=iface_var.get(),
+            upstream=upstream_var.get(),
+            manage_browser_dns=manage_doh_var.get(),
+            allow_additional_adapters=len(state["adapters"]) > 1,
+            apply=True,
+        )
+
+    def enable_web_filter(parent=None, *, confirm: bool = True):
+        if not _require_admin_prompt():
+            return
+        try:
+            script = _web_filter_script()
+        except ValueError as exc:
+            messagebox.showerror("OpenGuard Kids", f"{exc}\n(Chỉnh card mạng / upstream trong 'Nâng cao...')", parent=parent or root)
+            return
+        if confirm and not messagebox.askyesno(
+            "Bật lọc website",
+            f"Khi tài khoản trẻ đăng nhập, DNS của card '{iface_var.get()}' sẽ chuyển sang Agent (127.0.0.1), "
+            f"truy vấn được phép chuyển tiếp tới {upstream_var.get()}.\n"
+            f"{'Chrome/Edge sẽ tắt Secure DNS (DoH). ' if manage_doh_var.get() else ''}"
+            "Service tự khôi phục DNS gốc khi dừng.\n\nTiếp tục?",
+            parent=parent or root,
+        ):
+            return
+        _run_ps_bg("Bật lọc website", script, on_success=lambda: log(WEB_FILTER_NOTE))
+
+    def disable_web_filter(parent=None):
+        if not _require_admin_prompt():
+            return
+        if not messagebox.askyesno("Tắt lọc website", "Tắt lọc website và khôi phục DNS gốc của máy?", parent=parent or root):
+            return
+        _run_ps_bg("Tắt lọc website", build_f2_network_ps_script(action="AutoOff", apply=True))
+
     def on_check_server():
         try:
             ca_path = Path(ca_var.get().strip()) if ca_var.get().strip() else None
@@ -1463,9 +1668,17 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
             f"Xác nhận cài đặt OpenGuard Kids lên máy trẻ?\n\n"
             f"- Máy Mẹ: {cfg.origin}\n"
             f"- Tài khoản trẻ: {cfg.child_account}\n"
-            f"- Chứng chỉ CA: {cfg.ca_pem.name if cfg.ca_pem else '(hệ thống)'}\n\n"
+            f"- Chứng chỉ CA: {cfg.ca_pem.name if cfg.ca_pem else '(hệ thống)'}\n"
+            f"- Lọc website: {'BẬT — card ' + iface_var.get() + ', upstream ' + upstream_var.get() if web_filter_var.get() else 'tắt'}\n\n"
             "Trình cài đặt sẽ cấu hình Windows Service OpenGuardKids (LocalSystem), đồng bộ uv.lock và khởi động dịch vụ."
         )
+        want_web_filter = web_filter_var.get()
+        if want_web_filter:
+            try:
+                web_script = _web_filter_script()
+            except ValueError as exc:
+                messagebox.showerror("OpenGuard Kids", f"Lọc website: {exc}\n(Chỉnh card mạng / upstream trong 'Nâng cao...' hoặc bỏ tick)", parent=root)
+                return
         if not messagebox.askyesno("Xác nhận cài đặt", summary, parent=root):
             return
         script = build_install_ps_script(
@@ -1479,11 +1692,16 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
             apply=True,
         )
 
+        def after_check():
+            log("\n" + pairing_instructions(cfg.child_account))
+            if want_web_filter:
+                _run_ps_bg("Bật lọc website", web_script, on_success=lambda: log(WEB_FILTER_NOTE))
+
         def after_install():
             _run_ps_bg(
                 "Kiểm tra Service sau cài đặt",
                 build_test_ps_script(stage="CheckService"),
-                on_success=lambda: log("\n" + pairing_instructions(cfg.child_account)),
+                on_success=after_check,
             )
 
         _run_ps_bg("Cài đặt OpenGuard Kids Agent", script, on_success=after_install)
@@ -1667,7 +1885,8 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
             try:
                 script = build_f2_network_ps_script(
                     action="Enable", interface_alias=iface_var.get(), upstream=upstream_var.get(),
-                    manage_browser_dns=manage_doh_var.get(), apply=True,
+                    manage_browser_dns=manage_doh_var.get(),
+                    allow_additional_adapters=len(state["adapters"]) > 1, apply=True,
                 )
             except ValueError as exc:
                 messagebox.showerror("OpenGuard Kids", str(exc), parent=adv)
@@ -1697,9 +1916,18 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
         tk.Label(dns_r, text="Card mạng:", bg=SURFACE, fg=INK).pack(side="left")
         ttk.Combobox(dns_r, textvariable=iface_var, values=state["adapters"], width=15).pack(side="left", padx=4)
         tk.Label(dns_r, text="Upstream:", bg=SURFACE, fg=INK).pack(side="left")
-        ttk.Entry(dns_r, textvariable=upstream_var, width=12).pack(side="left", padx=4)
+        ttk.Entry(dns_r, textvariable=upstream_var, width=14).pack(side="left", padx=4)
         ttk.Checkbutton(dns_r, text="Tắt DoH", variable=manage_doh_var).pack(side="left", padx=4)
-        ttk.Button(dns_r, text="Bật DNS Lab", style="Compact.TButton", command=do_dns_enable).pack(side="left", padx=4)
+        ttk.Button(dns_r, text="Bật DNS Lab ngay", style="Compact.TButton", command=do_dns_enable).pack(side="left", padx=4)
+
+        web_r = tk.Frame(extra_card, bg=SURFACE)
+        web_r.pack(fill="x", pady=(6, 0))
+        ttk.Button(web_r, text="Bật lọc website (tự động)", style="Compact.TButton",
+                   command=lambda: enable_web_filter(adv)).pack(side="left", padx=(0, 6))
+        ttk.Button(web_r, text="Tắt lọc website", style="Compact.TButton",
+                   command=lambda: disable_web_filter(adv)).pack(side="left", padx=(0, 6))
+        tk.Label(web_r, text="Tự động: Service bật DNS khi trẻ đăng nhập, khôi phục khi dừng.",
+                 bg=SURFACE, fg=MUTED, font=("Segoe UI", 8)).pack(side="left")
 
     def on_close():
         state["closing"] = True
@@ -1718,6 +1946,43 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
     root.mainloop()
     return 0
 
+
+
+def run_web_filter_command(
+    *,
+    enable: bool,
+    apply: bool,
+    interface: str | None = None,
+    upstream: str | None = None,
+    manage_browser_dns: bool = True,
+) -> int:
+    """Bật (Auto) hoặc tắt (AutoOff) lọc website từ dòng lệnh; tự nhận card mạng nếu không chỉ định."""
+    if not enable:
+        code, out = run_ps_encoded(build_f2_network_ps_script(action="AutoOff", apply=apply), cwd=ROOT)
+        if out:
+            print(out)
+        return code
+    detected = detect_web_filter_defaults() if not (interface and upstream) else None
+    interface = interface or (detected or {}).get("interface", "")
+    upstream = upstream or (detected or {}).get("upstream", "")
+    others = (detected or {}).get("others") or [
+        name for name in list_active_network_adapters() if name != interface
+    ]
+    try:
+        script = build_f2_network_ps_script(
+            action="Auto", interface_alias=interface, upstream=upstream,
+            manage_browser_dns=manage_browser_dns, allow_additional_adapters=bool(others), apply=apply,
+        )
+    except ValueError as exc:
+        print(f"[LOI] {exc} Hãy truyền --interface và --upstream.")
+        return 2
+    print(f"Lọc website: card '{interface}', upstream {upstream}" + (f"; card khác không được lọc: {', '.join(others)}" if others else ""))
+    code, out = run_ps_encoded(script, cwd=ROOT)
+    if out:
+        print(out)
+    if code == 0 and apply:
+        print(WEB_FILTER_NOTE)
+    return code
 
 
 def _prompt_with_default(label: str, default: str = "") -> str:
@@ -1869,6 +2134,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--child-account", help="Tên tài khoản Windows Standard User của trẻ.")
     parser.add_argument("--python-exe", help="Đường dẫn python.exe x64 trong Program Files.")
     parser.add_argument("--uv-exe", help="Đường dẫn uv.exe.")
+    parser.add_argument("--web-filter", action="store_true", help="Tick sẵn ô 'Bật lọc website' trong giao diện.")
 
     sub = parser.add_subparsers(dest="command")
 
@@ -1896,7 +2162,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p_inst.add_argument("--python-exe")
     p_inst.add_argument("--uv-exe")
     p_inst.add_argument("--ca")
+    p_inst.add_argument("--web-filter", action="store_true", help="Bật lọc website tự động sau khi cài.")
     p_inst.add_argument("--apply", action="store_true")
+
+    p_web = sub.add_parser("web-filter", help="Bật/tắt lọc website tự động (cần --apply để thực thi).")
+    p_web_mode = p_web.add_mutually_exclusive_group(required=True)
+    p_web_mode.add_argument("--enable", action="store_true")
+    p_web_mode.add_argument("--disable", action="store_true")
+    p_web_mode.add_argument("--status", action="store_true")
+    p_web.add_argument("--interface", help="Tên card mạng (mặc định: tự nhận card có default route).")
+    p_web.add_argument("--upstream", help="IP resolver gốc (mặc định: DNS hiện tại của card).")
+    p_web.add_argument("--keep-browser-doh", action="store_true", help="Không đặt chính sách tắt DoH cho Chrome/Edge.")
+    p_web.add_argument("--apply", action="store_true")
 
     p_ver = sub.add_parser("verify", help="Chạy Test-WindowsAgentVm.ps1.")
     p_ver.add_argument("--stage", choices=("CheckService", "CheckChild", "CheckCleanup"), default="CheckService")
@@ -1958,8 +2235,19 @@ def main(argv: list[str] | None = None) -> int:
             if vout:
                 print(vout)
             print("\n" + pairing_instructions(cfg.child_account))
+            if vcode == 0 and args.command == "install" and args.web_filter:
+                return run_web_filter_command(enable=True, apply=True)
             return vcode
         return code
+    if args.command == "web-filter":
+        if args.status:
+            status = read_web_filter_status()
+            print(describe_web_filter_status(status))
+            return 0 if status["known"] else 1
+        return run_web_filter_command(
+            enable=args.enable, apply=args.apply, interface=args.interface,
+            upstream=args.upstream, manage_browser_dns=not args.keep_browser_doh,
+        )
     if args.command == "verify":
         code, out = run_ps_encoded(build_test_ps_script(stage=args.stage, child_account=args.child_account), cwd=ROOT)
         if out:
