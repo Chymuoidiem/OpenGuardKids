@@ -71,7 +71,7 @@ def dns_samples(server, port, names, samples, *, tcp=False, timeout=3.0, clock=t
         try:
             response = (dns.query.tcp if tcp else dns.query.udp)(query, server, port=port, timeout=timeout)
             outcome = dns.rcode.to_text(response.rcode())
-        except Exception as exc:  # timeouts are measurements too; record them, do not drop them
+        except Exception as exc:
             outcome = type(exc).__name__
         rows.append((index, name, round((clock() - started) * 1000, 3), outcome))
     return rows

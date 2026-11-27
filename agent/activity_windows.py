@@ -32,8 +32,6 @@ def trusted_roots():
     return tuple(dict.fromkeys(Path(root) for root in roots if root))
 
 
-# SYSTEM, Administrators and TrustedInstaller. A file the child copied (for example into
-# C:\Windows\Temp, which Standard Users may write) is owned by the child instead.
 TRUSTED_OWNERS = frozenset({"S-1-5-18", "S-1-5-32-544",
                             "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"})
 
@@ -45,7 +43,6 @@ def image_owner(path):
 
 def protected_image(path, roots=None, owner=image_owner):
     """True only for an administrator-owned image below Windows or the agent's interpreter."""
-    # WindowsPath comparison is case-insensitive.
     if not any(path.is_relative_to(root) for root in roots or trusted_roots()):
         return False
     try:
@@ -76,14 +73,11 @@ _get_tick_count64.restype = ctypes.c_ulonglong
 
 
 def elapsed_clock():
-    # Includes suspend/hibernate, so policy freshness cannot be extended by sleep.
     return _get_tick_count64() / 1000
 
 
 def awake_clock():
     value = ctypes.c_ulonglong()
-    # The tick-based variant quantizes each sample up to ~15.6ms. The precise
-    # Windows 10+ API avoids accumulating that quantization in usage accounting.
     _unbiased_precise(ctypes.byref(value))
     return value.value / 10_000_000
 
@@ -206,7 +200,6 @@ class Identity:
                     return False
                 path = image_path(handle).resolve(strict=True)
                 windows = Path(os.environ["SystemRoot"]).resolve(strict=True)
-                # Genuine Windows images stay untouchable; a child-owned copy below Windows does not.
                 if ((path.is_relative_to(windows) and protected_image(path, (windows,)))
                         or path.name.casefold() != sample["app"]
                         or file_identity(path.stat()) != sample["image_identity"]):

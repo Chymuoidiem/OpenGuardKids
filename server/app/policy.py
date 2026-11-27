@@ -9,7 +9,6 @@ from .schemas import PolicyDraft, PolicyEnvelope, Quota, SlotMatrix, utc_text
 from .security import digest, encode, new_id
 
 
-# The server adds actor and revision metadata to a request body of up to 256 KiB.
 MAX_ENVELOPE_BYTES = 512 * 1024
 
 

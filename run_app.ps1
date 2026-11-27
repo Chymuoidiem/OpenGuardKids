@@ -1,7 +1,4 @@
-﻿# ========================================================
-# OpenGuard Kids - 1-Click Startup Script (PowerShell)
-# ========================================================
-param(
+﻿param(
     [string]$ListenHost = "127.0.0.1",
     [ValidateRange(1, 65535)][int]$Port = 8443,
     [string]$PublicHost = "localhost",
@@ -19,7 +16,6 @@ try {
     [Console]::InputEncoding = $Utf8NoBom
     [Console]::OutputEncoding = $Utf8NoBom
 } catch {
-    # Bỏ qua nếu tiến trình không gắn console chuẩn
 }
 $OutputEncoding = $Utf8NoBom
 $env:PYTHONUTF8 = "1"
@@ -42,7 +38,6 @@ Write-Host "====================================================" -ForegroundCol
 Write-Host "       KHỞI CHẠY HỆ THỐNG OPENGUARD KIDS            " -ForegroundColor Cyan
 Write-Host "====================================================" -ForegroundColor Cyan
 
-# 1. Kiểm tra uv (tự cài bằng pip nếu thiếu) và đồng bộ môi trường .venv
 Write-Host "[1/6] Kiểm tra môi trường & đồng bộ thư viện..." -ForegroundColor Yellow
 
 $UvExe = $null
@@ -73,7 +68,6 @@ if (Get-Command uv -ErrorAction SilentlyContinue) {
                     $FoundOldVersion = ($VerOut | Out-String).Trim()
                 }
             } catch {
-                # Bỏ qua alias Windows Store nếu Python chưa cài thật
             }
         }
     }
@@ -95,7 +89,6 @@ if (Get-Command uv -ErrorAction SilentlyContinue) {
         exit $LASTEXITCODE
     }
 
-    # Gọi trực tiếp qua 'python -m uv' để chạy tiếp ngay không cần mở lại PowerShell
     $UvExe = $PyExe
     $UvPrefixArgs = $PyPrefixArgs + @("-m", "uv")
     Write-Host " -> Đã cài xong 'uv'." -ForegroundColor Green
@@ -111,7 +104,6 @@ if (-not (Test-Path -LiteralPath $VenvPython)) {
     exit 1
 }
 
-# 2. Tạo hoặc đọc Master Key
 Write-Host "[2/6] Thiết lập khóa mã hóa (Master Key)..." -ForegroundColor Yellow
 $DataName = if ($LanMode) { "lan" } else { "demo" }
 $KeyName = "$DataName-master.key"
@@ -147,7 +139,6 @@ if ($LanMode) {
     $env:OGK_DEMO_PASSWORD = $LoopbackDemoPassword
 }
 
-# 3. Tạo chứng chỉ TLS Lab nếu chưa có
 Write-Host "[3/6] Kiểm tra chứng chỉ HTTPS (TLS)..." -ForegroundColor Yellow
 $CertPath = Resolve-ProjectFile $CertFile
 $KeyPath = Resolve-ProjectFile $KeyFilePem
@@ -164,7 +155,6 @@ if (-not (Test-Path -LiteralPath $CertPath -PathType Leaf) -or -not (Test-Path -
     exit 1
 }
 
-# 4. Migrate database & Seed demo account (dùng loopback origin theo yêu cầu của seed_demo)
 Write-Host "[4/6] Cập nhật Database & Tài khoản Demo..." -ForegroundColor Yellow
 & $VenvPython -m alembic upgrade head
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -178,7 +168,6 @@ if ($LanMode -and $SeedResult -contains "Created: demo.parent") {
 Remove-Item Env:OGK_DEMO_PASSWORD -ErrorAction SilentlyContinue
 $env:OGK_ORIGIN = $OriginUrl
 
-# Kiểm tra và giải phóng cổng nếu còn tiến trình python cũ
 $PortOwners = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique
 foreach ($OwnerPid in $PortOwners) {
     $Proc = Get-Process -Id $OwnerPid -ErrorAction SilentlyContinue
@@ -192,7 +181,6 @@ foreach ($OwnerPid in $PortOwners) {
     }
 }
 
-# 5. Tự động mở trình duyệt sau 3 giây
 Write-Host "[5/6] Lên lịch tự động mở Web Dashboard..." -ForegroundColor Yellow
 if (-not $NoBrowser) {
     Start-Job -ScriptBlock {
@@ -202,7 +190,6 @@ if (-not $NoBrowser) {
     } -ArgumentList $OriginUrl | Out-Null
 }
 
-# 6. Khởi động Web Server
 Write-Host "[6/6] Khởi động OpenGuard Kids Server tại $OriginUrl (listen ${ListenHost}:${Port})..." -ForegroundColor Green
 Write-Host "----------------------------------------------------" -ForegroundColor Gray
 Write-Host "Dashboard URL  : $OriginUrl" -ForegroundColor White

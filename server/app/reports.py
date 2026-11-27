@@ -156,7 +156,6 @@ def report(db, child, stamp, week=None, *, include_devices=False):
     monday = (week or today) - timedelta(days=(week or today).weekday())
     if monday > today or monday + timedelta(days=7) <= today - timedelta(days=90):
         raise ApiError(422, "report_week", "Tuần đã chọn nằm ngoài phạm vi báo cáo.")
-    # Keep four calendar weeks ending at the selected week for the weekly chart.
     first = min(monday - timedelta(days=21), today)
     last = max(monday + timedelta(days=6), today)
     days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
@@ -184,8 +183,6 @@ def report(db, child, stamp, week=None, *, include_devices=False):
     ).order_by(events.c.ts, events.c.device_id, events.c.subject, events.c.duration_sec.desc())):
         day = local_day(event.ts, zone)
         if event.type == "app_stop":
-            # F1 timestamps a segment at its start and splits at midnight.
-            # Attribute only non-overlapping foreground seconds covered by settled usage.
             key = event.device_id, day.isoformat()
             start = max(event.ts, ends.get(key, 0))
             end = min(event.ts + event.duration_sec, bounds[day][1], stamp + 1)

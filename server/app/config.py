@@ -11,8 +11,6 @@ class Settings:
     origin: str = "https://localhost:8443"
     allow_registration: bool = False
     demo: bool = False
-    # Append-only erasure journal kept outside database backups. It is replayed on
-    # startup so restoring an older database cannot resurrect an erased profile.
     deletion_journal: str | None = None
 
     @property

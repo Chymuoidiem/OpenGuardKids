@@ -810,9 +810,6 @@ def export_child_zip_package(
     )
 
 
-# ---------------------------------------------------------------------------
-# Giao diện đồ họa Tkinter: Khóa Trung Tâm Điều Khiển ở chế độ Máy Con
-# ---------------------------------------------------------------------------
 
 GUI_MODE_OPTIONS = (
     ("localhost", "Chạy đơn máy (Localhost)", "Chạy nhanh Server & mở Web Dashboard ngay trên máy này."),
@@ -1096,9 +1093,6 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         "last_child_panel_sig": None,
     }
 
-    # ------------------------------------------------------------------
-    # HEADER BANNER CHUNG
-    # ------------------------------------------------------------------
     hdr_wrap = tk.Frame(root, bg=HEADER)
     hdr_wrap.pack(fill="x")
     tk.Frame(hdr_wrap, bg=ACCENT, height=3).pack(fill="x")
@@ -1130,9 +1124,6 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     )
     header_pill.pack(side="right", padx=(10, 0))
 
-    # ==================================================================
-    # VÙNG A: TRUNG TÂM ĐIỀU KHIỂN
-    # ==================================================================
     main_area = tk.Frame(root, bg=CANVAS)
 
     step1_outer, step1_body = make_card(
@@ -1363,9 +1354,6 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
 
     StyledButton(log_hdr, text="Xóa", variant="compact", command=on_clear_log).pack(side="right")
 
-    # ==================================================================
-    # VÙNG B: BẢNG ĐIỀU KHIỂN CỦA TRẺ
-    # ==================================================================
     child_mode_area = tk.Frame(root, bg=CANVAS)
 
     c_quota = tk.Frame(child_mode_area, bg=ACCENT_SOFT, highlightbackground=ACCENT_BORDER, highlightthickness=1, padx=16, pady=11)
@@ -2372,9 +2360,6 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         except OSError as exc:
             messagebox.showerror("OpenGuard Kids", f"Không mở được bản mô phỏng: {exc}", parent=root)
 
-    # ------------------------------------------------------------------
-    # CỬA SỔ CÔNG CỤ NÂNG CAO (3 TAB)
-    # ------------------------------------------------------------------
     def on_open_advanced():
         if state["child_locked"]:
             on_request_parent_unlock()
@@ -2401,7 +2386,6 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         nb = ttk.Notebook(adv, style="OGK.TNotebook")
         nb.pack(fill="both", expand=True, padx=14, pady=12)
 
-        # --- TAB 1: Cấu hình Server, Chứng chỉ & Web ---
         tab_net = tk.Frame(nb, bg=SURFACE, padx=16, pady=14)
         nb.add(tab_net, text="  🌐 Kết nối & Chứng chỉ  ")
         tab_net.columnconfigure(1, weight=1)
@@ -2447,7 +2431,6 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
 
         StyledButton(net_btns, text="Chép lệnh Firewall", variant="compact", command=do_copy_firewall).pack(side="left")
 
-        # --- TAB 2: Tạo mã ghép đôi 8 ký tự (Máy Mẹ) ---
         tab_pair = tk.Frame(nb, bg=SURFACE, padx=16, pady=14)
         nb.add(tab_pair, text="  🔑 Tạo mã ghép đôi (Máy Mẹ)  ")
         tab_pair.columnconfigure(1, weight=1)
@@ -2580,7 +2563,6 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         tk.Label(code_strip, text="MÃ GHÉP ĐÔI 8 KÝ TỰ:", bg=ACCENT_SOFT, fg=MUTED, font=("Segoe UI", 9, "bold")).pack(side="left")
         tk.Label(code_strip, textvariable=generated_code_var, bg=ACCENT_SOFT, fg=ACCENT, font=("Consolas", 16, "bold")).pack(side="left", padx=12)
 
-        # --- TAB 3: Đóng gói .zip, VM & Kiểm thử ---
         tab_tools = tk.Frame(nb, bg=SURFACE, padx=16, pady=14)
         nb.add(tab_tools, text="  📦 Đóng gói, VM & Kiểm thử  ")
 
@@ -2739,9 +2721,6 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     return 0
 
 
-# ---------------------------------------------------------------------------
-# Menu CLI tương tác (--cli) theo đúng luồng 3 bước
-# ---------------------------------------------------------------------------
 
 def wait_for_server_in_cmd(proc, *, stdin_stream=None, log_fn=print) -> int:
     """Chờ server trong CMD và hỗ trợ dừng an toàn bằng lệnh 'stop'/'q' hoặc Ctrl+C."""

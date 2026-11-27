@@ -119,7 +119,7 @@ class Tray:
         cls.lpfnWndProc = self.window_proc
         self.atom = win32gui.RegisterClass(cls)
         self.hwnd = win32gui.CreateWindowEx(0, self.atom, TITLE, 0, 0, 0, 0, 0, 0, 0, cls.hInstance, None)
-        self.icon = win32gui.LoadIcon(0, 32518)  # IDI_SHIELD
+        self.icon = win32gui.LoadIcon(0, 32518)
         self.install_icon()
         self.balloon(STARTUP)
         self.root.after(100, self.update)
@@ -348,9 +348,6 @@ class Tray:
         self.data_text.yview_moveto(scroll)
 
     def exchange_job(self, body):
-        # The service pipe has a single instance and is re-armed ~25 ms after each
-        # exchange, so opening it right after the pulse usually hits ERROR_PIPE_BUSY
-        # (231) or a not-yet-listening pipe (2). Retry briefly instead of dropping the job.
         deadline = time.monotonic() + 1.5
         while True:
             try:

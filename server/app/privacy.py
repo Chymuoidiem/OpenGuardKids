@@ -27,8 +27,6 @@ from .security import digest, keyed_hash, new_id
 
 router = APIRouter(tags=["privacy"])
 ACTIVITY_AGE = 90 * 86400
-# Backups are limited to ACTIVITY_AGE (PRIVACY.md), so older journal lines are already
-# reflected in every backup that may still be restored.
 JOURNAL_GUARD = RLock()
 
 
@@ -58,7 +56,6 @@ def read_journal(path):
         try:
             record = json.loads(line)
         except ValueError:
-            # Only the final line can be torn by a crash, and then its deletion never committed.
             if index == len(lines) - 1:
                 break
             raise RuntimeError("Deletion journal is corrupt; refusing to start without erasure history") from None
@@ -190,7 +187,6 @@ def start_deletion(body: Deletion, request: Request):
             db.add(DeletionTarget(proof_hash=proof, job_id=job.id, label=index))
         purge_child(db, child.id, devices)
         db.flush()
-        # Journal before commit: a restore of an older backup replays this erasure.
         append_journal(settings(request).journal_path, {
             "type": "deletion", "job_id": job.id, "owner_id": actor.user.id, "child_id": child.id,
             "requested_at": stamp, "targets": targets})
@@ -259,8 +255,6 @@ def clean_expired(database, stamp, journal=None):
     cutoff = stamp - ACTIVITY_AGE
     if journal is not None:
         prune_journal(journal, stamp)
-    # Use a conservative UTC day boundary for F1 rows in all supported timezones.
-    # No grant older than this can be used offline or restored to today's quota.
     old_day = (datetime.fromtimestamp(cutoff, timezone.utc).date() - timedelta(days=1)).isoformat()
     with transaction(database) as db:
         db.execute(delete(events).where(events.c.ts <= cutoff))

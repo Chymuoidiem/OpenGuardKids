@@ -103,8 +103,6 @@ def hint(websocket, device_id):
         if device.id != str(device_id):
             raise missing()
         version = db.get(Policy, device.child_id).current_version
-        # The outbox is a durable commit journal; WS is a wake-up hint. Delivery of
-        # the command itself and terminal ACK are persisted independently.
         marker = db.scalar(select(func.max(Outbox.created_at)).where(
             Outbox.target == device.id, Outbox.topic == "agent.command"))
         count = db.scalar(select(func.count()).select_from(Outbox).where(
@@ -248,8 +246,6 @@ def batch_events(body: EventBatch, request: Request):
                    or event["policy_id"] not in valid_revisions or event["ts"] > timestamp + 30
                    or event["ts"] <= timestamp - 90 * 86400 for event in data):
                 raise ApiError(422, "event_scope", "Sự kiện ngoài phạm vi hoặc thời hạn.")
-            # Check the receipt against the original wire representation before
-            # mapping subject codes from previously released agents.
             for event in data:
                 if event["subject"] in LEGACY_AGENT_SUBJECTS:
                     event["subject"] = AGENT_APP_NAME

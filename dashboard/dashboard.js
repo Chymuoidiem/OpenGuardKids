@@ -1622,7 +1622,6 @@ function startLiveStream() {
     try {
       applyLiveSnapshot(JSON.parse(event.data));
     } catch {
-      // Ignore malformed frame and wait for next snapshot.
     }
   });
   source.addEventListener('unauthorized', async () => {

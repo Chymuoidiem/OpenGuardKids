@@ -40,7 +40,7 @@ class Counter:
         self.study_wait = (None, 0)
         self.remaining = None
         self.reason = None
-        self.ready = False  # reboot always needs authenticated reconciliation first
+        self.ready = False
         self.funding_checked = set()
         self.server_exhausted = {}
         self.exhausted_retry_at = 0
@@ -94,7 +94,7 @@ class Counter:
                 self.data["leases"][p["id"]] = {"grant": p, "consumed": 0, "sequence": 0,
                     "group_consumed": 0,
                     "sealed": False, "acked": False, "pending": None}
-                self.save()  # commit before a single second can be consumed
+                self.save()
 
     def seal(self, row):
         if not row["sealed"]:
@@ -343,10 +343,6 @@ class Counter:
             elapsed = observed if self.studying else min(observed, self.credit)
             if self.active and self.context and self.context[1]:
                 elapsed = min(elapsed, self.group_credit.get(self.context[1], 0))
-            # A scheduler wake-up can straddle a paid quantum. Carry its tail
-            # into the next *already reserved* quantum instead of discarding a
-            # few milliseconds every second. Never carry across day/policy or
-            # bill a fail-open interval, and never exceed an existing grant.
             overrun = (max(0, observed-elapsed) if self.context and current_active and self.studying == studying and
                        (self.context[0], self.context[2]) == (day, policy["version"]) else 0)
             if not self.studying:
@@ -405,7 +401,7 @@ class Counter:
                         self.group_keys[group] = row["grant"]["id"]
                         self.group_credit[group] = 1.0
                     if need_common or need_group:
-                        self.save()  # both debits committed before permitting the quantum
+                        self.save()
                 if reason is None and self.segment is None:
                     self.event(policy, stamp, "app_start", sample["app"])
                     self.segment = [copy.deepcopy(policy), stamp, sample["app"], 0.0]
@@ -419,7 +415,6 @@ class Counter:
                         self.group_credit[group] -= paid_tail
                     self.segment[3] += paid_tail
                     self.data["eye_seconds"] += paid_tail
-                # Display the latest server total adjusted for this lease's local use.
                 row = self.data["leases"].get(self.credit_key)
                 if row and not row["sealed"]:
                     p = row["grant"]
@@ -487,8 +482,6 @@ class Counter:
                 self.study_wait = (None, 0)
             if reason == "quota" and not waiting_budget and any_common_exhausted:
                 self.remaining = 0
-            # During initial enrollment, allow the first lease request to finish
-            # before declaring an empty wallet exhausted. No retroactive usage.
             self.active = current_active and reason is None and not waiting_budget
             self.reason = reason
             if not self.active:
@@ -523,8 +516,6 @@ class Counter:
                     self.data["request"] = None
                     self.save()
                 if not known and (item["consumed"] or item["sequence"]):
-                    # Lost/corrupt wallet must never recover spendable money from a
-                    # possibly stale server receipt. Conservatively settle all of it.
                     row["consumed"] = row["grant"]["seconds"]
                     day = row["grant"]["day"]
                     if "common" in row["grant"]["pools"]:

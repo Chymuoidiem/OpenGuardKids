@@ -66,7 +66,6 @@ class LabRequest(QuietHandler):
 
         origin = LabOrigin(proxy.domain, proxy.address, proxy.origin_port, proxy.upstream_tls)
         try:
-            # This lab route never sends browser query parameters, credentials or request bodies.
             origin.request(self.command, parsed.path)
             response = origin.getresponse()
         except (OSError, HTTPException, ValueError):
@@ -88,7 +87,6 @@ class LabRequest(QuietHandler):
 
 
 class Tunnel(QuietHandler):
-    # Avoid reading TLS bytes ahead of the CONNECT headers.
     rbufsize = 0
     timeout = 5
 

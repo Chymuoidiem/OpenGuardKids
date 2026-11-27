@@ -252,7 +252,6 @@ def test_sync_quota_keeps_72h_deadline_while_advancing_server_floor(app, client,
     initial_anchor = agent.anchor
     assert initial_anchor == (clock(), 100.0)
 
-    # Advance near the 72h freshness boundary and let a renewal return valid_from = now + 1.
     mono[0] = 100.0 + FRESH_SECONDS - 5
     now_before = agent.now()
     assert now_before == clock() + FRESH_SECONDS - 5
@@ -265,15 +264,13 @@ def test_sync_quota_keeps_72h_deadline_while_advancing_server_floor(app, client,
         sample={"app": "game.exe", "idle_sec": 0},
         online=True,
     )
-    clock.advance(FRESH_SECONDS - 4)  # server clock rolled 1 second ahead of truncated monotonic now()
+    clock.advance(FRESH_SECONDS - 4)
     agent.sync_quota()
 
-    # server_floor advances to valid_from, but anchor.started stays at 100.0 (72h deadline unchanged).
     assert agent.server_floor == clock()
     assert agent.anchor == initial_anchor
     assert agent.now() == clock()
 
-    # Exact 72h mark must still fail-open.
     mono[0] = 100.0 + FRESH_SECONDS
     assert agent.now() is None
 
@@ -285,7 +282,6 @@ def test_counter_elapsed_gap_recovery_and_offline_empty_wallet(app, client, cloc
     tokens = _enroll_via_client(app, client, kid)
     key_info = tokens.pop("policy_key")
 
-    # 1. Unit checks on Counter: elapsed_gap flag, offline empty-wallet bound, common exhaustion cross-context.
     unit_dir = tmp_path / "unit"
     unit_dir.mkdir(parents=True, exist_ok=True)
     c = Counter(Store(unit_dir, DPAPI()))
@@ -293,13 +289,11 @@ def test_counter_elapsed_gap_recovery_and_offline_empty_wallet(app, client, cloc
     env = expect(client.get(f"{API}/policy/{kid['id']}", headers={"Authorization": "Bearer " + tokens["access_token"]}), 200)
     policy = env["payload"]
 
-    # Offline empty wallet must NOT stay stuck in waiting_budget=True.
     off_res = c.step(mono=0.0, stamp=clock(), policy=policy, credentials=tokens, sample={"app": "game.exe", "idle_sec": 0}, online=False)
     assert off_res["reason"] == "quota"
     assert off_res["waiting_budget"] is False
     assert off_res["elapsed_gap"] is False
 
-    # elapsed_gap fires ONLY on the gap tick (>2s or <0), NOT forever on subsequent ticks while ready=False.
     gap_res = c.step(mono=5.0, stamp=clock() + 5, policy=policy, credentials=tokens, sample={"app": "game.exe", "idle_sec": 0}, online=True)
     assert gap_res["time_uncertain"] is True
     assert gap_res["elapsed_gap"] is True
@@ -310,7 +304,6 @@ def test_counter_elapsed_gap_recovery_and_offline_empty_wallet(app, client, cloc
     neg_res = c.step(mono=4.0, stamp=clock() + 5, policy=policy, credentials=tokens, sample={"app": "game.exe", "idle_sec": 0}, online=True)
     assert neg_res["elapsed_gap"] is True
 
-    # Common exhaustion in a group clears remaining=0 even if foreground changed to None group mid-request.
     from agent.transport import HTTPError
 
     c.ready = True
@@ -325,15 +318,12 @@ def test_counter_elapsed_gap_recovery_and_offline_empty_wallet(app, client, cloc
     c.renew(fake_exhaust, tokens, {key_info["key_id"]: key_info["key"]}, clock(), policy | {"version": policy["version"]})
     assert c.remaining == 0
 
-    # sync_server_remaining updates remaining when no live common lease is open/unacked, and honors exhaustion.
     c.server_exhausted.clear()
     c.sync_server_remaining(day_str, policy["version"], 240, c.data["daily_consumed"].get(day_str, 0))
     assert c.remaining == 240
-    # Unrelated day/version does not clobber active remaining.
     c.sync_server_remaining("2099-01-01", policy["version"], 10, 0)
     assert c.remaining == 240
 
-    # 2. Live Agent thread test: elapsed_gap recovers cleanly instead of deadlocking anchor=None forever.
     class _FixedAdapter:
         def sample(self, *_):
             return {"app": "game.exe", "idle_sec": 0}
@@ -363,7 +353,6 @@ def test_counter_elapsed_gap_recovery_and_offline_empty_wallet(app, client, cloc
             time.sleep(0.05)
         assert agent.counter.ready and agent.anchor is not None
 
-        # Inject a 12-second elapsed_gap on counter.last and ensure Agent self-recovers cleanly.
         with agent.counter.guard:
             agent.counter.last = time.monotonic() - 12.0
 
@@ -435,7 +424,6 @@ def test_embedded_runner_countdown_conservation_and_quota_change_sync(tmp_path: 
                 runner.start(wait_sync_seconds=4.0)
                 assert runner.wait_until_synced(timeout=0.5) is True
 
-                # Verify clean validation + normalization in report_blocked_domain.
                 with pytest.raises(ValueError, match="Tên miền không hợp lệ"):
                     runner.report_blocked_domain("not a domain")
                 ack = runner.report_blocked_domain("School.Example.")
@@ -449,7 +437,6 @@ def test_embedded_runner_countdown_conservation_and_quota_change_sync(tmp_path: 
                 assert 595 <= snap["remaining_sec"] <= 600
                 assert snap["remaining_sec"] + snap["used_sec"] == 600
 
-                # Test exact 0.1s fractional conservation directly across rounding edge values (eliminates banker's skip).
                 day_str = (snap["transparency"]["report"]["today"])["day"]
                 with runner.agent.counter.guard:
                     runner.agent.counter.context = (day_str, None, init_ver)
@@ -487,7 +474,6 @@ def test_embedded_runner_countdown_conservation_and_quota_change_sync(tmp_path: 
                             u_sec = runner._effective_used_sec(fake_view, r_sec)
                             assert r_sec + u_sec == 600, f"Mismatch at c={c_frac}: r={r_sec}, u={u_sec}"
 
-                        # Stale snapshot while live policy already bumped (reduced to 120s) must NOT spike used_sec!
                         next_ver = init_ver + 1
                         runner.agent.policy = {**runner.agent.policy, "version": next_ver}
                         runner.agent.counter.credit = 0.2
@@ -518,7 +504,6 @@ def test_embedded_runner_countdown_conservation_and_quota_change_sync(tmp_path: 
                         used_v2 = runner._effective_used_sec(stale_view, rem_v2)
                         assert used_v2 == 10
 
-                        # Midnight rollover: counter moved to next day while snapshot still reports yesterday.
                         runner.agent.counter.context = ("2099-01-02", None, next_ver)
                         runner.agent.counter.credit = 0.0
                         midnight_view = {
@@ -534,7 +519,6 @@ def test_embedded_runner_countdown_conservation_and_quota_change_sync(tmp_path: 
                         runner.agent.counter.credit = saved_credit
                         runner.agent.snapshot_local_consumed = saved_snap_local
 
-                # Parent reduces quota to 120s AND grants +15m reward (+900s => total 1020s).
                 updated_ver = _put_policy(client, kid["id"], 120, origin=origin)
                 expect(
                     _mut(
@@ -561,7 +545,6 @@ def test_embedded_runner_countdown_conservation_and_quota_change_sync(tmp_path: 
             finally:
                 runner.stop()
 
-        # Verify server DB & parent report reconciled cleanly after runner stop.
         server_report = expect(client.get(f"{API}/reports/{kid['id']}"), 200)
         assert server_report["today"]["quota_sec"] == 120
         assert server_report["today"]["reward_sec"] == 900
@@ -614,7 +597,6 @@ def test_renew_skips_ineligible_offline_and_prefetch_cap_no_429_storm(app, clien
     c.renew(api, tokens, keys, clock(), policy)
     assert lease_calls == 1
 
-    # While paused, locked, idle>=300, or outside schedule, renew() must NOT spam POST /quota/leases.
     c.step(mono=1.0, stamp=clock() + 1, policy=policy, credentials=tokens, sample=None, pause_until=clock() + 3600)
     c.renew(api, tokens, keys, clock() + 1, policy)
     c.step(mono=2.0, stamp=clock() + 2, policy=policy, credentials=tokens, sample=None, locked=True)
@@ -623,7 +605,6 @@ def test_renew_skips_ineligible_offline_and_prefetch_cap_no_429_storm(app, clien
     c.renew(api, tokens, keys, clock() + 3, policy)
     assert lease_calls == 1
 
-    # Test exact cap case: set quota to 10s -> 0s unreserved while open lease has 4s balance!
     _put_policy(client, kid["id"], 10)
     policy2 = expect(client.get(f"{API}/policy/{kid['id']}", headers={"Authorization": "Bearer " + tokens["access_token"]}), 200)["payload"]
     cap_dir = tmp_path / "cap10"
@@ -633,24 +614,21 @@ def test_renew_skips_ineligible_offline_and_prefetch_cap_no_429_storm(app, clien
     clock.value += 4
     c2.reconcile(api, tokens, keys, clock(), policy2)
     c2.step(mono=0.0, stamp=clock(), policy=policy2, credentials=tokens, sample={"app": "game.exe", "idle_sec": 0})
-    c2.renew(api, tokens, keys, clock(), policy2)  # grabs 10s lease
+    c2.renew(api, tokens, keys, clock(), policy2)
     for t in range(1, 7):
         clock.value += 1
         c2.step(mono=float(t), stamp=clock(), policy=policy2, credentials=tokens, sample={"app": "game.exe", "idle_sec": 0})
     assert c2.remaining == 5.0
 
-    # Prefetch with balance=4 hits 409 quota_exhausted while 4s remain inside open lease -> must NOT poison remaining/server_exhausted.
     c2.renew(api, tokens, keys, clock(), policy2)
     assert lease_calls == 2
     assert c2.remaining == 5.0
     assert not c2.server_exhausted
 
-    # Subsequent renew calls while same lease is open make ZERO HTTP calls (prefetch_capped).
     c2.renew(api, tokens, keys, clock(), policy2)
     c2.renew(api, tokens, keys, clock(), policy2)
     assert lease_calls == 2
 
-    # Lock (seals open lease with 6s consumed -> 4s refunded on server!), reconcile, unlock -> must lease the remaining 4s!
     clock.value += 1
     c2.step(mono=7.0, stamp=clock(), policy=policy2, credentials=tokens, sample=None, locked=True)
     c2.reconcile(api, tokens, keys, clock(), policy2)
@@ -663,7 +641,6 @@ def test_renew_skips_ineligible_offline_and_prefetch_cap_no_429_storm(app, clien
     assert res_after["reason"] is None
     assert local_day(clock(), policy2)
 
-    # Offline grant in active wallet prevents renew() from requesting online leases.
     from tests.test_f1 import issue
 
     _put_policy(client, kid["id"], 60)
@@ -705,7 +682,6 @@ def test_conservation_with_in_flight_credit_and_post_offline_lock_recovery(app, 
     runner.agent.counter.data["daily_consumed"][day_str] = 3
     runner.agent.snapshot_local_consumed = {day_str: 3}
 
-    # In-flight prepaid second reported by server (used_sec=3 while credit=0.5 leaves 597.5 -> ceil 598) keeps 598 + 2 == 600!
     view_inflight = {
         "state": "active",
         "version": policy["version"],
@@ -722,7 +698,6 @@ def test_conservation_with_in_flight_credit_and_post_offline_lock_recovery(app, 
     used = runner._effective_used_sec(view_inflight, rem)
     assert rem == 598 and used == 2 and (rem + used) == 600
 
-    # Quota reduced below already-consumed today (quota=300, server used_sec=400, remaining=0) never shrinks used_sec!
     view_reduced = {
         "state": "active",
         "version": policy["version"],
@@ -740,7 +715,6 @@ def test_conservation_with_in_flight_credit_and_post_offline_lock_recovery(app, 
     runner.agent.snapshot_local_consumed = {day_str: 400}
     assert runner._effective_used_sec(view_reduced, 0) == 400
 
-    # Post-offline funding_checked recovery when sync_server_remaining confirms positive remaining.
     c = runner.agent.counter
     ctx = (day_str, None, policy["version"])
     c.funding_checked.add(ctx)

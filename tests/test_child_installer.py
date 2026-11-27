@@ -44,11 +44,9 @@ def test_spki_pin_matches_agent_transport_for_rsa_ecdsa_and_v1(tmp_path):
     expected_rsa = spki_pin(ssl.PEM_cert_to_DER_cert(pem_path.read_text(encoding="utf-8")))
     assert installer.spki_pin_from_cert_file(pem_path) == expected_rsa
 
-    # Full chain PEM (leaf + CA) must still pin the first (leaf) certificate.
     chain_bytes = rsa_cert.cert_chain_pems[0].bytes() + b"\n" + ca.cert_pem.bytes()
     assert installer.spki_pin_from_cert_bytes(chain_bytes) == expected_rsa
 
-    # ECDSA P-256 certificate in raw DER format.
     ec_key = ec.generate_private_key(ec.SECP256R1())
     subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "ecdsa.ogk-lab.local")])
     now = dt.datetime.now(dt.timezone.utc)
@@ -65,7 +63,6 @@ def test_spki_pin_matches_agent_transport_for_rsa_ecdsa_and_v1(tmp_path):
     ec_der = ec_cert.public_bytes(serialization.Encoding.DER)
     assert installer.spki_pin_from_cert_bytes(ec_der) == spki_pin(ec_der)
 
-    # X.509 v1 certificate (no [0] EXPLICIT version wrapper in tbsCertificate).
     def der_tlv(tag: int, body: bytes) -> bytes:
         n = len(body)
         if n < 0x80:
@@ -76,7 +73,7 @@ def test_spki_pin_matches_agent_transport_for_rsa_ecdsa_and_v1(tmp_path):
         return bytes([tag]) + ln + body
 
     spki_der = ec_key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
-    alg_id = der_tlv(0x30, b"\x06\x08\x2a\x86\x48\xce\x3d\x04\x03\x02")  # ecdsa-with-SHA256
+    alg_id = der_tlv(0x30, b"\x06\x08\x2a\x86\x48\xce\x3d\x04\x03\x02")
     name_seq = der_tlv(0x30, b"")
     validity_seq = der_tlv(0x30, b"\x17\x0d260101000000Z\x17\x0d270101000000Z")
     tbs_v1 = der_tlv(0x30, der_tlv(0x02, b"\x01") + alg_id + name_seq + validity_seq + name_seq + spki_der)
@@ -133,7 +130,6 @@ def test_validation_and_powershell_builder(tmp_path):
     assert f"@('{pin1}', '{pin2}')" in script_dry
     assert "''" not in script_dry
 
-    # Single quotes inside paths/names must be escaped cleanly for PowerShell.
     quoted = installer.quote_ps_literal("O'Connor (3)")
     assert quoted == "'O''Connor (3)'"
 
@@ -188,7 +184,6 @@ def test_export_child_bundle_excludes_secrets_and_prefills_defaults(tmp_path):
     assert result["origin"] == "https://ogk-lab.local:8443"
     assert len(result["pins"]) == 1
 
-    # Must include child installer, agent, server/app, scripts, and public trust files.
     for rel in (
         "install_child_agent.py",
         "install_child_agent.bat",
@@ -208,7 +203,6 @@ def test_export_child_bundle_excludes_secrets_and_prefills_defaults(tmp_path):
     ):
         assert (dest / rel).is_file(), rel
 
-    # Must NEVER include private keys, database, dashboard, or tests.
     for forbidden in ("lab.key", "demo-master.key", "demo.sqlite3", "dashboard", "tests"):
         assert not (dest / forbidden).exists(), forbidden
 
@@ -217,7 +211,6 @@ def test_export_child_bundle_excludes_secrets_and_prefills_defaults(tmp_path):
     assert loaded["pins"] == result["pins"]
     assert Path(loaded["ca_pem"]) == dest / "lab-ca.pem"
 
-    # Refuse bundling a .key file or overwriting non-empty bundle without overwrite=True.
     bad_key = tmp_path / "secret.key"
     bad_key.write_text("PRIVATE", encoding="utf-8")
     with pytest.raises(ValueError):
@@ -277,7 +270,6 @@ def test_batch_launcher_cli_pin_and_bundle(tmp_path):
     assert setup_data["origin"] == "https://ogk-lab.local:8443"
     assert setup_data["pins"] == [expected_pin]
 
-    # Run the exported .bat from inside the clean bundle (without .venv) to verify fallback Python lookup.
     proc_bundle = subprocess.run(
         ["cmd.exe", "/c", str(bundle_dir / "install_child_agent.bat"), "pin", "--cert", str(bundle_dir / "lab-cert.pem")],
         cwd=str(bundle_dir),
@@ -414,7 +406,6 @@ print(json.dumps({
         assert dev1 != dev2
         assert results[0]["child_id"] == results[1]["child_id"] == kid["id"]
 
-        # Reusing an already consumed pairing code on another installation must fail.
         bundle3 = tmp_path / "child_machine_reuse"
         installer.export_child_bundle(bundle3, origin=origin, ca_pem=ca_path, cert_pem=leaf_path, source_root=ROOT)
         data3 = tmp_path / "child_data_3"
@@ -428,16 +419,13 @@ print(json.dumps({
         )
         assert reuse.returncode != 0
 
-        # Parent server sees both paired child devices under the child profile.
         listed = expect(client.get(f"{API}/devices?child_id={kid['id']}"), 200)["items"]
         assert {item["id"] for item in listed} == {dev1, dev2}
         assert all(item["status"] == "active" for item in listed)
 
-        # Grant +15 min on device 1 and verify shared child quota & device 2 receives it.
         cmd_body = {"operation_id": str(uuid4()), "device_id": dev1, "kind": "add_15_minutes"}
         expect(mutation(client, "POST", "/commands", cmd_body), 201)
 
-        # Run a second isolated check on device 1 & device 2 to verify command delivery and shared quota.
         verify_script = tmp_path / "verify_sync.py"
         verify_script.write_text(
             """
@@ -516,12 +504,10 @@ def test_lan_server_prep_multi_san_reuse_and_bundle_tls(app, tmp_path):
     assert {"localhost", "127.0.0.1", "192.168.1.50"} <= set(first["sans"])
     assert not (pkg_dir / "lan.key").exists()
 
-    # Same host must reuse existing cert & preserve the SPKI pin.
     second = lan.prepare_lan_environment("192.168.1.50", port=8443, root=srv_root, export_dir=pkg_dir)
     assert second["reused_cert"] is True
     assert second["pin"] == first["pin"]
 
-    # Changed host must reissue cert covering the new SAN and refresh child-setup.json.
     third = lan.prepare_lan_environment("ogk-lab.local", port=8443, root=srv_root, export_dir=pkg_dir)
     assert third["reused_cert"] is False
     assert third["origin"] == "https://ogk-lab.local:8443"
@@ -531,7 +517,6 @@ def test_lan_server_prep_multi_san_reuse_and_bundle_tls(app, tmp_path):
     assert setup_json["origin"] == "https://ogk-lab.local:8443"
     assert setup_json["pins"] == [third["pin"]]
 
-    # Multi-SAN cert issued by prepare_lan_environment works for both 127.0.0.1 and localhost over real TLS.
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         _, port = listener.getsockname()
@@ -601,7 +586,6 @@ def test_startup_cmd_and_powershell_utf8_encoding(tmp_path):
     assert '$env:PYTHONUTF8 = "1"' in ps1_text
     assert '$env:PYTHONIOENCODING = "utf-8"' in ps1_text
 
-    # Reproduce the exact header + Write-Host behavior of run_app.ps1 under CREATE_NO_WINDOW + CP437 cmd.
     start_idx = ps1_text.index("$Utf8NoBom =")
     end_idx = ps1_text.index("$ProjectRoot =")
     utf8_header = ps1_text[start_idx:end_idx]
@@ -640,7 +624,6 @@ def test_startup_cmd_and_powershell_utf8_encoding(tmp_path):
     assert "Mật khẩu mẫu   : DemoPassword123!" in proc.stdout
     assert "\ufffd" not in proc.stdout
 
-    # Verify ANSI / carriage-return cleanup and run_app.bat --status CLI flow.
     assert launcher.clean_console_stream_line("\x1b[32mINFO:\x1b[0m\rĐang tải...\rĐã sẵn sàng\r\n") == "Đã sẵn sàng"
     bat_status = subprocess.run(
         ["cmd.exe", "/c", str(ROOT / "run_app.bat"), "--status"],

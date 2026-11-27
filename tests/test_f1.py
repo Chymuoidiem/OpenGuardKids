@@ -113,7 +113,7 @@ def test_retry_timeout_close_monotone_and_late_old_day(app, client, clock, famil
     day = local_day(clock(), policy)
     assert balance(app, kid, day) == (4, 6, 170)
     clock.advance(86400)
-    assert balance(app, kid, day) == (4, 6, 170)  # timeout is never a refund
+    assert balance(app, kid, day) == (4, 6, 170)
     finish(app, token, g, clock(), 7, sequence=3)
     assert balance(app, kid, day) == (7, 0, 173)
     with pytest.raises(ApiError):
@@ -185,7 +185,6 @@ def test_quota_decrease_keeps_escrow_and_reward_idempotent(app, client, clock, f
     (1200, "within_quota", 1200, [600, 300, 60]), (180, "after_quota", 240, [60])])
 def test_exact_deadline_warnings_grace(app, client, clock, family, tmp_path, duration, grace, deadline, warnings):
     kid, devices, policy = family
-    # Use real reservation with a policy of the requested duration.
     from server.app.models import Child
     with transaction(app.state.engine) as db:
         draft = default_draft(SimpleNamespace(timezone=policy["timezone"]))
@@ -229,9 +228,6 @@ def test_idle_lock_pause_schedule_and_eye(app, client, clock, family, tmp_path):
 
 
 def test_unlock_waits_for_fresh_online_grant_before_quota_lock(app, client, clock, family, tmp_path):
-    # Locking the session seals the unspent online grant. On unlock the empty local
-    # wallet must not read as an exhausted quota before the next lease request settles,
-    # otherwise the child is locked again forever (a renewal needs an active session).
     kid, devices, policy = family
     tokens = devices[0]
     first = issue(app, tokens, policy, clock(), seconds=10)
@@ -241,18 +237,14 @@ def test_unlock_waits_for_fresh_online_grant_before_quota_lock(app, client, cloc
     for t in range(3, 6):
         step(c, tokens, policy, clock()+t, t, locked=True)
     assert c.data["leases"][first["payload"]["id"]]["sealed"]
-    # The prepaid fraction from before the lock may cover the first second after unlock.
     resumed = [step(c, tokens, policy, clock()+t, t) for t in range(6, 9)]
     assert all(r["reason"] is None for r in resumed) and resumed[-1]["waiting_budget"]
     keys = {tokens["policy_key"]["key_id"]: tokens["policy_key"]["key"]}
-    # The agent's server-anchored clock truncates, so a fresh grant is often valid only
-    # from the next second: keep waiting until it becomes usable instead of locking.
     c.renew(lambda method, path, body: issue(app, tokens, policy, clock()+10, seconds=10),
             tokens, keys, clock()+9, policy)
     for t in range(9, 12):
         assert step(c, tokens, policy, clock()+t, t)["reason"] is None
     assert sum(r["consumed"] for r in c.data["leases"].values()) >= 5
-    # Without any renewal the wait is bounded and a genuinely empty wallet still locks.
     for t in range(12, 22):
         step(c, tokens, policy, clock()+t, t, locked=True)
     results = [step(c, tokens, policy, clock()+t, t) for t in range(22, 32)]
@@ -324,12 +316,11 @@ def test_online_agent_sync_duplicate_reports_and_lost_response(app, client, cloc
     token=devices[0]
     c=Counter(Store(tmp_path,DPAPI()))
     keys={token["policy_key"]["key_id"]:token["policy_key"]["key"]}
-    client.cookies.clear()  # Agent transport never sends a parent's browser cookies.
+    client.cookies.clear()
     def api(method,path,body=None):
         response=client.request(method,API+path,headers=bearer(token),json=body) if body else client.request(method,API+path,headers=bearer(token))
         if response.status_code>=400: raise HTTPError(response.status_code,response.json())
         return response.json()
-    # Start context before reservation, as the live loop does.
     c.reconcile(api,token,keys,clock(),policy)
     step(c,token,policy,clock(),0)
     c.renew(api,token,keys,clock(),policy)
@@ -549,7 +540,7 @@ def test_short_suspend_uses_awake_clock(app,client,clock,family,tmp_path):
     sample={"app":"study.exe","idle_sec":0,"awake_mono":0}
     step(c,devices[0],policy,clock(),0,sample=sample)
     step(c,devices[0],policy,clock()+1,1,sample=sample)
-    assert c.credit==1  # an entire second asleep is not charged as active
+    assert c.credit==1
     sample["awake_mono"]=1
     step(c,devices[0],policy,clock()+2,2,sample=sample)
     assert c.data["leases"][g["payload"]["id"]]["consumed"]==2

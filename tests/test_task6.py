@@ -53,10 +53,8 @@ def test_erasure_journal_replays_after_restoring_older_backup(client, app, confi
                        json={"job_id": job["id"], "proof": bodies[0]["device_proof"]}), 204)
     records = read_journal(config.journal_path)
     assert [row["type"] for row in records] == ["deletion", "ack"]
-    # Pseudonymous identifiers only: no nickname, timezone or activity in the journal.
     assert "Bé Mây" not in config.journal_path.read_text(encoding="utf-8")
 
-    # Restore the pre-deletion backup over the live database, as an operator would.
     app.state.engine.dispose()
     database = sqlite_path(config)
     for suffix in ("-wal", "-shm"):
@@ -73,13 +71,10 @@ def test_erasure_journal_replays_after_restoring_older_backup(client, app, confi
         expect(login(fresh, "parent.one"), 200)
         expect(fresh.get(API + "/children/" + kid["id"]), 404)
         status = expect(fresh.get(API + "/privacy/deletion/" + job["id"]), 200)
-        # Labels follow enrollment order (same instant here), so compare as a multiset.
         assert sorted(row["acked_at"] is not None for row in status["devices"]) == [False, True]
-        # The second, still offline installation can finish erasure after the restore.
         expect(fresh.post(API + "/device-control/deletion-ack",
                           json={"job_id": job["id"], "proof": bodies[1]["device_proof"]}), 204)
         assert expect(fresh.get(API + "/privacy/deletion/" + job["id"]), 200)["completed_at"] is not None
-        # A restored backup must not let an erased installation pair again.
         code = create_code(fresh, sibling["id"])
         expect(fresh.post(API + "/enroll/complete", json={**bodies[0], "code": code}), 400)
 
@@ -157,7 +152,6 @@ def policy_with(rules, default="allow"):
 def test_renamed_executable_cannot_borrow_safety_exemption():
     game = "c" * 64
     blocked = policy_with([{"name": "game.exe", "sha256": game, "action": "block"}])
-    # Real Windows image: always exempt. Renamed copy outside trusted roots: matched by hash.
     assert decide_app(blocked, "explorer.exe", game, True).action == "allow"
     assert decide_app(blocked, "explorer.exe", game, False).action == "block"
     allowlist = policy_with([], default="block")
@@ -175,7 +169,6 @@ def test_protected_image_requires_trusted_root_and_owner():
     assert not protected_image(temp_copy, windows, owner=lambda _: child_sid)
     assert protected_image(temp_copy, windows, owner=lambda _: next(iter(TRUSTED_OWNERS)))
     assert not protected_image(Path(r"C:\Users\kid\explorer.exe"), windows, owner=lambda _: "S-1-5-18")
-    # Case-insensitive Windows comparison and a real TrustedInstaller-owned image.
     assert protected_image(Path(r"c:\windows\system32\notepad.exe"), windows)
     assert PureWindowsPath(r"C:\WINDOWS\x.exe").is_relative_to(PureWindowsPath(r"c:\windows"))
 
@@ -217,7 +210,6 @@ def test_crash_recovers_open_foreground_segment(app, client, clock, family, tmp_
         step(counter, token, policy, clock() + t, t, sample=sample)
     checkpoint = counter.store.read_quota()["open_segment"]
     assert checkpoint["app"] == "draw.exe" and checkpoint["seconds"] >= 9
-    # Simulated crash: the in-memory segment is lost, the durable checkpoint is not.
     restarted = Counter(counter.store)
     assert "open_segment" not in counter.store.read_quota()
     events = counter.store.batch(clock() + 20)["events"]
@@ -225,7 +217,6 @@ def test_crash_recovers_open_foreground_segment(app, client, clock, family, tmp_
     assert len(stops) == 1 and stops[0]["subject"] == "draw.exe"
     assert stops[0]["duration_sec"] >= 9 and stops[0]["ts"] == checkpoint["ts"]
     assert restarted.data["leases"][grant["payload"]["id"]]["consumed"] >= 9
-    # An ordinary segment end clears the checkpoint without a crash.
     (tmp_path / "other").mkdir()
     second = wallet(tmp_path / "other", token, policy, issue(app, token, policy, clock(), seconds=20, mode="offline"))
     for t in range(4):
@@ -270,7 +261,7 @@ def test_m4_collectors_record_raw_samples(client, app, tmp_path):
     device = tokens["device_id"]
 
     def api(method, path, body=None, headers=None):
-        if method == "GET" and path == "/devices/" + device:  # simulated agent applies and ACKs
+        if method == "GET" and path == "/devices/" + device:
             envelope = expect(client.get(API + "/policy/" + kid["id"], headers=bearer(tokens)), 200)
             payload = envelope["payload"]
             expect(client.post(API + "/policy/" + kid["id"] + "/ack", headers=bearer(tokens), json={

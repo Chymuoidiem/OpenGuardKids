@@ -21,7 +21,6 @@ NAME = "OpenGuardKids"
 SYSTEM = "S-1-5-18"
 MAX_MESSAGE = 128 * 1024
 PIPE_TIMEOUT = 0.65
-# Explicitly omit FILE_CREATE_PIPE_INSTANCE (which GENERIC_WRITE would grant).
 PIPE_USER_ACCESS = 0x00120183
 PIPE_READ_WRITE = PIPE_USER_ACCESS
 SECURITY_IDENTIFICATION = 0x00010000
@@ -71,7 +70,7 @@ def read(pipe, deadline):
                 raise ValueError("Expected IPC object")
             return value
         except pywintypes.error as exc:
-            if exc.winerror != 232:  # ERROR_NO_DATA on a nonblocking empty pipe
+            if exc.winerror != 232:
                 raise
             time.sleep(0.01)
     raise TimeoutError("IPC read deadline")
@@ -142,13 +141,11 @@ def open_listener(session, sid):
 
 def accept(pipe):
     try:
-        # In PIPE_NOWAIT mode a zero result may only put a disconnected
-        # instance back into listening state. A client is present at 535.
         return win32pipe.ConnectNamedPipe(pipe, None) == 535
     except pywintypes.error as exc:
-        if exc.winerror == 535:  # ERROR_PIPE_CONNECTED
+        if exc.winerror == 535:
             return True
-        if exc.winerror == 536:  # ERROR_PIPE_LISTENING
+        if exc.winerror == 536:
             return False
         if exc.winerror == 232:
             win32pipe.DisconnectNamedPipe(pipe)
@@ -181,7 +178,6 @@ def serve_once(pipe, pid, sid, session, capability, dispatch):
         except (ValueError, TypeError, AttributeError):
             result = {"error": "Dữ liệu không hợp lệ. Em hãy kiểm tra lại."}
         write(pipe, result)
-        # Keep the pipe connected until the client consumes the response, within a bounded deadline.
         read(pipe, deadline)
     except (OSError, pywintypes.error, ValueError, RecursionError):
         pass

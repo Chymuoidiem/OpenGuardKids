@@ -95,7 +95,7 @@ class Observer:
         try:
             self.window = win32gui.CreateWindow(atom, "OGK lab notifications", 0, 0, 0, 0, 0,
                                                 0, 0, window_class.hInstance, None)
-            win32ts.WTSRegisterSessionNotification(self.window, 0)  # NOTIFY_FOR_THIS_SESSION
+            win32ts.WTSRegisterSessionNotification(self.window, 0)
             self.registered = True
             self.record("observer_ready", os_build=sys.getwindowsversion().build)
             self.root.title("OpenGuard Kids F1 - VM observer")

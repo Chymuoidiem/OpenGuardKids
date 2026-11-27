@@ -421,8 +421,6 @@ class Agent:
             raise ValueError("Server time moved backwards")
         if heartbeat:
             self.anchor = response.server_time, started
-        # A newer control response can establish that a revision is already effective.
-        # It does not move the monotonic heartbeat deadline.
         was_offline = self.offline_since is not None
         self.server_floor = max(self.server_floor, response.server_time)
         self.offline_since = None
@@ -821,7 +819,6 @@ class Agent:
         decision = decide_app(policy, name, sample.get("sha256"), sample.get("protected", True), stamp=stamp)
         if (sample.get("hash_state") != "ready" and not sample.get("sha256")
                 and any(rule.get("sha256") for rule in policy["application_rules"])):
-            # A name/default block must not override a possible hash allow.
             return False
         active = self.filter_context()
         if (decision.action == "block" and active and active[1:] == context[1:]
@@ -990,7 +987,6 @@ class Agent:
                     self.counter.event(self.policy, stamp, "locked")
                     self.quota_lock_sent = False
                 reason = result["reason"]
-                # Leave the desktop available so a browser can first open after the common quota runs out.
                 web_available = self.browser_study is not None
                 keep_study_open = reason == "quota" and study_access_open(self.policy, stamp, include_web=web_available)
                 tab_blocked = reason in {"group", "study_schedule"} or keep_study_open
@@ -1023,7 +1019,6 @@ class Agent:
                 self.counter.ready = False
                 self.bridge.set_quota_action(None)
                 self.quota_notice = "Ứng dụng tạm dừng kiểm soát vì chưa xác minh được bộ đếm."
-                # Type only: validation messages can echo an app or domain name into the log.
                 LOG.error("F1 counter safely stopped: %s", type(exc).__name__)
             self.stop.wait(max(0.001, next_check - (time.monotonic()-tick_started)))
 

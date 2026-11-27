@@ -8,8 +8,6 @@ from uuid import uuid4
 from .protocol import AGENT_APP_NAME, LEGACY_AGENT_SUBJECTS, Event
 
 MAX_EVENTS = 20000
-# High-volume DNS query counts stop first, keeping room for app usage, blocks,
-# warnings and locks so a long offline period cannot halt quota enforcement.
 DNS_QUERY_LIMIT = MAX_EVENTS - 4000
 MAX_AGE = 90 * 86400
 
@@ -106,7 +104,6 @@ class Store:
 
     @staticmethod
     def _prune(db, stamp):
-        # Never change the contents under a retry ID, even if one item ages out.
         db.execute("""DELETE FROM queued WHERE ts <= ? OR batch_id IN
                       (SELECT batch_id FROM queued WHERE ts <= ?)""",
                    (stamp - MAX_AGE,) * 2)
@@ -136,7 +133,6 @@ class Store:
                 db.execute("""UPDATE queued SET batch_id=? WHERE id IN
                               (SELECT id FROM queued WHERE batch_id IS NULL ORDER BY id LIMIT 100)""", (batch_id,))
                 return {"batch_id": batch_id, "events": events}
-            # A batch with an assigned ID may already have a server receipt.
             rows = db.execute("SELECT blob FROM queued WHERE batch_id=? ORDER BY id", (batch_id,)).fetchall()
             return {"batch_id": batch_id, "events": [self.unseal(row[0]) for row in rows]}
 

@@ -242,10 +242,10 @@ def extract_spki_der_from_cert_der(cert_der: bytes) -> bytes:
 
     pos = 0
     tag, _, _, end = _read_der_element(tbs_body, pos)
-    if tag == 0xA0:  # [0] EXPLICIT Version (v2/v3)
+    if tag == 0xA0:
         pos = end
         tag, _, _, end = _read_der_element(tbs_body, pos)
-    for expected_tag in (0x02, 0x30, 0x30, 0x30, 0x30):  # serial, sig, issuer, validity, subject
+    for expected_tag in (0x02, 0x30, 0x30, 0x30, 0x30):
         if tag != expected_tag:
             raise ValueError("Cấu trúc TBSCertificate không đúng chuẩn X.509.")
         pos = end
@@ -1099,9 +1099,6 @@ def study_extension_path() -> Path:
     return installed if installed.is_dir() else (ROOT / "agent" / "study_extension")
 
 
-# ---------------------------------------------------------------------------
-# Giao diện đồ họa Tkinter: Tối giản, tự điền ngầm, tối đa 3 nút chính
-# ---------------------------------------------------------------------------
 
 def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
     import tkinter as tk
@@ -1158,7 +1155,6 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
     main_area = tk.Frame(root, bg=CANVAS)
     main_area.pack(fill="both", expand=True, padx=12, pady=2)
 
-    # 1. Thanh kiểm tra sẵn sàng tự động
     admin_ok = is_admin()
     ready_box = tk.Frame(main_area, bg=OK_BG, padx=12, pady=6, relief="groove", bd=1)
     ready_box.pack(fill="x", pady=(2, 6))
@@ -1193,7 +1189,6 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
     ready_detail_lbl = tk.Label(ready_box, textvariable=ready_detail_var, bg=OK_BG, fg=WARN_FG,
                                 font=("Segoe UI", 9), anchor="w", justify="left", wraplength=580)
 
-    # 2. Biểu mẫu chính tối giản (chỉ 2 trường + chú thích + CA dự phòng nếu thiếu)
     form_card = tk.LabelFrame(main_area, text=" Thông tin kết nối & tài khoản Windows trên máy trẻ ", bg=SURFACE, fg=HEADER,
                               font=("Segoe UI", 10, "bold"), padx=12, pady=5)
     form_card.pack(fill="x", pady=(0, 5))
@@ -1217,7 +1212,6 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
     ca_btn = ttk.Button(form_card, text="Chọn tệp...", style="Compact.TButton",
                         command=lambda: _browse_file(ca_var, [("PEM/CRT", "*.pem *.crt *.cer")]))
 
-    # 3. Tối đa 3 nút hành động chính
     act_row = tk.Frame(main_area, bg=CANVAS)
     act_row.pack(fill="x", pady=(0, 6))
     btn_install = ttk.Button(act_row, text="Cài đặt lên máy trẻ", style="Primary.TButton")
@@ -1227,7 +1221,6 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
     btn_remove = ttk.Button(act_row, text="Gỡ cài đặt", style="Action.TButton", state="disabled")
     btn_remove.pack(side="left")
 
-    # 4. Thanh đáy gọn: Trạng thái Service + Xem nhật ký + Nâng cao...
     bottom_bar = tk.Frame(main_area, bg=LAVENDER, padx=12, pady=7)
     bottom_bar.pack(fill="x", pady=(0, 4))
     tk.Label(bottom_bar, textvariable=svc_summary_var, bg=LAVENDER, fg=INK,
@@ -1237,7 +1230,6 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
     btn_toggle_log = ttk.Button(bottom_bar, text="Xem nhật ký", style="Compact.TButton")
     btn_toggle_log.pack(side="right")
 
-    # Khung nhật ký thu gọn (mặc định ẩn; tự mở khi cài đặt hoặc gặp lỗi)
     log_box = tk.LabelFrame(main_area, text=" Nhật ký cài đặt & hướng dẫn ", bg=SURFACE, fg=HEADER,
                             font=("Segoe UI", 9, "bold"), padx=8, pady=6)
     log_scroll = ttk.Scrollbar(log_box, orient="vertical")
@@ -1727,9 +1719,6 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
     return 0
 
 
-# ---------------------------------------------------------------------------
-# Menu CLI tương tác (--cli) & các lệnh dòng lệnh
-# ---------------------------------------------------------------------------
 
 def _prompt_with_default(label: str, default: str = "") -> str:
     suffix = f" [{default}]" if default else ""

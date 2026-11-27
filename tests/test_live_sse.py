@@ -127,7 +127,6 @@ def test_live_sse_streams_1s_usage_pause_reward_and_logout_close(tmp_path: Path)
 
         tls_ctx = ssl.create_default_context(cafile=str(ca_pem))
         with _LiveTLSServer(app, port, cert_pem, key_pem):
-            # Log in over HTTPS to obtain a valid session cookie for raw SSE streaming.
             conn_api = http.client.HTTPSConnection("127.0.0.1", port, context=tls_ctx, timeout=5)
             conn_api.request("GET", f"{API}/auth/csrf")
             csrf_resp = conn_api.getresponse()
@@ -195,7 +194,6 @@ def test_live_sse_streams_1s_usage_pause_reward_and_logout_close(tmp_path: Path)
                     assert len(seen_used) >= 3
                     assert any(b - a == 1 for a, b in zip(seen_used, seen_used[1:])), f"Expected 1s increments, got {seen_used}"
 
-                    # Issuing +15m reward immediately wakes SSE and pushes reward_sec == 900.
                     conn_api.request(
                         "POST",
                         f"{API}/commands",
@@ -227,7 +225,6 @@ def test_live_sse_streams_1s_usage_pause_reward_and_logout_close(tmp_path: Path)
                 finally:
                     runner.stop()
 
-                # Logging out ends the parent session; SSE emits unauthorized and closes cleanly.
                 conn_api.request(
                     "POST",
                     f"{API}/auth/logout",

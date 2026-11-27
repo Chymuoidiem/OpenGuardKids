@@ -33,8 +33,6 @@ class Resolver:
         self.guard = Lock()
 
     def resolve(self, request):
-        # Forward the name/type/class and resolver flags only. Client EDNS options
-        # (including Client Subnet) and transaction IDs never become cache keys.
         q = request.question[0]
         query = dns.message.make_query(q.name.canonicalize(), q.rdtype, q.rdclass, use_edns=0, payload=1232,
                                        want_dnssec=bool(request.ednsflags & dns.flags.DO),
@@ -57,7 +55,6 @@ class Resolver:
         if response.flags & dns.flags.TC:
             response = dns.query.tcp(query, self.address, port=self.port,
                                      timeout=max(0, deadline - self.clock()))
-        # Only positive responses are cached. Keep a bounded, aged copy.
         if response.rcode() == dns.rcode.NOERROR and response.answer:
             ttl = min([300] + [rrset.ttl for section in
                       (response.answer, response.authority, response.additional) for rrset in section])
@@ -70,8 +67,6 @@ class Resolver:
         return response
 
 
-# Entertainment and games are allowed only within schedule and budget. A short TTL makes
-# the OS/browser cache ask again soon after the budget ends, so the block applies quickly.
 TIMED_CATEGORIES = frozenset({"entertainment", "games"})
 TIMED_TTL = 30
 
@@ -97,7 +92,6 @@ class DNSProxy:
     def rewrite(self, request, response, target):
         q = request.question[0]
         target_name = dns.name.from_text(target)
-        # Suppress HTTPS/SVCB hints and alternate record types on the rewritten host.
         if q.rdtype not in (dns.rdatatype.A, dns.rdatatype.AAAA, dns.rdatatype.CNAME):
             return response
         if q.rdtype == dns.rdatatype.CNAME:
@@ -141,8 +135,6 @@ class DNSProxy:
                     q.name.is_subdomain(dns.name.from_text("in-addr.arpa."))
                     or q.name.is_subdomain(dns.name.from_text("ip6.arpa.")))
                 if domain is None or reverse:
-                    # SRV and reverse lookups can be necessary for Windows networking.
-                    # Other invalid or single-label names receive a negative response.
                     if reverse or q.rdtype == dns.rdatatype.SRV:
                         upstream = self.upstream.resolve(request)
                         response.set_rcode(upstream.rcode())
@@ -199,7 +191,6 @@ class BoundedServer(socketserver.ThreadingMixIn):
             self.slots.release()
 
     def handle_error(self, request, address):
-        # Avoid diagnostics containing a wire query or activity subject.
         pass
 
 
@@ -241,8 +232,6 @@ class DNSListeners:
     def __init__(self, proxy, port=53):
         self.servers = []
         self.threads = []
-        # Windows can allocate ports in sequence and reserve different ranges for UDP and TCP.
-        # Try the OS-selected port first, then spread retries across the dynamic port range.
         candidates = [port] if port else [0, *sample(range(49152, 65536), 15)]
         for attempt, candidate in enumerate(candidates):
             try:

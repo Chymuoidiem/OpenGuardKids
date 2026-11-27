@@ -2,7 +2,7 @@ import os
 
 from alembic import context
 
-from server.app import agent_models, privacy_models, quota_models  # Register all persistent tables.
+from server.app import agent_models, privacy_models, quota_models
 from server.app.db import make_engine
 from server.app.models import Base
 

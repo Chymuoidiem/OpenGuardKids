@@ -24,7 +24,7 @@ class QuotaLedger(Base):
     pool = col(String(80), nullable=False)
     operation = col(String(180), nullable=False)
     kind = col(String(16), nullable=False)
-    entitled = col(Integer)  # NULL denotes an unlimited base entitlement.
+    entitled = col(Integer)
     reserved = col(Integer, nullable=False)
     consumed = col(Integer, nullable=False)
     created_at = col(Integer, nullable=False)

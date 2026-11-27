@@ -196,8 +196,6 @@ class _UserModeActivityAdapter:
                 }
             except Exception:
                 return None
-        # Fallback for elevated/protected foreground windows or UWP hosts in the same
-        # active console session: count screen time safely without allowing termination.
         try:
             active_console = None
             proc_session = None
@@ -238,7 +236,6 @@ class _UserModeActivityAdapter:
             return None
 
     def block_group(self, _sample, _session) -> bool:
-        # User-mode runner does not terminate host processes; it only accounts time & alerts.
         return False
 
     def close(self) -> None:
@@ -309,7 +306,6 @@ def read_runner_profile(runtime_dir: Path = DEFAULT_RUNTIME_DIR) -> dict:
 
 def _write_runner_profile(runtime_dir: Path, payload: dict) -> None:
     runtime_dir.mkdir(parents=True, exist_ok=True)
-    # Never write secrets or tokens into profile metadata; credentials stay encrypted in Store.
     clean = {
         "origin": payload.get("origin", ""),
         "pins": list(payload.get("pins") or []),

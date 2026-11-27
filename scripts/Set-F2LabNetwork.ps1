@@ -34,8 +34,6 @@ function Save-Json($Object, [string]$Path) {
     [IO.File]::WriteAllText($pending, ($Object | ConvertTo-Json -Depth 10 -Compress),
                             [Text.UTF8Encoding]::new($false))
     if ([IO.File]::Exists($Path)) {
-        # PowerShell turns $null into '' for a [string] parameter, which File.Replace rejects
-        # ("The path is not of a legal form"); [NullString] passes a real null (no backup file).
         [IO.File]::Replace($pending, $Path, [NullString]::Value)
     } else {
         [IO.File]::Move($pending, $Path)

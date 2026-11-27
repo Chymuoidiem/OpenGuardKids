@@ -145,7 +145,6 @@ def test_real_enrollment_pin_policy_wss_command_and_event(app, client, tmp_path,
             agent._controls(heartbeat=False)
             assert time.monotonic() - issue_at < 5
             assert bridge.receive(9, {"op": "pulse"})["action"]["type"] == "lock"
-            # The harness injects the same SCM event the real Windows VM must demonstrate.
             bridge.session_change(9, True)
             agent._tick_lock()
             first_batch = store.batch(agent.now())
@@ -176,7 +175,6 @@ def test_real_enrollment_pin_policy_wss_command_and_event(app, client, tmp_path,
             agent._send_pending()
             assert expect(client.get(f"{API}/commands/{credit['operation_id']}"), 200)["status"] == "applied"
 
-        # HTTP control is the fallback when no WSS exists.
         prior = agent.state["envelope"]
         draft = default_draft(type("Child", (), {"timezone": "Asia/Ho_Chi_Minh"})()).model_dump(mode="json")
         expect(mutation(client, "PUT", f"/policy/{child_id}", draft, headers={"If-Match": '"1"'}), 200)
@@ -247,7 +245,7 @@ def test_scoped_credit_feedback_commands_and_event_schema(client, app, clock):
     expect(client.post(API + "/heartbeat", json={**heartbeat, "sequence": 2}, headers=bearer(own)), 200)
     status = expect(client.get(f"{API}/devices/{own['device_id']}/agent-status"), 200)
     assert status["last_heartbeat"] - status["previous_heartbeat"] == 60
-    assert status["quota_used_sec"] is None   # older clients omit the measurement
+    assert status["quota_used_sec"] is None
     update_body = {**heartbeat, "sequence": 3, "quota_used_sec": 7}
     expect(client.post(API + "/heartbeat", json={**update_body, "quota_used_sec": -1}, headers=bearer(own)), 422)
     expect(client.post(API + "/heartbeat", json=update_body, headers=bearer(own)), 200)
@@ -267,7 +265,6 @@ def test_legacy_activity_subject_migration_preserves_batch_replay(client, config
     batch_id = str(uuid4())
     old_batch = {"batch_id": batch_id, "events": [old_event]}
     expect(client.post(API + "/events/batch", json=old_batch, headers=headers), 200)
-    # Recreate the row and outstanding local batch as they were before upgrading.
     migration = migration_config(config.database_url)
     command.downgrade(migration, "0004")
     with Session(app.state.engine) as db, db.begin():

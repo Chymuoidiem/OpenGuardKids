@@ -37,7 +37,7 @@
         const toggle = document.getElementById('themeToggle');
         toggle.addEventListener('click', () => {
           choice = root.dataset.theme === 'dark' ? 'light' : 'dark';
-          try { localStorage.setItem(key, choice); } catch { /* Keep the choice for this page. */ }
+          try { localStorage.setItem(key, choice); } catch {  }
           apply();
         });
         apply();
@@ -755,7 +755,6 @@ summary { cursor: pointer; }
   .nav-item[aria-current], .segmented-control input:checked + span { border: 2px solid Highlight; }
   .progress-bar, .toggle-track { forced-color-adjust: none; }
 }
-/* Parent workspace */
 body:not(.child-view) { background: var(--canvas); }
 body:not(.child-view) .app-header {
   padding: 14px clamp(16px, 3vw, 30px);
@@ -867,7 +866,6 @@ body:not(.child-view) .header-actions details[open] .icon-button { background: v
 #main .category-panel > .category-group { background: var(--success-bg); border-color: #a9d9c9; color: var(--success-ink); }
 #main .category-panel > .category-group[data-access=blocked] { background: var(--danger-bg); border-color: #f0bac8; color: var(--danger-ink); }
 
-/* Quota and weekly schedule */
 .quota-workspace, .time-secondary { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 .quota-workspace { margin-block-start: 14px; }
 .quota-workspace .time-summary {
@@ -911,7 +909,6 @@ body:not(.child-view) .header-actions details[open] .icon-button { background: v
   padding: 10px 14px; border-radius: 10px; background: var(--canvas);
 }
 
-/* Web protection */
 #filterEdit > .card, #filterEdit .feature-grid > .card { border-color: var(--page-line); }
 #filterEdit > .card h3, .filter-options h3 { color: var(--page-accent); }
 #webPolicyCategories { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
@@ -944,7 +941,6 @@ body:not(.child-view) .header-actions details[open] .icon-button { background: v
 #filterEdit .filter-save { margin: 0; }
 #saveFilters { margin: 0; }
 
-/* Reports */
 #parentReportSlot .report-heading { justify-content: space-between; }
 #parentReportSlot .report-title-group { display: flex; flex: 1 1 250px; align-items: center; gap: 12px; min-width: 0; }
 #parentReportSlot #reportTitle { font-size: clamp(1.65rem, 3vw, 2.15rem); line-height: 1.18; }
@@ -960,7 +956,6 @@ body:not(.child-view) .header-actions details[open] .icon-button { background: v
 #parentReportSlot #weeklyChart .report-plot-bar { background: #097f76; }
 #main .feature-line > p { color: var(--muted); }
 
-/* Requests and tasks */
 #main .activity-board { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); align-items: start; margin: 0; }
 #main .activity-lane {
   --lane-accent: var(--page-accent); --lane-line: var(--page-line); --lane-tint: var(--page-tint);
@@ -982,7 +977,6 @@ body:not(.child-view) .header-actions details[open] .icon-button { background: v
 #main #taskEditor summary { color: var(--page-accent); }
 .summary-icon { display: inline-flex; margin-inline: 4px; vertical-align: middle; }
 
-/* Profiles, change history, and privacy */
 .profile-workspace { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 .profile-nameplate { display: flex; align-items: center; gap: 10px; color: var(--page-accent); }
 .profile-nameplate .metric-icon { color: #fff; background: var(--page-solid, var(--page-accent)); }
@@ -1060,7 +1054,6 @@ body:not(.child-view) .header-actions details[open] .icon-button { background: v
   #sidebarContent .nav-item[aria-current] { border: 2px solid Highlight; color: HighlightText; background: Highlight; }
   #main .page-banner, #main .activity-lane { border-color: CanvasText; }
 }
-/* Child sections */
 .child-view {
   --child-rose: #9b315d; --child-rose-soft: #ffeaf3; --child-rose-line: #edbfd4; --child-rose-fill: #9b315d;
   --child-violet-line: #d2c1f6; --child-violet-fill: #603cb5;
@@ -1214,7 +1207,6 @@ body:not(.child-view) .header-actions details[open] .icon-button { background: v
   #childMode .child-panel, #childReportSlot > #reports { border-color: CanvasText; }
 }
 
-/* Dark theme */
 :root[data-theme=dark] {
   color-scheme: dark;
   --canvas: #101826; --surface: #192537; --ink: #eef4ff; --muted: #b5c4da;
@@ -1338,7 +1330,7 @@ body:not(.child-view) .header-actions details[open] .icon-button { background: v
   </style>
 </head>
 <body>
-<!-- Lucide v0.468.0
+<template id="lucide-license"> Lucide v0.468.0
 ISC License
 
 Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
@@ -1354,7 +1346,7 @@ ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
 WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
--->
+</template>
 <svg width="0" height="0" style="position: absolute" aria-hidden="true">
   <symbol id="icon-arrow-right" viewBox="0 0 24 24">
   <path d="M5 12h14" />
@@ -2501,7 +2493,6 @@ $('loginForm').onsubmit = async event => {
     $('signIn').disabled = false;
   }
 };
-// Logout always invalidates the real server session.
 $('logout').onclick = () => run(async () => {
   await api('/auth/logout', 'POST');
   location.reload();

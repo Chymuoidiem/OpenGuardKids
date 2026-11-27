@@ -170,7 +170,6 @@ $sid = (New-Object Security.Principal.NTAccount($ChildAccount)).Translate(
     [Security.Principal.SecurityIdentifier]).Value
 if ($sid -notmatch '^S-1-5-21-' -or $sid.EndsWith('-500')) { throw 'Use a standard local or domain Windows account.' }
 
-# Roll back only what this run created, so a failed install can simply be retried.
 $created = @()
 $serviceCreated = $false
 try {

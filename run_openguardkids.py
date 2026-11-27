@@ -45,7 +45,6 @@ def ensure_uv_command():
     if shutil.which("uv") is not None:
         return ["uv"]
 
-    # Kiểm tra xem module uv đã có trong trình thông dịch hiện tại chưa
     check_mod = subprocess.run(
         [sys.executable, "-m", "uv", "--version"],
         cwd=BASE_DIR,
@@ -56,7 +55,6 @@ def ensure_uv_command():
     if check_mod.returncode == 0:
         return [sys.executable, "-m", "uv"]
 
-    # Kiểm tra yêu cầu Python 3.11 trở lên trước khi cài
     if sys.version_info < (3, 11):
         ver = f"{sys.version_info.major}.{sys.version_info.minor}"
         print(f"[LỖI] Đang dùng Python {ver}, nhưng dự án yêu cầu Python 3.11 trở lên.")

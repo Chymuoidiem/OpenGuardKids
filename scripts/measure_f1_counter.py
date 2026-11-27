@@ -34,7 +34,7 @@ def main():
     token = json.loads(args.credentials.read_text(encoding='utf-8-sig'))
     stop = Event()
     bridge = TrayBridge()
-    bridge.attach(9)  # synthetic session; no pipe, SCM or desktop action
+    bridge.attach(9)
     bridge.receive(9, {'op':'pulse','activity':{'pid':1,'idle_sec':0}})
 
     class Activity:
@@ -43,8 +43,6 @@ def main():
 
     wallet=args.output.with_suffix('.wallet')
     wallet.mkdir(parents=True,exist_ok=True)
-    # Keep the encrypted wallet even on failure: a probe must not discard
-    # unreported consumption and then spend the same reservation on retry.
     with nullcontext(wallet) as folder:
         agent = Agent(Store(Path(folder), DPAPI()), Transport(args.origin,[args.pin],args.ca),
                       bridge,stop,clock=elapsed_clock,activity=Activity())

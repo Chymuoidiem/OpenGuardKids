@@ -92,7 +92,6 @@ def detect_local_ipv4_candidates() -> list[dict[str, str]]:
                     candidates.append({"interface": "Host IPv4", "ip": ip})
         except OSError:
             pass
-    # Put physical LAN adapters (Wi-Fi/Ethernet, RFC1918) first, then VPN/VM virtual adapters.
     candidates.sort(key=lambda item: (_is_virtual_or_vpn(item["interface"], item["ip"]), item["interface"].lower(), item["ip"]))
     deduped: list[dict[str, str]] = []
     seen_ips: set[str] = set()

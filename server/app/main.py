@@ -21,7 +21,6 @@ from .security import passwords, token
 
 
 DASHBOARD = Path(__file__).resolve().parents[2] / "dashboard"
-# Same-origin only: the dashboard never loads or sends child data to a third party.
 DASHBOARD_CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; "
                  "img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; "
                  "frame-ancestors 'none'")
@@ -59,7 +58,6 @@ def create_app(config: Settings | None = None, *, clock=time.time):
 
     @asynccontextmanager
     async def lifespan(_app):
-        # A restored backup must not serve erased profiles, even briefly.
         await run_in_threadpool(privacy.reapply_deletions, database, config.journal_path)
         stop = asyncio.Event()
         _app.state.shutdown = stop
@@ -72,8 +70,6 @@ def create_app(config: Settings | None = None, *, clock=time.time):
             await cleanup
             database.dispose()
 
-    # Child activity never leaves this server: pin FastAPI's built-in OpenTelemetry off so
-    # environment variables cannot enable request/body export to an outside collector.
     app = FastAPI(title="OpenGuard Kids API", version="1.0", lifespan=lifespan, telemetry={
         "tracing": False, "metrics": False, "logs": False, "operation_spans": False,
         "auto_configure": False})

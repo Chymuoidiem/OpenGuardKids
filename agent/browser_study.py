@@ -99,7 +99,6 @@ def browser_peer(remote, local, foreground_pid, *, session=None, sid=None):
     if not owner:
         return None
     sender = psutil.Process(owner)
-    # Chromium can originate a request from its network-service subprocess.
     for candidate in (sender, sender.parent()):
         if candidate and candidate.pid == foreground_pid and candidate.create_time() == created:
             if Path(sender.exe()) == path:
@@ -183,7 +182,6 @@ class StudySignalServer(HTTPServer):
         super().server_bind()
 
     def handle_error(self, *_):
-        # HTTP errors must not write request information to an agent log.
         pass
 
     def close(self):

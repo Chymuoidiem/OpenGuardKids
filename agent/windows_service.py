@@ -113,7 +113,6 @@ class Console:
                 self.unavailable.set()
                 self.stop.set()
             if process is not None:
-                # The authenticated tray observes service loss and removes its own icon.
                 process.Close()
 
 
@@ -211,8 +210,6 @@ class OpenGuardService(win32serviceutil.ServiceFramework):
             self.bridge.attach(None)
             if console and console.unavailable.is_set():
                 self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING, waitHint=30000)
-                # Leave the resolver available for pass-through until the adapter
-                # has been restored. No activity is collected without the tray.
                 restore_lab_network(path)
             if browser:
                 browser.close()

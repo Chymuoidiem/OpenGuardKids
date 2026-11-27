@@ -138,7 +138,6 @@ def account(db, child_id, day, pool, revision, stamp):
         db.add(row)
         entry(db, row, f"base/{child_id}/{day}/{revision.version}", "base", stamp, entitled=amount)
         if pool == "common":
-            # Preserve credits issued by P07 before the F1 migration.
             from .agent_models import AgentCommand
             start, end = day_bounds(day, revision.payload)
             for command in db.scalars(select(AgentCommand).where(AgentCommand.child_id == child_id,
@@ -147,7 +146,6 @@ def account(db, child_id, day, pool, revision, stamp):
                 row.reward_sec += 900
                 entry(db, row, "command/" + command.id, "reward", stamp, entitled=900)
     elif row.version < revision.version and day >= local_day(stamp, revision.payload):
-        # A decrease cannot revoke money already escrowed to an offline device.
         entry(db, row, f"base/{child_id}/{day}/{revision.version}", "base", stamp, entitled=amount)
         row.base_sec, row.version = amount, revision.version
     db.flush()
@@ -358,7 +356,6 @@ def balances(child_id: UUID, request: Request, day: date | None = None):
         stamp = now(request)
         today = local_day(stamp, revision.payload)
         chosen = day or today
-        # Reading balances materializes ledger rows; keep it to days a grant can address.
         if not today - timedelta(days=7) <= chosen <= today + timedelta(days=2):
             raise ApiError(422, "quota_day", "Ngày nằm ngoài phạm vi ngân sách.")
         pools = ["common"] + [lease_pools(revision.payload, row["group_id"])[-1]

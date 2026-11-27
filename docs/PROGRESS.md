@@ -1,5 +1,11 @@
 # Tiến độ OpenGuard Kids
 
+## Dọn tệp sinh tự động và chú thích mã (27/11/2026)
+
+- Dọn 10 thư mục cache Python và pytest. Bỏ cú pháp chú thích ở 44 tệp mã, kiểm thử và cấu hình. Giữ chỉ thị thực thi và kiểm tra mã. Giấy phép Lucide vẫn đi cùng dashboard trong phần tử `template`.
+- Toàn bộ **225 ca pytest** đều đạt trên bản kiểm thử. Đã đối chiếu cấu trúc mã Python, JavaScript, token PowerShell, các bản ghim và hàm băm dependency. Kiểm tra cú pháp JavaScript và `git diff --check` đạt.
+- Nghiệm thu Agent thực tế trên Windows vẫn theo [checklist hiện có](WINDOWS_E2E_CHECKLIST.md).
+
 ## Hồi quy hạn mức và đường khởi chạy Máy Con (26/11/2026)
 
 - Sửa trường hợp hai thiết bị cùng hồ sơ. Khi server nhận lại hạn mức chưa dùng, Agent cho phép yêu cầu cấp lại theo ngày và phiên bản policy. Hạn mức nhóm có nhịp thử lại giới hạn.

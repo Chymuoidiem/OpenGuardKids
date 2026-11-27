@@ -236,7 +236,6 @@ def audit_history(child_id: UUID, request: Request, cursor: UUID | None = None,
         child = owned_child(db, actor, child_id)
         query = select(Audit).where(Audit.child_id == child.id)
         if actor.session.role == "child-view":
-            # NT5: every parent decision that changes the child's rules or time, never auth/device internals.
             query = query.where(Audit.action.in_(CHILD_AUDIT_ACTIONS))
 
         if cursor:

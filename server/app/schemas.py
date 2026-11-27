@@ -261,7 +261,6 @@ class PolicyAck(Closed):
     result: Literal["applied", "failed"]
 
 
-# Response contracts are also used by the signed-policy verifier.
 class SignedAppRule(AppRule):
     actor: UUID
 
