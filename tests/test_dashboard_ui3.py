@@ -8,26 +8,6 @@ from test_dashboard_shell import DashboardMarkup
 from test_policy_device_integration import draft
 
 
-def test_parent_policy_editors_and_overview_are_served_at_both_routes(client):
-    for route in ("/", "/f1"):
-        markup = DashboardMarkup()
-        markup.feed(client.get(route).text)
-        assert "hidden" in markup.ids["overviewData"][1]
-        for control in ("quotaForm", "groupQuotaForm", "appForm"):
-            assert markup.ids[control][0] == "form"
-        for control in ("scopeStatus", "quotaSaveState", "scheduleSaveState", "appSaveState", "appDialogState"):
-            assert markup.ids[control][1]["role"] == "status"
-        assert markup.ids["schedule"][0] == "table"
-        assert markup.ids["scheduleView"][0] == "select"
-        assert markup.ids["appDialog"][0] == "dialog"
-        assert {"overviewWeek", "studyRemainingNote", "overviewBlocks", "recentRequests",
-                "studySeparate", "studyStart", "studyEnd"} <= markup.ids.keys()
-        assert "gamesRemaining" not in markup.ids
-        assert markup.ids["balances"][1]["aria-labelledby"] == "quotaBalancesTitle"
-        assert markup.ids["schools"][1]["aria-describedby"] == "schoolsHelp"
-        assert "required" not in markup.ids["education"][1]
-
-
 def test_app_group_picker_exposes_two_choices_and_hides_legacy_section(client):
     markup = DashboardMarkup()
     markup.feed(client.get("/").text)

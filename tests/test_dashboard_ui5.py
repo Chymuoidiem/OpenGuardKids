@@ -4,23 +4,6 @@ from datetime import datetime
 from uuid import uuid4
 
 from conftest import API, bearer, child, enrollment_body, expect, mutation, parent
-from test_dashboard_shell import DashboardMarkup
-
-
-def test_ui5_controls_use_the_existing_dashboard(client):
-    for route in ("/", "/f1"):
-        markup = DashboardMarkup()
-        markup.feed(client.get(route).text)
-        controls = markup.ids
-        assert {"remotePanel", "devices", "profiles", "changes", "security", "privacy"} <= controls.keys()
-        assert controls["remoteDevice"][0] == "select"
-        for field in ("pairForm", "editProfile", "totpVerify"):
-            assert controls[field][0] == "form"
-        for status in ("remoteDeviceStatus", "pauseResult", "totpStatus", "deletionStatus", "auditStatus"):
-            assert controls[status][1]["role"] == "status"
-        assert "src" not in controls["totpQr"][1]
-        assert "totpSecret" not in controls
-        assert "disabled" in controls["deleteProfile"][1]
 
 
 def test_ui5_commands_distinguish_receipt_acknowledgment_and_expiry(client, clock):

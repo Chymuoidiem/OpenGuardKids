@@ -269,7 +269,7 @@ Mốc khôi phục 21:07 UTC+7: W-F1-01 đến W-F1-07 vẫn **BLOCKED** vì cà
 | F508, F510–F511 | Duy trì Service LocalSystem, Tray Standard User, ACL, DPAPI và IPC kiểm SID/session/PID | W-T5-01/06 |
 | F509 | [Mô hình STRIDE và checklist ASVS](THREATMODEL.md) | Các bài VM và backup ghi riêng trong tài liệu |
 
-Bài kiểm thử mới nằm trong [test_task5.py](../tests/test_task5.py). Xem phương pháp tổng hợp và phạm vi Windows tại [kiểm chứng Task 5](TASK5_VERIFICATION.md).
+Bài kiểm thử mới nằm trong [test_task5.py](../tests/test_task5.py). Xem [phương pháp tổng hợp báo cáo](API.md#cách-tổng-hợp-báo-cáo) và [checklist Windows](WINDOWS_E2E_CHECKLIST.md).
 
 ## Task 6 — Bảng truy vết tổng hợp (2026-11-14)
 

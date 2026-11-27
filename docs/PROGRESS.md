@@ -1,5 +1,12 @@
 # Tiến độ OpenGuard Kids
 
+## Tinh gọn tài liệu và kiểm thử dashboard (27/11/2026)
+
+- Gộp phương pháp báo cáo và các mục nghiệm thu vào [API](API.md#cách-tổng-hợp-báo-cáo), [kế hoạch kiểm thử](TEST_PLAN.md#nghiệm-thu-dashboard) và [checklist Windows](WINDOWS_E2E_CHECKLIST.md). Dọn hai tài liệu cũ và cập nhật liên kết.
+- Hợp nhất năm ca kiểm tra HTML trùng lượt tải vào [nhóm kiểm thử dashboard](../tests/test_dashboard_shell.py). Một ca kiểm tra HTML của `/` và `/f1` giống nhau. Các kiểm tra điều khiển và trợ năng chạy trên bản HTML chung.
+- Pytest thu thập **220 ca**. Cả **23 ca** liên quan đến dashboard, báo cáo và hạn mức Học tập đều đạt. Kiểm tra liên kết Markdown đã sửa và `git diff --check` đạt.
+- Nghiệm thu Tray và thao tác hệ điều hành trên guest theo checklist Windows.
+
 ## Dọn tệp sinh tự động và chú thích mã (27/11/2026)
 
 - Dọn 10 thư mục cache Python và pytest. Bỏ cú pháp chú thích ở 44 tệp mã, kiểm thử và cấu hình. Giữ chỉ thị thực thi và kiểm tra mã. Giấy phép Lucide vẫn đi cùng dashboard trong phần tử `template`.
@@ -175,7 +182,7 @@ Chuẩn bị một máy có hypervisor và hai guest Windows cài xong, rồi ch
 
 Đã tích hợp vào Bright từ bản chụp giữ nguyên thay đổi chưa commit. Mã, script và test đã đối chiếu SHA-256 với bản chạy regression. Giữ nguyên DOCX gốc và bằng chứng Task 1–4.
 
-- **F3.** Báo cáo ngày/tuần và CSV BOM UTF-8 từ cùng nguồn ledger F1, cộng dồn thời gian hai máy, đối chiếu duration app theo grant đã chốt, đếm DNS và lượt chặn riêng. Dashboard và màn hình trẻ dùng API thật. Event vẫn đúng bảy trường/chín loại. Agent phát thêm DNS query ở đường xử lý DNS hiện có, chỉ lưu tên miền theo PSL. Retention định kỳ trên server/local. Xóa toàn bộ hồ sơ yêu cầu xác thực lại, có tombstone và theo dõi ACK từng máy. [Phương pháp báo cáo](TASK5_VERIFICATION.md)
+- **F3.** Báo cáo ngày/tuần và CSV BOM UTF-8 từ cùng nguồn ledger F1, cộng dồn thời gian hai máy, đối chiếu duration app theo grant đã chốt, đếm DNS và lượt chặn riêng. Dashboard và màn hình trẻ dùng API thật. Event vẫn đúng bảy trường/chín loại. Agent phát thêm DNS query ở đường xử lý DNS hiện có, chỉ lưu tên miền theo PSL. Retention định kỳ trên server/local. Xóa toàn bộ hồ sơ yêu cầu xác thực lại, có tombstone và theo dõi ACK từng máy. [Phương pháp báo cáo](API.md#cách-tổng-hợp-báo-cáo)
 - **F4.** Dùng ghép đôi, policy HMAC, heartbeat/WSS và pause 2 giờ hiện có. Dashboard có trạng thái thiết bị, phiên bản và lệnh khẩn. Cộng giờ ghi entitlement một lần, trạng thái applied chờ ACK. Child-view gửi yêu cầu và xem phản hồi. Audit lưu giá trị cũ/mới và mã hóa IP. Gỡ có xác thực parent, thu hồi, audit, dừng SCM và phục hồi DNS/DoH được quản lý. Proxy/CA cấu hình thủ công trong lab cần hoàn nguyên thủ công trước khi xác nhận. Installer hiện không tạo firewall rule.
 - **F5.** Giữ cơ chế Argon2id, session, CSRF, TLS/SPKI, AES-GCM, DPAPI và phân quyền của backend. Bổ sung QR TOTP sinh nội bộ, luồng UI và rate limit IP cho xác thực lại/OTP setup. [Quyền riêng tư](PRIVACY.md) · [Bản dành cho trẻ](PRIVACY_CHILD.md) · [STRIDE và ASVS](THREATMODEL.md)
 
@@ -183,7 +190,7 @@ Chuẩn bị một máy có hypervisor và hai guest Windows cài xong, rồi ch
 
 Chrome với API và SQLite thật xác minh đăng nhập, tạo hồ sơ, CSV, mã ghép đôi, QR TOTP, child-view gửi yêu cầu, phụ huynh duyệt và cộng 900 giây, xóa có xác thực lại và hiển thị một thiết bị offline đang chờ. Parent/child đều vừa chiều rộng 390 px. Chrome dùng cầu nối HTTP chỉ trên localhost cho CA tạm. Kết nối từ cầu nối đến backend xác minh CA/hostname. HTTPS/WSS và pinning của agent được kiểm thử riêng trong pytest.
 
-**Windows E2E BLOCKED.** W-T5-01…06 và các ca F1/F2 trước đây vẫn chờ hai VM. Chưa có phép đo thực dashboard → agent cho policy ≤60 giây/lệnh <5 giây, WTS, ACL/LocalSystem, gỡ và hoàn nguyên mạng trong guest, hoặc xóa hai VM. Backup/restore theo runbook quyền riêng tư chưa diễn tập. Mã và regression sẵn sàng cho bước tiếp theo khi được yêu cầu. [Ma trận yêu cầu](REQUIREMENTS_MATRIX.md) · [Danh sách bài Windows](TASK5_VERIFICATION.md#nghiệm-thu-windows-còn-chờ)
+**Windows E2E BLOCKED.** W-T5-01…06 và các ca F1/F2 trước đây vẫn chờ hai VM. Chưa có phép đo thực dashboard → agent cho policy ≤60 giây/lệnh <5 giây, WTS, ACL/LocalSystem, gỡ và hoàn nguyên mạng trong guest, hoặc xóa hai VM. Backup/restore theo runbook quyền riêng tư chưa diễn tập. Mã và regression sẵn sàng cho bước tiếp theo khi được yêu cầu. [Ma trận yêu cầu](REQUIREMENTS_MATRIX.md) · [Danh sách bài Windows](WINDOWS_E2E_CHECKLIST.md)
 
 ## F2 IMPLEMENTATION COMPLETE – WINDOWS E2E BLOCKED (2026-11-13)
 

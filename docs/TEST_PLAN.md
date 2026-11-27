@@ -65,6 +65,12 @@ Suite chạy trên Windows (dùng DPAPI, named pipe, API đồng hồ Windows c�
 | 11 | Pause tự hết hạn | `test_f1.py::test_all_336_schedule_slots_and_pause_expiry` | BLOCKED (W-F1-07) |
 | 12 | Gỡ cài đặt → phục hồi DNS/proxy, thu hồi | `test_task5.py::test_totp_qr_local_and_uninstall_revokes_with_audit` (thu hồi) | BLOCKED (W-T5-05) |
 
+## Nghiệm thu dashboard
+
+- Dùng HTTPS và dữ liệu giả để kiểm tra đăng nhập, đổi hồ sơ, chế độ xem của trẻ, lưu quy tắc, báo cáo, yêu cầu và thao tác thiết bị theo [ánh xạ API](UI_API_MAPPING.md). Bài kiểm tra chung đối chiếu HTML của `/` và `/f1`. Các bài về giao diện kiểm tra điều khiển cha mẹ và trẻ trên cùng bản HTML.
+- Thử ở 320, 390, 768, 1024 và 1440 CSS px. Kiểm tra thêm zoom 200%, điều hướng bàn phím, tên trợ năng và luồng thao tác bằng trình đọc màn hình. Đối chiếu với [hệ thống thiết kế](UI_DESIGN_SYSTEM.md) và ghi kết quả vào [tiến độ UI](UI_PROGRESS.md).
+- Xác minh DPI và Tray bằng tài khoản Windows Standard User trên VM được ủy quyền. Dùng [checklist Windows](WINDOWS_E2E_CHECKLIST.md) cho khóa phiên thật và đo độ trễ Agent.
+
 ## Bộ domain F2
 
 `tests/f2_domains.csv`: 50 ca chính (20 giáo dục, 10 giải trí, 8 mạng xã hội, 7 trò chơi, 5 mô phỏng cần chặn) và 10 ca bổ sung (5 DoH, 5 mô phỏng). Mỗi ca có quyết định mong đợi riêng; kết quả từng ca ghi vào JUnit (`record_property`). Không dùng domain có nội dung người lớn.

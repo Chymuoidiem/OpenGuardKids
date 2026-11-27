@@ -3,25 +3,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from conftest import API, ORIGIN, bearer, child, enroll, expect, login, mutation, parent
-from test_dashboard_shell import DashboardMarkup
 from test_policy_device_integration import draft
-
-
-def test_ui4_controls_are_served_at_both_dashboard_routes(client):
-    for route in ("/", "/f1"):
-        markup = DashboardMarkup()
-        markup.feed(client.get(route).text)
-        controls = markup.ids
-        for toggle in ("safeGoogle", "safeBing", "safeYouTube", "blockDoh"):
-            assert controls[toggle][1]["role"] == "switch"
-        for form in ("domainForm", "requestDecisionForm", "taskForm"):
-            assert controls[form][0] == "form"
-        for status in ("reportStatusText", "requestStatusText", "taskStatusText", "taskCreateStatus"):
-            assert controls[status][1]["role"] == "status"
-        assert controls["requestDialog"][0] == "dialog"
-        assert "download" in controls["downloadCsv"][1]
-        assert {"dailyChart", "weeklyChart", "groupDuration", "domainAllowlist", "domainBlocklist",
-                "falseBlockRequests", "rewardHistoryCards"} <= controls.keys()
 
 
 def test_ui4_website_policy_round_trip_keeps_other_f2_settings(client):

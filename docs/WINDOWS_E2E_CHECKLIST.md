@@ -61,9 +61,9 @@ Cập nhật 2026-11-14 (Task 6). **Tất cả các bài dưới đây đang BLO
 |---|---|---|
 | W-T5-02 | Policy dashboard → agent, ≥ 30 mẫu | p95 ≤ 60 s (`benchmark_m4.py policy`) |
 | W-T5-03 | lock_now / unlock / add_15_minutes, ≥ 30 mẫu cho từng loại khi phù hợp | < 5 s; lock xác nhận bằng WTS (`benchmark_m4.py command`) |
-| W-T5-04 | Xóa hồ sơ khi một máy offline | Dashboard báo chờ; máy offline xóa cục bộ trước khi đồng bộ khi kết nối lại |
+| W-T5-04 | Xóa hồ sơ khi một máy offline | Dùng hai Agent cùng hồ sơ. Dashboard báo chờ ACK của máy offline. Khi kết nối lại, máy đó xóa queue và cache trước khi đồng bộ. Kiểm tra trạng thái từng ACK. |
 | W-T6-06 | Diễn tập backup/restore server sau khi xóa hồ sơ | Hồ sơ đã xóa không xuất hiện lại; trạng thái ACK giữ đúng (đã có test tự động trên SQLite) |
-| W-T5-05 / V-AG07 | Gỡ bằng mật khẩu phụ huynh; gỡ offline bằng quyền Admin | Thiết bị bị thu hồi; DNS/DoH như trước khi cài; proxy/CA lab gỡ thủ công |
+| W-T5-05 / V-AG07 | Gỡ bằng mật khẩu phụ huynh; gỡ offline bằng quyền Admin | Thiết bị bị thu hồi và có audit khi gỡ qua server. DNS/DoH về trạng thái trước khi cài, proxy/CA lab gỡ thủ công. |
 | W-T5-06 | Tray: báo cáo, phiên bản, giải thích chặn, phản hồi, pause, nhắc mắt | Hiển thị đúng dữ liệu của trẻ |
 
 ## Đo lường M1–M6 (chỉ ghi số đo thật)

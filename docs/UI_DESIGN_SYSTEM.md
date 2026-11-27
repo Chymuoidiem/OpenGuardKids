@@ -59,7 +59,7 @@ UI-2 dùng nền sáng, header tím đậm và avatar tím pastel. Xanh lục bi
 - **Thông báo và xác nhận.** Giữ focus sau cập nhật, đưa lỗi đến cạnh trường và thông báo lịch sự qua `aria-live`. Đối thoại xác thực lại có tiêu đề, focus, hủy và phục hồi focus. Thông báo ưu tiên tiếng Việt dễ hiểu, có cách thử lại tương ứng với vòng đời thao tác.
 - **Minh bạch cho trẻ.** Dùng “em” nhất quán, câu chủ động, lý do hành động và ai đặt luật khi dữ liệu đã có. Bảo toàn nút Xin thêm giờ và Báo chặn nhầm, quay lại xem phản hồi dễ dàng. Có điểm vào “Ứng dụng ghi nhận gì về em?” và hướng dẫn trợ giúp.
 
-Chỉ dùng asset do ứng dụng phục vụ cùng origin. Kiểm tra thiết kế ở [các mốc UI-2 đến UI-7](UI_IMPLEMENTATION_PLAN.md) và giữ trạng thái hiển thị khớp [hợp đồng API](UI_API_MAPPING.md).
+Chỉ dùng asset do ứng dụng phục vụ cùng origin. Kiểm tra thiết kế ở [kế hoạch nghiệm thu dashboard](TEST_PLAN.md#nghiệm-thu-dashboard) và giữ trạng thái hiển thị khớp [hợp đồng API](UI_API_MAPPING.md).
 
 ### Cách tái sử dụng trên web
 

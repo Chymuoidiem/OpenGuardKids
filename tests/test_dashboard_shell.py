@@ -66,18 +66,71 @@ def test_parent_overview_and_workspaces_keep_their_controls(client):
     response = client.get("/")
     markup = DashboardMarkup()
     markup.feed(response.text)
+    ids = markup.ids
 
     assert "overview-shortcuts" not in response.text
-    assert {"overviewProfile", "overviewDate", "overviewPresence", "overviewLastSync", "overviewVersion"} <= markup.ids.keys()
-    for lane in ("pendingRequestTitle", "requestHistoryTitle", "taskListTitle", "submittedTaskTitle", "rewardHistoryTitle"):
-        assert markup.ids[lane][0] == "h2"
-    assert len(markup.destinations) == 12
-    assert all(href[1:] in markup.ids for _, href in markup.destinations)
+    assert {"overviewProfile", "overviewDate", "overviewPresence", "overviewLastSync", "overviewVersion",
+            "overviewWeek", "overviewBlocks", "recentRequests", "studySeparate", "studyStart", "studyEnd",
+            "dailyChart", "weeklyChart", "groupDuration", "domainAllowlist", "domainBlocklist",
+            "falseBlockRequests", "rewardHistoryCards"} <= ids.keys()
+    assert "gamesRemaining" not in ids
+    assert "hidden" in ids["overviewData"][1]
+    assert ids["studyRemainingNote"][0] == "p"
+    assert "hidden" in ids["studyRemainingNote"][1]
+    assert "Học tập sử dụng hạn mức riêng</p>" in response.text
+
+    for tag, controls in {
+        "form": ("quotaForm", "groupQuotaForm", "appForm", "domainForm", "requestDecisionForm",
+                 "taskForm", "pairForm", "editProfile", "totpVerify"),
+        "h2": ("pendingRequestTitle", "requestHistoryTitle", "taskListTitle", "submittedTaskTitle",
+               "rewardHistoryTitle"),
+        "table": ("schedule",),
+        "select": ("scheduleView", "remoteDevice"),
+        "dialog": ("appDialog", "requestDialog"),
+    }.items():
+        for control in controls:
+            assert ids[control][0] == tag, control
+
+    for control in ("scopeStatus", "quotaSaveState", "scheduleSaveState", "appSaveState", "appDialogState",
+                    "reportStatusText", "requestStatusText", "taskStatusText", "taskCreateStatus",
+                    "remoteDeviceStatus", "pauseResult", "totpStatus", "deletionStatus", "auditStatus"):
+        assert ids[control][1]["role"] == "status", control
+    for toggle in ("safeGoogle", "safeBing", "safeYouTube", "blockDoh"):
+        assert ids[toggle][1]["role"] == "switch", toggle
+
+    assert ids["balances"][1]["aria-labelledby"] == "quotaBalancesTitle"
+    assert ids["schools"][1]["aria-describedby"] == "schoolsHelp"
+    assert "required" not in ids["education"][1]
+    assert "src" not in ids["totpQr"][1]
+    assert "totpSecret" not in ids
+    assert "disabled" in ids["deleteProfile"][1]
 
 
-def test_today_categories_have_two_named_sections_for_each_role(client):
+def test_child_dashboard_entry_points_and_category_sections(client):
     markup = DashboardMarkup()
     markup.feed(client.get("/").text)
+    ids = markup.ids
+    assert {"childRing", "childDate", "childStats", "childApps", "childNoticePanel", "childReportSlot"} <= ids.keys()
+    assert ids["childPrivacyLink"][1]["href"] == "#childPrivacy"
+    assert ids["falseBlock"][0] == "form"
+    assert ids["childQuickActions"][1]["role"] == "group"
+    assert ids["childQuickActions"][1]["aria-label"] == "Thao tác nhanh"
+    assert ids["moreTime"][0] == "button"
+    for action, destination in (("childReportMistake", "childRequestsPanel"), ("childReportShortcut", "reports"),
+                                ("childInboxShortcut", "childResponses")):
+        tag, attrs = ids[action]
+        assert tag == "a"
+        assert attrs["href"] == "#" + destination
+        assert destination in ids
+    assert ids["childResponses"][0] == "section"
+    assert ids["childResponses"][1]["aria-labelledby"] == "childResponsesTitle"
+    assert ids["childRequestsPanel"][1]["aria-labelledby"] == "childRequestsTitle"
+    assert ids["childHistory"][1]["role"] == "list"
+    assert ids["childRuleQuota"][0] == "dl"
+    assert ids["themeToggle"][0] == "button"
+    assert ids["themeToggle"][1]["aria-pressed"] == "false"
+    for field in ("childRequestResult", "falseBlockResult", "childAuditStatus", "childHistoryStatus"):
+        assert ids[field][1]["role"] == "status"
 
     for prefix in ("overview", "child"):
         tag, attrs = markup.ids[f"{prefix}Categories"]
@@ -114,17 +167,6 @@ def test_dashboard_pairing_and_offline_budget_buttons_submit_their_forms(client)
     assert [
         (attrs.get("id"), attrs.get("type")) for tag, attrs in pairing if tag == "button"
     ] == [("createPairCode", "submit")]
-
-
-def test_overview_study_quota_note_starts_hidden(client):
-    response = client.get("/")
-    markup = DashboardMarkup()
-    markup.feed(response.text)
-
-    tag, attrs = markup.ids["studyRemainingNote"]
-    assert tag == "p"
-    assert "hidden" in attrs
-    assert "Học tập sử dụng hạn mức riêng</p>" in response.text
 
 
 def test_dashboard_action_links_keep_navigation_and_download_semantics(client):

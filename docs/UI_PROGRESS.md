@@ -181,9 +181,9 @@ Ngày 22/11/2026. Bright `main` tại `6d407fc`, theo dõi `mygithub/main`. Hoà
 
 ### Kiểm tra nguồn và ảnh
 
-- Đã đọc [AGENTS](../AGENTS.md), [MASTER_PROMPT](MASTER_PROMPT.md), [kế hoạch dự án](IMPLEMENTATION_PLAN.md), [tiến độ dự án](PROGRESS.md), [ma trận yêu cầu](REQUIREMENTS_MATRIX.md) và [DOCX gốc](requirements/DoAn_UD_QL_SD_PC_TreEm.docx) gồm văn bản và ô bảng. SHA-256 của ba nguồn gốc khớp ma trận. Chưa có `UI_IMPLEMENTATION_PLAN.md`, `UI_PROGRESS.md` hoặc hai tài liệu UI còn lại khi bắt đầu.
+- Đã đọc [AGENTS](../AGENTS.md), [MASTER_PROMPT](MASTER_PROMPT.md), [kế hoạch dự án](IMPLEMENTATION_PLAN.md), [tiến độ dự án](PROGRESS.md), [ma trận yêu cầu](REQUIREMENTS_MATRIX.md) và [DOCX gốc](requirements/DoAn_UD_QL_SD_PC_TreEm.docx) gồm văn bản và ô bảng. SHA-256 của ba nguồn gốc khớp ma trận. Trước UI-1 chưa có bộ tài liệu UI riêng.
 - Mở và quan sát trực tiếp **9/9 JPEG gốc**. Cả chín tệp đọc được. Bảy ảnh phụ huynh và hai ảnh của cùng màn hình trẻ. Mép dưới một số ảnh bị khuất và màu chịu ảnh hưởng máy chiếu. [Quan sát từng ảnh](UI_DESIGN_SYSTEM.md#quan-sát-trực-tiếp-chín-ảnh-gốc)
-- Kiểm tra điểm vào, template/trang HTML, CSS, JS, các cửa sổ Tray, router/schema và các bài test liên quan. Ghi nhận 5 bề mặt web và 3 cửa sổ Tray. Đề xuất nâng cấp 3 màn hình web tương tác và 3 cửa sổ Tray, giữ hai trang quyền riêng tư dạng văn bản. [Kiểm kê và kế hoạch](UI_IMPLEMENTATION_PLAN.md#hiện-trạng-và-cách-đếm)
+- Kiểm tra điểm vào, template/trang HTML, CSS, JS, các cửa sổ Tray, router/schema và các bài test liên quan. Ghi nhận 5 bề mặt web và 3 cửa sổ Tray. Đề xuất nâng cấp 3 màn hình web tương tác và 3 cửa sổ Tray, giữ hai trang quyền riêng tư dạng văn bản.
 
 ### Kiểm tra hồi quy
 
@@ -205,7 +205,7 @@ Parent có 336 checkbox, mỗi ô 16×22 px ở cả ba kích thước. Child-vi
 
 - Git ban đầu chỉ có `?? docs/ui-reference/`. Giữ nguyên ảnh, không stage, commit, reset hay clean.
 - Đã kiểm tra bảng và 62 liên kết Markdown trỏ đúng tệp/mục, gồm đủ 9 ảnh. Đối chiếu 51 mục method/endpoint với OpenAPI của lab. Kiểm tra 8 cặp màu chính trong đề xuất. Chữ đạt ít nhất 6,87:1 trong tập đã kiểm, viền điều khiển trên trắng đạt 3,83:1. Kết quả màu là của token dự kiến, sẽ kiểm lại với CSS thực.
-- Bàn giao bốn tài liệu Markdown trong `docs/`. [Kế hoạch giao diện](UI_IMPLEMENTATION_PLAN.md) · [Hệ thống thiết kế](UI_DESIGN_SYSTEM.md) · [Ánh xạ API](UI_API_MAPPING.md) · Tiến độ này.
+- Bàn giao bốn tài liệu Markdown trong `docs/`. [Nghiệm thu dashboard](TEST_PLAN.md#nghiệm-thu-dashboard) · [Hệ thống thiết kế](UI_DESIGN_SYSTEM.md) · [Ánh xạ API](UI_API_MAPPING.md) · Tiến độ này.
 - Phạm vi task là tài liệu. Mã dashboard, backend, Tray, schema và hợp đồng F1–F5 giữ nguyên. Các mục của [tiến độ dự án](PROGRESS.md) tiếp tục là lịch sử triển khai và nghiệm thu hệ thống.
 
 ## Các mốc tiếp theo

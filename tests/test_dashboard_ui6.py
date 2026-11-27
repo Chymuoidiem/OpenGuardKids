@@ -4,36 +4,7 @@ from fastapi.testclient import TestClient
 from agent.notices import LOCK_NOTICE, PRIVACY, block_message, friendly_notice
 
 from conftest import API, ORIGIN, child, expect, login, mutation, parent
-from test_dashboard_shell import DashboardMarkup
 from test_policy_device_integration import draft
-
-
-def test_child_dashboard_entry_points(client):
-    for route in ("/", "/f1"):
-        markup = DashboardMarkup()
-        markup.feed(client.get(route).text)
-        ids = markup.ids
-        assert {"childRing", "childDate", "childStats", "childApps", "childNoticePanel", "childReportSlot"} <= ids.keys()
-        assert ids["childPrivacyLink"][1]["href"] == "#childPrivacy"
-        assert ids["falseBlock"][0] == "form"
-        assert ids["childQuickActions"][1]["role"] == "group"
-        assert ids["childQuickActions"][1]["aria-label"] == "Thao tác nhanh"
-        assert ids["moreTime"][0] == "button"
-        for action, destination in (("childReportMistake", "childRequestsPanel"), ("childReportShortcut", "reports"),
-                                    ("childInboxShortcut", "childResponses")):
-            tag, attrs = ids[action]
-            assert tag == "a"
-            assert attrs["href"] == "#" + destination
-            assert destination in ids
-        assert ids["childResponses"][0] == "section"
-        assert ids["childResponses"][1]["aria-labelledby"] == "childResponsesTitle"
-        assert ids["childRequestsPanel"][1]["aria-labelledby"] == "childRequestsTitle"
-        assert ids["childHistory"][1]["role"] == "list"
-        assert ids["childRuleQuota"][0] == "dl"
-        assert ids["themeToggle"][0] == "button"
-        assert ids["themeToggle"][1]["aria-pressed"] == "false"
-        for field in ("childRequestResult", "falseBlockResult", "childAuditStatus", "childHistoryStatus"):
-            assert ids[field][1]["role"] == "status"
 
 
 def test_tray_copy_explains_existing_notifications_and_privacy():

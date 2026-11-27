@@ -363,7 +363,7 @@ P00 tương ứng phần phân tích và kiến trúc của M XXXII. P01–P14 c
 | P13 Nghiệm thu tích hợp và đo | P08–P12 | tests windows_e2e/network/security/performance, evidence scripts, M1–M6/D1 checklist | ≥15 unit/5 integration tối thiểu và mọi 28/12 topics M; cả hai OS; ≥30 mẫu mỗi đo; 9 bypass; fault recovery; actual logs |
 | P14 Cài sạch và bàn giao kỹ thuật | P13 | README/setup/cleanup/AI_USAGE/docs freeze, final acceptance matrix | Rehearsal install≤15m theo prerequisites, rollback/uninstall; all allowed requirements verified; no critical unresolved hidden; ghi giới hạn; chưa FNL files |
 
-Task 5 tích hợp P05/P06/P11 và các phần retention, xóa, bảo mật, gỡ của P12 trên Bright. Các bài Windows của P07/P13 và diễn tập backup/restore vẫn chờ. Xem [tiến độ](PROGRESS.md) và [kiểm chứng](TASK5_VERIFICATION.md).
+Task 5 tích hợp P05/P06/P11 và các phần retention, xóa, bảo mật, gỡ của P12 trên Bright. Các bài Windows của P07/P13 và diễn tập backup/restore vẫn chờ. Xem [tiến độ](PROGRESS.md) và [checklist Windows](WINDOWS_E2E_CHECKLIST.md).
 
 Lịch tham khảo sáu tuần: W1 P00–P02 và spike VM feasibility; W2 P03–P06; W3 P07–P09; W4 P10 và chuẩn bị UI; W5 P11–P12; W6 P13–P14/fix. Đây là ước lượng cho ba sinh viên, chưa đo velocity. Spike P07 về Session0/tray và P10 về port53/CA được phép thử sớm sau P01 để phát hiện blocker, nhưng không đánh dấu phase hoàn thành trước dependency. Thiếu VM/giấy phép/ủy quyền thì ghi BLOCKED và tiếp tục phần không phụ thuộc; không bỏ requirement.
 

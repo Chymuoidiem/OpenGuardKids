@@ -78,7 +78,7 @@ Giao diện phụ huynh cùng origin tại `/f1`; các API bên dưới vẫn c�
 | API | Contract |
 |---|---|
 | `GET /children/{id}/transparency` | Báo cáo ngày có `report.policy_version` và `report.today.available_sec`. Agent dùng chúng để xác định khi nào server có thể cấp lại hạn mức chung cho policy hiện tại. |
-| `GET /reports/{id}?week=YYYY-MM-DD` | Parent sở hữu hoặc child-view đúng scope. Thứ Hai được suy từ ngày đã chọn. Tổng dùng lấy pool common, app được đối chiếu lease, domain đếm DNS. |
+| `GET /reports/{id}?week=YYYY-MM-DD` | Parent sở hữu hoặc child-view đúng scope. Thứ Hai được suy từ ngày đã chọn. Thời lượng dùng từ quota đã đối soát, app được đối chiếu lease, domain đếm DNS. |
 | `GET /reports/{id}/live` | Parent sở hữu hoặc child-view đúng scope. Snapshot nhẹ cho ngày hiện tại (`today`, `allowed_categories_today`, `pause_until`, `policy_version`, `day_reset_at`, `separate_study`; bản parent thêm `pools`, `reservations`, `devices`, `pending_requests`). |
 | `GET /reports/{id}/stream` | SSE (`text/event-stream`) cùng quyền và cấu trúc payload với `/reports/{id}/live`; đẩy `event: snapshot` ngay khi trạng thái thay đổi (hoặc tối đa 1 giây khi đồng hồ/lịch chuyển mốc), kèm `event: unauthorized`/`close` khi hết phiên hoặc hồ sơ không còn khả dụng. |
 | `GET /reports/{id}/weekly.csv?week=YYYY-MM-DD` | Parent sở hữu. Cùng nguồn tổng hợp, BOM UTF-8, escape ô công thức. |
@@ -90,3 +90,11 @@ Giao diện phụ huynh cùng origin tại `/f1`; các API bên dưới vẫn c�
 | `POST /devices/authorize-uninstall` | Xác thực tại máy với thông tin parent và `installation_proof`, qua HTTPS đã pin. Dùng kiểm tra mật khẩu, TOTP hoặc recovery, ownership, audit và thu hồi. Endpoint không tạo phiên trình duyệt. |
 
 Lệnh cộng giờ ghi entitlement vào quota chung đúng một lần. Trạng thái lệnh chỉ chuyển sang `applied` khi thiết bị đích ACK. Nếu thiết bị không ACK trước hạn, lệnh hết hạn với trạng thái tương ứng. Giờ thưởng đã ghi vẫn thuộc hồ sơ.
+
+### Cách tổng hợp báo cáo
+
+- Tham số `week` được chuẩn hóa về thứ Hai theo múi giờ hồ sơ. Kết quả có bảy ngày và bốn tuần kết thúc ở tuần được chọn.
+- `used_sec` cộng thời lượng đã đối soát ở hạn mức chung và hạn mức Học tập riêng. Thời lượng theo nhóm ứng dụng không được cộng thêm. Hai thiết bị dùng đồng thời 10 phút đóng góp tổng cộng 20 phút. Hạn mức chung còn lại trừ thời gian dùng chung. Số dư có thể cấp tiếp trừ thêm phần đã giữ chỗ.
+- Top ứng dụng dùng các đoạn `app_stop` đã kết thúc. Báo cáo cắt đoạn ở ranh giới ngày, gộp phần chồng lấn trên cùng thiết bị và giới hạn theo lượng đã đối soát của thiết bị trong ngày. Tên ứng dụng do Agent báo. Số liệu có thể đến muộn khi thiết bị ngoại tuyến hoặc chưa kết thúc đoạn sử dụng.
+- Top tên miền đếm câu hỏi DNS đã nhận, gồm A và AAAA và có thể bắt nguồn từ tiến trình nền. Dữ liệu lưu tên miền theo PSL. Lượt chặn được đếm riêng từ sự kiện sau cửa sổ gộp. Gửi lại cùng ID lô không tăng bộ đếm.
+- CSV dùng cùng phép tổng hợp và top 10 như API. Hai yêu cầu ở các thời điểm khác nhau có thể trả số liệu khác khi Agent vừa đồng bộ thêm. CSV xuất số giây/ngày, lượt chặn và xử lý ô văn bản có thể bị bảng tính diễn giải thành công thức.
