@@ -170,3 +170,7 @@ Nhận định pháp lý trong DOCX được giữ dưới dạng mục tiêu LO
 ## Hạn mức nhóm trên dashboard (2026-11-26)
 
 - D64 — Khi số phút Học tập để trống và hai mốc chọn Theo lịch chung, dashboard lưu chế độ dùng hạn mức và lịch chung. Khi có số phút, công tắc hạn mức học riêng cho phép dùng lịch tuần hoặc khung giờ riêng. Giá trị 0 là một hạn mức hợp lệ. Khung giờ riêng yêu cầu số phút Học tập và hai mốc theo thứ tự.
+
+## Lọc website tự động trên Máy Con (2026-11-27)
+
+- D67 — Lọc website là lựa chọn bật rõ ràng, mặc định tắt, trong trình cài Máy Con (ô tick, nút Nâng cao, hoặc `install_child_agent.py web-filter --enable --apply`). `Set-F2LabNetwork.ps1 -Action Auto` chỉ lưu `dns_auto` (card mạng, resolver gốc, tùy chọn DoH) vào `config.json`. Service đổi DNS của card đó sang `127.0.0.1` sau khi Tray trẻ sẵn sàng và listener DNS đã mở, rồi khôi phục DNS mỗi khi dừng; khi khởi động, Service khôi phục bản sao lưu còn sót trước khi chờ Tray. Máy có nhiều card đang hoạt động được phép với `-AllowAdditionalAdapters`; các card còn lại (VPN, máy ảo) không được lọc và trình cài nêu tên chúng. Upstream mặc định là DNS hiện tại của card có default route ưu tiên nhất, hoặc gateway nếu DNS là loopback. `-Action Enable` thủ công và quy tắc một card cho lab giữ nguyên.

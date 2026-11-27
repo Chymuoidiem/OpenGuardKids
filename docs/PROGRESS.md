@@ -1,5 +1,13 @@
 # Tiến độ OpenGuard Kids
 
+## Lọc website tự động trên Máy Con (27/11/2026)
+
+- Trình cài Máy Con có ô **Bật lọc website** (mặc định tắt) và hai nút **Bật/Tắt lọc website (tự động)** trong Nâng cao. Trình cài tự nhận card mạng có default route ưu tiên nhất, bỏ qua VPN/máy ảo, và lấy DNS hiện tại làm upstream; thanh trạng thái hiện `Lọc website: tắt / chờ trẻ đăng nhập / ĐANG BẬT`. Lệnh mới: `web-filter --enable|--disable|--status [--apply]`, `install --web-filter`.
+- `Set-F2LabNetwork.ps1` thêm `-Action Auto|AutoOff` và `-AllowAdditionalAdapters`; `-SkipRestart` áp dụng cho Enable. Windows Service đọc `dns_auto`, mở listener DNS, chuyển DNS card sang Agent khi Tray sẵn sàng và khôi phục khi dừng ([D67](DECISIONS.md#lọc-website-tự-động-trên-máy-con-2026-11-27)). `UpdateTrust` giữ `dns_auto`. Upstream mặc định cũ `10.0.2.3` (DNS NAT VirtualBox) trong Nâng cao được thay bằng giá trị tự nhận.
+- Tệp thay đổi: `install_child_agent.py`, `agent/windows_service.py`, `scripts/Set-F2LabNetwork.ps1`, `scripts/Install-WindowsAgent.ps1`, `tests/test_child_installer.py`, `tests/test_windows_agent.py`, `docs/F2_FILTERING.md`, `docs/DECISIONS.md`, `docs/PROGRESS.md`, `README.md`.
+- Kiểm thử: 4 ca mới cho trình cài (sinh lệnh Auto/AutoOff, chọn card/upstream, đọc trạng thái, phân tích cú pháp và dry-run PowerShell) và 1 ca cho Service (kiểm tra `dns_auto`, tham số Enable) đạt. Hàm tự nhận chạy chỉ đọc trên máy phát triển chọn đúng `Wi-Fi` thay cho Radmin VPN và VirtualBox. Toàn bộ pytest chưa có kết quả tại thời điểm commit.
+- Chưa nghiệm thu: Service thật đổi DNS khi trẻ đăng nhập, khôi phục khi đăng xuất/tắt máy, và chặn tên miền trong Chrome/Edge trên Windows. Khi chuyển phiên người dùng, Service vẫn dừng theo thiết kế Tray và cần quản trị viên khởi động lại.
+
 ## Tinh gọn tài liệu và kiểm thử dashboard (27/11/2026)
 
 - Gộp phương pháp báo cáo và các mục nghiệm thu vào [API](API.md#cách-tổng-hợp-báo-cáo), [kế hoạch kiểm thử](TEST_PLAN.md#nghiệm-thu-dashboard) và [checklist Windows](WINDOWS_E2E_CHECKLIST.md). Dọn hai tài liệu cũ và cập nhật liên kết.

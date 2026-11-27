@@ -1,11 +1,12 @@
 #Requires -Version 5.1
 [CmdletBinding()]
 param(
-    [ValidateSet('Enable','Restore')][string]$Action = 'Enable',
+    [ValidateSet('Enable','Restore','Auto','AutoOff')][string]$Action = 'Enable',
     [string]$InterfaceAlias,
     [string]$Upstream,
     [ValidateRange(1,65535)][int]$UpstreamPort = 53,
     [switch]$ManageBrowserDns,
+    [switch]$AllowAdditionalAdapters,
     [switch]$Apply,
     [switch]$SkipRestart
 )
@@ -88,6 +89,12 @@ function Restore-Network($Manifest) {
     Remove-Item -LiteralPath $backup
 }
 
+function Restart-IfRunning {
+    if (!$SkipRestart -and (Get-Service -Name $name -ErrorAction SilentlyContinue).Status -eq 'Running') {
+        Restart-Service -Name $name
+    }
+}
+
 if ($Action -eq 'Restore') {
     if (Test-Path -LiteralPath $backup) {
         Restore-Network (Get-Content -Raw -LiteralPath $backup | ConvertFrom-Json)
@@ -95,7 +102,19 @@ if ($Action -eq 'Restore') {
     return
 }
 
-if (Test-Path -LiteralPath $backup) { throw 'Restore the previous lab network configuration first.' }
+if ($Action -eq 'AutoOff') {
+    $settings = Get-Content -Raw -LiteralPath $config | ConvertFrom-Json
+    $settings.PSObject.Properties.Remove('dns_auto')
+    Save-Json $settings $config
+    if (Test-Path -LiteralPath $backup) {
+        Restore-Network (Get-Content -Raw -LiteralPath $backup | ConvertFrom-Json)
+    } else {
+        Restart-IfRunning
+    }
+    Write-Output 'Website filtering disabled; original DNS kept or restored.'
+    return
+}
+
 $address = $null
 if (!$InterfaceAlias -or ![Net.IPAddress]::TryParse($Upstream,[ref]$address) -or
     ([Net.IPAddress]::IsLoopback($address) -and $UpstreamPort -eq 53) -or
@@ -104,7 +123,24 @@ if (!$InterfaceAlias -or ![Net.IPAddress]::TryParse($Upstream,[ref]$address) -or
 }
 $adapter = @(Get-NetAdapter | Where-Object { $_.Name -ceq $InterfaceAlias -and $_.Status -eq 'Up' })
 $other = @(Get-NetAdapter | Where-Object { $_.Name -cne $InterfaceAlias -and $_.Status -eq 'Up' })
-if ($adapter.Count -ne 1 -or $other.Count) { throw 'Use a lab guest with a single active network adapter.' }
+if ($adapter.Count -ne 1) { throw "Network adapter '$InterfaceAlias' is not active." }
+if ($other.Count -and !$AllowAdditionalAdapters) { throw 'Use a lab guest with a single active network adapter.' }
+
+if ($Action -eq 'Auto') {
+    $settings = Get-Content -Raw -LiteralPath $config | ConvertFrom-Json
+    $auto = @{ interface=$InterfaceAlias; upstream=$address.ToString(); port=$UpstreamPort
+               manage_browser_dns=[bool]$ManageBrowserDns; allow_additional_adapters=[bool]$AllowAdditionalAdapters }
+    $settings | Add-Member -NotePropertyName dns_auto -NotePropertyValue $auto -Force
+    Save-Json $settings $config
+    Restart-IfRunning
+    if ($other.Count) {
+        Write-Warning "Other active adapters are not filtered: $(($other | ForEach-Object Name) -join ', ')"
+    }
+    Write-Output "Website filtering saved for '$InterfaceAlias' (upstream $($address.ToString())). DNS switches to the agent while the child's tray runs."
+    return
+}
+
+if (Test-Path -LiteralPath $backup) { throw 'Restore the previous lab network configuration first.' }
 $guid = ([Guid]$adapter[0].InterfaceGuid).ToString('B')
 $settings = Get-Content -Raw -LiteralPath $config | ConvertFrom-Json
 $browsers = @()
@@ -125,7 +161,7 @@ Save-Json $manifest $backup
 try {
     $settings | Add-Member -NotePropertyName dns -NotePropertyValue @{ upstream=$address.ToString(); port=$UpstreamPort } -Force
     Save-Json $settings $config
-    Restart-Service -Name $name
+    if (!$SkipRestart) { Restart-Service -Name $name }
     $ready = $false
     for ($attempt = 0; $attempt -lt 60 -and !$ready; $attempt++) {
         $probe = New-Object Net.Sockets.TcpClient

@@ -1,5 +1,6 @@
 """SCM entry point. A standard user's tray is launched only in the bound console session."""
 from logging.handlers import RotatingFileHandler
+import ipaddress
 import logging
 import os
 from pathlib import Path
@@ -116,17 +117,64 @@ class Console:
                 process.Close()
 
 
+def run_network_script(arguments, timeout):
+    powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    script = Path(__file__).resolve().parents[1] / "scripts/Set-F2LabNetwork.ps1"
+    subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                    "-File", str(script), *arguments],
+                   check=True, timeout=timeout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
 def restore_lab_network(path):
     if not (path / "f2-network-backup.json").is_file():
         return
-    powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    script = Path(__file__).resolve().parents[1] / "scripts/Set-F2LabNetwork.ps1"
     try:
-        subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                        "-File", str(script), "-Action", "Restore", "-Apply", "-SkipRestart"],
-                       check=True, timeout=25, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        run_network_script(["-Action", "Restore", "-Apply", "-SkipRestart"], 25)
     except (OSError, subprocess.SubprocessError) as exc:
-        LOG.error("Could not restore lab DNS after tray loss: %s", type(exc).__name__)
+        LOG.error("Could not restore lab DNS: %s", type(exc).__name__)
+
+
+def auto_dns_settings(settings):
+    """Return the validated website-filter intent saved by Set-F2LabNetwork.ps1 -Action Auto, or None."""
+    auto = settings.get("dns_auto")
+    if not isinstance(auto, dict):
+        return None
+    interface = auto.get("interface")
+    port = auto.get("port", 53)
+    try:
+        upstream = ipaddress.ip_address(auto.get("upstream", ""))
+    except ValueError:
+        return None
+    if (not isinstance(interface, str) or not interface.strip() or len(interface) > 256
+            or not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535
+            or upstream.is_unspecified or (upstream.is_loopback and port == 53)):
+        return None
+    return {
+        "interface": interface, "upstream": str(upstream), "port": port,
+        "manage_browser_dns": auto.get("manage_browser_dns") is True,
+        "allow_additional_adapters": auto.get("allow_additional_adapters") is True,
+    }
+
+
+def auto_dns_arguments(auto):
+    arguments = ["-Action", "Enable", "-InterfaceAlias", auto["interface"], "-Upstream", auto["upstream"],
+                 "-UpstreamPort", str(auto["port"]), "-Apply", "-SkipRestart"]
+    if auto["manage_browser_dns"]:
+        arguments.append("-ManageBrowserDns")
+    if auto["allow_additional_adapters"]:
+        arguments.append("-AllowAdditionalAdapters")
+    return arguments
+
+
+def enable_auto_dns(auto):
+    try:
+        run_network_script(auto_dns_arguments(auto), 40)
+    except (OSError, subprocess.SubprocessError) as exc:
+        LOG.error("Could not point %s DNS at the agent: %s", auto["interface"], type(exc).__name__)
+        return False
+    LOG.info("Website filtering active on %s.", auto["interface"])
+    return True
 
 
 class OpenGuardService(win32serviceutil.ServiceFramework):
@@ -164,9 +212,13 @@ class OpenGuardService(win32serviceutil.ServiceFramework):
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         LOG.setLevel(logging.INFO)
         LOG.addHandler(handler)
-        console = console_thread = dns = lab = browser = identity = None
+        console = console_thread = dns = lab = browser = identity = auto_dns = None
         try:
             settings = parse_json((path / "config.json").read_bytes(), max_bytes=8192)
+            auto_dns = auto_dns_settings(settings)
+            if auto_dns and (path / "f2-network-backup.json").is_file():
+                restore_lab_network(path)
+                settings = parse_json((path / "config.json").read_bytes(), max_bytes=8192)
             console = Console(settings["sid"], self.bridge, self.stop)
             console_thread = Thread(target=console.run, daemon=True, name="ogk-tray")
             console_thread.start()
@@ -188,11 +240,18 @@ class OpenGuardService(win32serviceutil.ServiceFramework):
             except OSError:
                 agent.browser_study = None
                 LOG.warning("Study browser listener could not start. Browser use will follow the common quota.")
-            network = settings.get("dns")
+            network = settings.get("dns") or auto_dns
             if network:
                 upstream = Resolver(network["upstream"], network.get("port", 53))
-                dns = DNSListeners(DNSProxy(upstream, agent.domain_decision,
-                                               agent.domain_blocked, agent.domain_queried))
+                try:
+                    dns = DNSListeners(DNSProxy(upstream, agent.domain_decision,
+                                                   agent.domain_blocked, agent.domain_queried))
+                except OSError:
+                    if not auto_dns:
+                        raise
+                    LOG.error("DNS listener could not start on 127.0.0.1:53; website filtering is off.")
+            if auto_dns and dns:
+                enable_auto_dns(auto_dns)
             lab_settings = settings.get("https_lab")
             if lab_settings:
                 try:
@@ -208,7 +267,7 @@ class OpenGuardService(win32serviceutil.ServiceFramework):
         finally:
             self.stop.set()
             self.bridge.attach(None)
-            if console and console.unavailable.is_set():
+            if (console and console.unavailable.is_set()) or auto_dns:
                 self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING, waitHint=30000)
                 restore_lab_network(path)
             if browser:

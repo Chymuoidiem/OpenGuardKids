@@ -88,6 +88,7 @@ function Write-Trust([string]$Sid, $Existing = $null) {
     }
     $settings = @{ origin=$Origin; pins=@($Pins); sid=$Sid }
     if ($Existing.dns) { $settings.dns = $Existing.dns }
+    if ($Existing.dns_auto) { $settings.dns_auto = $Existing.dns_auto }
     if ($Existing.https_lab) { $settings.https_lab = $Existing.https_lab }
     $configuration = $settings | ConvertTo-Json -Depth 8 -Compress
     [IO.File]::WriteAllText((Join-Path $data 'config.json'), $configuration, $utf8)
