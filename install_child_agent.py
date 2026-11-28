@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import errno
 import hashlib
 import hmac
+import html
 import http.client
 import ipaddress
 import json
@@ -466,7 +467,15 @@ VIRTUAL_ADAPTER_TAGS = (
 )
 
 
+# Card mạng của chính máy khách Hyper-V (VM của trẻ) là card thật duy nhất của máy đó.
+# Card phía máy host là "Hyper-V Virtual Ethernet Adapter" / "vEthernet (...)" và vẫn bị loại.
+HYPERV_GUEST_ADAPTER = "microsoft hyper-v network adapter"
+
+
 def _is_virtual_adapter(row: dict) -> bool:
+    description = str(row.get("description", "")).strip().lower()
+    if description.startswith(HYPERV_GUEST_ADAPTER) and "vethernet" not in str(row.get("name", "")).lower():
+        return False
     text = f"{row.get('name', '')} {row.get('description', '')}".lower()
     return any(tag in text for tag in VIRTUAL_ADAPTER_TAGS)
 
@@ -609,27 +618,53 @@ def _powershell_exe() -> str:
     return str(candidate) if candidate.is_file() else "powershell.exe"
 
 
+_CLIXML_STRING_RE = re.compile(r'<S S="(Error|warning)">(.*?)</S>', re.DOTALL)
+_CLIXML_ESCAPE_RE = re.compile(r"_x([0-9A-Fa-f]{4})_")
+# Dòng mô tả vị trí lỗi của PowerShell, không giúp người dùng hiểu lỗi.
+_PS_ERROR_NOISE_RE = re.compile(r"^(At (line:\d+|.+:\d+ char:\d+)|\+[ \t~]|\+$|CategoryInfo|FullyQualifiedErrorId)")
+
+
+def _clixml_messages(xml_text: str) -> list[str]:
+    """Rút thông báo lỗi/cảnh báo từ khối CLIXML mà powershell.exe ghi ra khi stderr bị chuyển hướng.
+
+    Khi chạy bằng -EncodedCommand, lỗi `throw` chỉ xuất hiện trong XML này; bỏ cả khối sẽ làm
+    người dùng chỉ thấy "thất bại" mà không biết lý do.
+    """
+    errors: list[str] = []
+    warnings: list[str] = []
+    for kind, body in _CLIXML_STRING_RE.findall(xml_text):
+        text = html.unescape(_CLIXML_ESCAPE_RE.sub(lambda m: chr(int(m.group(1), 16)), body))
+        (errors if kind == "Error" else warnings).append(text)
+    messages = [f"[CẢNH BÁO] {item.strip()}" for item in warnings if item.strip()]
+    error_lines = [line.strip() for line in "".join(errors).splitlines()]
+    detail = [line for line in error_lines if line and not _PS_ERROR_NOISE_RE.match(line)]
+    messages.extend(f"[LỖI] {line}" for line in detail)
+    return messages
+
+
 def _clean_ps_lines(text: str) -> list[str]:
-    """Loại bỏ dòng rỗng và khối tiến trình XML (#< CLIXML / <Objs>...</Objs>) từ PowerShell."""
+    """Bỏ dòng rỗng và khối tiến trình CLIXML (#< CLIXML / <Objs>...</Objs>) nhưng giữ lại lỗi/cảnh báo."""
     if not text:
         return []
     clean: list[str] = []
-    in_xml = False
+    xml: list[str] | None = None
     for raw in text.splitlines():
         stripped = raw.strip()
         if not stripped or stripped.startswith("#< CLIXML"):
             continue
-        if stripped.startswith("<Objs"):
-            if "</Objs>" not in stripped:
-                in_xml = True
-            continue
-        if in_xml:
+        if xml is None and stripped.startswith("<Objs"):
+            xml = []
+        if xml is not None:
+            xml.append(stripped)
             if "</Objs>" in stripped:
-                in_xml = False
+                clean.extend(_clixml_messages("".join(xml)))
+                xml = None
             continue
         if stripped.startswith("</Objs"):
             continue
         clean.append(stripped)
+    if xml:
+        clean.extend(_clixml_messages("".join(xml)))
     return clean
 
 

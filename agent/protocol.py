@@ -14,7 +14,7 @@ class Message(BaseModel):
 HexNonce = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 Natural = Annotated[int, Field(strict=True, ge=0, le=2**53 - 1)]
 State = Literal["waiting_tray", "waiting_policy", "active", "fail_open", "locked"]
-CommandKind = Literal["lock_now", "unlock", "add_15_minutes"]
+CommandKind = Literal["lock_now", "cancel_lock", "unlock", "add_15_minutes"]
 Result = Literal["applied", "failed"]
 
 

@@ -194,6 +194,7 @@ class Agent:
         self.browser_study = None
         self.tasks = []
         self.domain_filter = None
+        self.flush_dns = None
         self.website_balances = None
         self.block_guard = Lock()
         self.recent_blocks = {}
@@ -339,7 +340,14 @@ class Agent:
         payload = self.verify(env, network=True)
         version, digest = payload["version"], policy_digest(payload)
         self._save(envelope=env, highest_version=version, highest_digest=digest, policy_ack_pending=True)
-        self.policy = payload
+        previous, self.policy = self.policy, payload
+        if self.flush_dns and (previous is None or previous["version"] != version):
+            # Cached answers (and cached NXDOMAINs) would otherwise outlive the parent's change
+            # until the browser is restarted; the filter already decides with the new policy.
+            try:
+                self.flush_dns()
+            except OSError:
+                LOG.warning("Windows DNS cache could not be flushed after a policy change.")
         if self.notice == "Máy đã ghép đôi. Đang tải quy tắc của em.":
             self.notice = ""
 
@@ -496,6 +504,13 @@ class Agent:
             self.bridge.set_action(None)
             self._record_command(command_id, "applied", active_lock=None,
                                  override_until=(self.now() or command.created_at) + 900)
+            self.notice = UNLOCK_NOTICE
+        elif command.kind == "cancel_lock":
+            # Opposite of lock_now only: stop re-locking. Schedule and quota limits stay in force,
+            # and Windows itself stays locked until the child signs in.
+            self.lock_attempt = None
+            self.bridge.set_action(None)
+            self._record_command(command_id, "applied", active_lock=None)
             self.notice = UNLOCK_NOTICE
         elif command.kind == "lock_now":
             if not self.windows_lock_available:

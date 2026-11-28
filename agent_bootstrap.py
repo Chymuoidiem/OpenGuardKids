@@ -20,5 +20,11 @@ if __name__ == "__main__":
         from agent.uninstall import authorize
 
         authorize()
+    elif sys.argv[1:] == ["warmup"]:
+        # Run by the installer before the service exists: the first start must reach the SCM
+        # within 30 s, so compile and antivirus-scan everything the service and tray import now.
+        import servicemanager  # noqa: F401
+        import agent.windows_service  # noqa: F401
+        import agent.tray  # noqa: F401
     else:
-        raise SystemExit("Expected service, tray or authorize-uninstall")
+        raise SystemExit("Expected service, tray, warmup or authorize-uninstall")

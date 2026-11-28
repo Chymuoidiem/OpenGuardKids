@@ -69,6 +69,9 @@ class Resolver:
 
 TIMED_CATEGORIES = frozenset({"entertainment", "games"})
 TIMED_TTL = 30
+# Every other answer is capped too, so a parent's newly added block reaches the OS/browser
+# cache within a minute even when the system cache could not be flushed.
+ANSWER_TTL = 60
 
 
 def clamp_ttl(response, limit):
@@ -76,6 +79,15 @@ def clamp_ttl(response, limit):
         for rrset in section:
             rrset.ttl = min(rrset.ttl, limit)
     return response
+
+
+def flush_system_cache():
+    """Drop the Windows DNS client cache so a new policy applies to the next lookup
+    (including names that were answered NXDOMAIN before a parent unblocked them)."""
+    import ctypes
+
+    if not ctypes.WinDLL("dnsapi").DnsFlushResolverCache():
+        raise OSError("DnsFlushResolverCache failed")
 
 
 class DNSProxy:
@@ -161,6 +173,8 @@ class DNSProxy:
                         response.additional = upstream.additional
                     if decision and decision.action != "block" and (decision.timed or decision.category in TIMED_CATEGORIES):
                         clamp_ttl(response, TIMED_TTL)
+                    else:
+                        clamp_ttl(response, ANSWER_TTL)
             except (OSError, EOFError, ValueError, dns.exception.DNSException):
                 response = self.error(request, dns.rcode.SERVFAIL)
         limit = 65535 if tcp else max(512, min(request.payload, 1232))

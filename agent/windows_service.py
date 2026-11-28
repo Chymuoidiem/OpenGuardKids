@@ -26,7 +26,7 @@ from server.app.json_input import parse_json
 
 from . import ipc
 from .browser_study import BrowserStudy, StudySignalServer
-from .dns_proxy import DNSListeners, DNSProxy, Resolver
+from .dns_proxy import DNSListeners, DNSProxy, Resolver, flush_system_cache
 from .filter_policy import DomainFilter, load_catalog
 from .lab_https import LabHTTPS
 from .runtime import Agent, TrayBridge
@@ -250,6 +250,8 @@ class OpenGuardService(win32serviceutil.ServiceFramework):
                     if not auto_dns:
                         raise
                     LOG.error("DNS listener could not start on 127.0.0.1:53; website filtering is off.")
+                if dns:
+                    agent.flush_dns = flush_system_cache
             if auto_dns and dns:
                 enable_auto_dns(auto_dns)
             lab_settings = settings.get("https_lab")

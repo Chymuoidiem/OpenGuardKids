@@ -23,6 +23,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import tempfile
 from threading import Lock, Thread
 import time
 from urllib.parse import urlsplit
@@ -1250,6 +1251,39 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     btn_lan_copy = StyledButton(lan_url_strip, text="📋 Sao chép", variant="compact")
     btn_lan_copy.pack(side="right")
 
+    try:
+        import hyperv_lab
+    except ImportError:  # gói Máy Con không kèm công cụ máy ảo
+        hyperv_lab = None
+    vm_supported = bool(hyperv_lab and not demo_child and hyperv_lab.hyperv_available())
+    vm_name_var = tk.StringVar(master=root, value=hyperv_lab.DEFAULT_VM_NAME if hyperv_lab else "")
+    vm_status_var = tk.StringVar(master=root, value="Mỗi thao tác hỏi UAC một lần")
+    vm_buttons: list = []
+    if vm_supported:
+        vm_box = tk.Frame(lan_parent_panel, bg=SUBTLE_BG, highlightbackground=BORDER, highlightthickness=1, padx=10, pady=6)
+        vm_box.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        vm_head = tk.Frame(vm_box, bg=SUBTLE_BG)
+        vm_head.pack(fill="x")
+        tk.Label(vm_head, text="🖥  Máy ảo Hyper-V", bg=SUBTLE_BG, fg=INK,
+                 font=("Segoe UI", 9, "bold")).pack(side="left")
+        tk.Label(vm_head, textvariable=vm_status_var, bg=SUBTLE_BG, fg=MUTED, font=("Segoe UI", 8),
+                 anchor="w").pack(side="left", padx=(8, 0))
+        ttk.Entry(vm_head, textvariable=vm_name_var, style="OGK.TEntry", width=14, font=("Consolas", 9)).pack(side="right")
+        tk.Label(vm_head, text="Tên VM:", bg=SUBTLE_BG, fg=MUTED, font=("Segoe UI", 8)).pack(side="right", padx=(0, 4))
+        vm_btn_row = tk.Frame(vm_box, bg=SUBTLE_BG)
+        vm_btn_row.pack(fill="x", pady=(5, 0))
+        for text, variant, action in (
+            ("▶ Bật VM + chép gói Máy Con", "compact_primary", "start"),
+            ("⏪ Về checkpoint", "compact", "restore"),
+            ("📸 Tạo checkpoint", "compact", "checkpoint"),
+            ("🖥 Mở VM", "compact", "console"),
+            ("⏹ Tắt VM", "compact", "stop"),
+        ):
+            vm_button = StyledButton(vm_btn_row, text=text, variant=variant,
+                                     command=lambda a=action: on_vm_action(a))
+            vm_button.pack(side="left", padx=(0, 5))
+            vm_buttons.append(vm_button)
+
     lan_child_panel = tk.Frame(step2_body, bg=SURFACE)
     if not demo_child:
         tk.Label(
@@ -2350,6 +2384,121 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
             subprocess.Popen(command, cwd=ROOT, env=child_inst.utf8_subprocess_env())
         except OSError as exc:
             messagebox.showerror("OpenGuard Kids", f"Không mở được trình cài đặt: {exc}", parent=root)
+
+    VM_ACTION_TITLES = {
+        "start": "Bật VM & chép gói Máy Con",
+        "restore": "Làm lại từ checkpoint",
+        "checkpoint": "Tạo checkpoint",
+        "console": "Mở cửa sổ VM",
+        "stop": "Tắt VM",
+    }
+
+    def _refresh_vm_buttons():
+        busy = bool(state.get("vm_busy"))
+        for vm_button in vm_buttons:
+            vm_button.configure(state="disabled" if busy else "normal")
+
+    def _ask_vm_checkpoint(action: str, vm_name: str) -> str | None:
+        known = state.get("vm_checkpoints") or []
+        if action == "restore":
+            hint = ("Checkpoint hiện có: " + ", ".join(known) + "\n\n") if known else ""
+            name = simpledialog.askstring(
+                "Làm lại từ checkpoint", hint + "Tên checkpoint cần khôi phục:",
+                initialvalue=hyperv_lab.DEFAULT_CHECKPOINT if not known or hyperv_lab.DEFAULT_CHECKPOINT in known else known[0],
+                parent=root,
+            )
+            if name is None:
+                return None
+            if not messagebox.askyesno(
+                "OpenGuard Kids",
+                f"VM {vm_name} sẽ quay về checkpoint '{name.strip()}'.\n"
+                "Mọi thay đổi trong VM sau thời điểm đó sẽ mất.\n\nTiếp tục?",
+                parent=root,
+            ):
+                return None
+            return name
+        return simpledialog.askstring(
+            "Tạo checkpoint", "Tên checkpoint mới:",
+            initialvalue="ogk-" + datetime.now().strftime("%d%m-%H%M"), parent=root,
+        )
+
+    def on_vm_action(action: str):
+        if hyperv_lab is None or state.get("vm_busy"):
+            return
+        try:
+            vm_name = hyperv_lab.validate_name(vm_name_var.get(), "Tên VM")
+            port = _parse_port(port_var.get())
+        except ValueError as exc:
+            messagebox.showerror("OpenGuard Kids", str(exc), parent=root)
+            return
+        checkpoint = ""
+        if action in ("restore", "checkpoint"):
+            checkpoint = _ask_vm_checkpoint(action, vm_name)
+            if checkpoint is None:
+                return
+            try:
+                checkpoint = hyperv_lab.validate_name(checkpoint, "Tên checkpoint")
+            except ValueError as exc:
+                messagebox.showerror("OpenGuard Kids", str(exc), parent=root)
+                return
+        elif action == "stop" and not messagebox.askyesno(
+                "OpenGuard Kids", f"Tắt Windows trong VM {vm_name}?", parent=root):
+            return
+
+        proc = state.get("server_proc")
+        lan_running = proc is not None and proc.poll() is None and state.get("active_mode") == "lan-parent"
+        origin, pin, ca = origin_var.get().strip(), pin_var.get().strip(), ca_var.get().strip()
+        lan_host = lan_host_var.get().strip()
+        if action in ("start", "restore") and not lan_running and not lan_host:
+            messagebox.showerror("OpenGuard Kids", "Nhập IP LAN của máy này (ô IP LAN / Tên máy chủ) trước.", parent=root)
+            return
+
+        state["vm_busy"] = True
+        _refresh_vm_buttons()
+        set_log_visible(True)
+        log(f"\n=== Máy ảo {vm_name}: {VM_ACTION_TITLES[action]} ===")
+
+        def emit(message: str):
+            _schedule_ui(lambda m=message: log(m))
+
+        def worker():
+            try:
+                zip_path = None
+                if action in ("start", "restore"):
+                    vm_zip = Path(tempfile.gettempdir()) / "ogk-vm" / child_inst.DEFAULT_CHILD_ZIP_NAME
+                    emit("Tạo gói Máy Con (.zip) khớp với Server LAN...")
+                    if lan_running and origin and pin:
+                        info = export_child_zip_package(zip_path=vm_zip, origin=origin, pins=[pin], ca_pem=Path(ca) if ca else None)
+                    else:
+                        emit("[Lưu ý] Server LAN chưa bật trong Launcher. Nhớ bấm 'Bật Server LAN' trước khi cài ở VM.")
+                        info = export_child_zip_package(zip_path=vm_zip, lan_host=lan_host, port=port)
+                    zip_path = Path(info["zip_path"])
+                    emit(f"[OK] Gói Máy Con: Server {info['origin']} · Pin {(info['pins'] or ['?'])[0]}")
+                emit("Hộp thoại UAC sẽ hiện ra: bấm Yes để cho phép điều khiển Hyper-V.")
+                result = hyperv_lab.run_action(action, vm_name=vm_name, zip_path=zip_path,
+                                               checkpoint=checkpoint, log_fn=emit)
+            except Exception as exc:  # gồm cả VmActionCancelled (bấm No ở UAC)
+                result = hyperv_lab.VmResult(False, str(exc))
+            _schedule_ui(lambda r=result: finish(r))
+
+        def finish(result):
+            if state["closing"]:
+                return
+            state["vm_busy"] = False
+            _refresh_vm_buttons()
+            if result.checkpoints:
+                state["vm_checkpoints"] = result.checkpoints
+            if result.state:
+                cps = ", ".join(state.get("vm_checkpoints") or []) or "chưa có"
+                status = f"{result.state} · checkpoint: {cps}"
+                vm_status_var.set(status if len(status) <= 58 else status[:57] + "…")
+            if result.ok:
+                log(f"[OK] {VM_ACTION_TITLES[action]} hoàn tất.")
+            else:
+                log(f"[LOI] {VM_ACTION_TITLES[action]}: {result.message}")
+                messagebox.showerror("OpenGuard Kids", f"{VM_ACTION_TITLES[action]} thất bại:\n{result.message}", parent=root)
+
+        Thread(target=worker, daemon=True).start()
 
     def on_open_child_demo():
         try:

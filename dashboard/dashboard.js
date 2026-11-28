@@ -601,6 +601,9 @@ function currentParentScope() {
 const remoteActions = {
   lock_now:{title:'Khóa máy ngay', icon:'lock', tone:'danger',
     description:'Yêu cầu OpenGuard Kids khóa phiên Windows trên thiết bị đã chọn.'},
+  cancel_lock:{title:'Hủy khóa máy ngay', icon:'lock-open', tone:'neutral',
+    description:'Hủy lệnh Khóa máy ngay: OpenGuard Kids ngừng khóa lại máy. Lịch và hạn mức vẫn giữ nguyên. ' +
+      'Màn hình đã khóa thì trẻ mở bằng mật khẩu Windows của mình.'},
   unlock:{title:'Mở giới hạn tạm thời', icon:'lock-open', tone:'success',
     description:'Gỡ khóa OpenGuard Kids và cho phép bỏ qua giới hạn thời gian trong 15 phút trên máy đã chọn.'},
   add_15_minutes:{title:'Cộng thêm 15 phút', icon:'clock-3', tone:'success',
@@ -844,7 +847,7 @@ for (const [kind, {title, description, icon, tone}] of Object.entries(remoteActi
   body.append(node('h3', title), help);
   left.append(featureIcon(icon, tone), body);
   const control = node('button', {
-    lock_now:'Gửi lệnh khóa', unlock:'Gửi lệnh mở', add_15_minutes:'Cộng 15 phút',
+    lock_now:'Gửi lệnh khóa', cancel_lock:'Gửi lệnh hủy khóa', unlock:'Gửi lệnh mở', add_15_minutes:'Cộng 15 phút',
     pause:'Tạm nghỉ', resume:'Hủy tạm nghỉ',
   }[kind]);
   control.id = kind;
@@ -3161,6 +3164,7 @@ function renderDomains() {
     ['category', 'domainClassifications']]) {
     const rows = domainDraft.filter(rule => rule.action === action).map(rule => {
       const row = node('li');
+      row.dataset.ruleId = rule.id;
       const summary = node('div');
       summary.className = 'feature-line';
       const status = action === 'category' ? webCategories.find(([key]) => key === rule.category)[1] : actionName(action);
@@ -3169,6 +3173,13 @@ function renderDomains() {
       if (rule.reason) row.append(node('p', rule.reason));
       const actions = node('div');
       actions.className = 'feature-actions';
+      if (action !== 'category') {
+        const target = action === 'block' ? 'allow' : 'block';
+        const label = action === 'block' ? 'Ngưng chặn' : 'Chặn';
+        const toggle = button(label, () => toggleDomainRule(rule, target));
+        toggle.setAttribute('aria-label', label + ' ' + rule.domain);
+        actions.append(toggle);
+      }
       actions.append(button('Sửa', async () => {
         editingDomainId = rule.id;
         $('domainName').value = rule.domain;
@@ -3193,6 +3204,36 @@ function renderDomains() {
     });
     $(container).replaceChildren(...(rows.length ? rows : [node('li', 'Chưa có tên miền.')]));
   }
+}
+
+function focusDomainRule(id, label) {
+  const row = [...document.querySelectorAll('#domainAllowlist li, #domainBlocklist li')]
+    .find(item => item.dataset.ruleId === id);
+  (row?.querySelector('button') || $(label)).focus();
+}
+
+// "Chặn" / "Ngưng chặn" on a saved website rule saves at once, like the application toggle.
+// Other unsaved filter edits stay in the draft; a rule that only exists in the draft is toggled there.
+function toggleDomainRule(rule, target) {
+  const saved = policy.domain_rules.find(row => row.id === rule.id);
+  if (!saved || saved.action !== rule.action) {
+    rule.action = target;
+    renderDomains();
+    setPolicyFeedback('filterSaveState', 'Đã cập nhật bản nháp. Bấm Lưu bộ lọc để áp dụng.');
+    focusDomainRule(rule.id, 'domainEditorLabel');
+    return;
+  }
+  const clean = JSON.stringify(domainDraft) === JSON.stringify(policy.domain_rules);
+  return saveEditor('filterSaveState', draft => {
+    draft.domain_rules.find(row => row.id === rule.id).action = target;
+  }, () => {
+    if (clean) domainDraft = structuredClone(policy.domain_rules);
+    else {
+      const pending = domainDraft.find(row => row.id === rule.id);
+      if (pending) pending.action = target;
+    }
+    renderDomains();
+  }).then(() => focusDomainRule(rule.id, 'domainEditorLabel'));
 }
 
 function renderFilters() {

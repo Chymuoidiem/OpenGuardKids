@@ -159,6 +159,18 @@ def test_real_enrollment_pin_policy_wss_command_and_event(app, client, tmp_path,
             with Session(app.state.engine) as db:
                 assert db.scalar(select(func.count()).select_from(events)) == 1
 
+            assert agent.state["active_lock"] is not None
+            cancel_body = {**body, "kind": "cancel_lock", "operation_id": str(uuid4())}
+            cancel = expect(mutation(client, "POST", "/commands", cancel_body), 201)
+            assert ws.recv(timeout=3)
+            agent._controls(heartbeat=False)
+            agent._send_pending()
+            assert expect(client.get(f"{API}/commands/{cancel['id']}"), 200)["status"] == "applied"
+            assert agent.state["active_lock"] is None
+            assert not agent.state.get("override_until"), "Cancelling Lock now must not lift time limits"
+            assert bridge.receive(9, {"op": "pulse"})["action"] is None
+            assert bridge.presence()[1], "Cancelling Lock now must not unlock Windows"
+
             unlock_body = {**body, "kind": "unlock", "operation_id": str(uuid4())}
             unlock = expect(mutation(client, "POST", "/commands", unlock_body), 201)
             assert ws.recv(timeout=3)

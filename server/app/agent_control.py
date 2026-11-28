@@ -166,7 +166,7 @@ def issue_command(body: CommandCreate, request: Request):
         is_credit = body.kind == "add_15_minutes"
         if not is_credit:
             db.execute(update(AgentCommand).where(AgentCommand.device_id == device.id,
-                       AgentCommand.kind.in_(("lock_now", "unlock")),
+                       AgentCommand.kind.in_(("lock_now", "cancel_lock", "unlock")),
                        AgentCommand.status.in_(PENDING)).values(status="expired", result="superseded"))
         row = AgentCommand(id=str(body.operation_id), actor=actor.user.id, device_id=device.id,
                            child_id=device.child_id, kind=body.kind, created_at=timestamp,
