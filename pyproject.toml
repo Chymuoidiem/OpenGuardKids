@@ -19,6 +19,7 @@ dependencies = [
     "psutil>=7,<8",
     "dnspython>=2.8,<3",
     "publicsuffixlist>=1,<2",
+    "pywebview>=6.0,<7",
 ]
 
 [dependency-groups]

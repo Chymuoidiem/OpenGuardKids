@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OpenGuard Kids · Trung tâm điều khiển</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("ogk-theme");
+        var theme = (saved === "dark" || saved === "light") ? saved : "light";
+        document.documentElement.dataset.theme = theme;
+      } catch (e) {
+        document.documentElement.dataset.theme = "light";
+      }
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap"
+    rel="stylesheet"
+    media="print"
+    onload="this.media='all'"
+  >
+  <noscript>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    >
+  </noscript>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" class="brand-svg">
+            <path d="M12 3l7 3v5c0 4.8-3 8.9-7 10-4-1.1-7-5.2-7-10V6l7-3z"></path>
+            <path d="M9.5 12.2l1.8 1.8 3.4-3.6"></path>
+          </svg>
+        </div>
+        <div class="brand-title">OpenGuard Kids</div>
+        <div id="topbar-quick-mount" class="topbar-quick-mount"></div>
+        <span id="topbar-chip" class="topbar-chip" hidden></span>
+      </div>
+
+      <div class="topbar-right">
+        <div id="topbar-mode-pill" class="status-pill is-idle">
+          <span class="led-dot" aria-hidden="true"></span>
+          <span id="topbar-mode-text" class="status-pill-text">Đang tải...</span>
+        </div>
+
+        <button id="theme-switch" type="button" class="theme-switch" role="switch" aria-checked="false" aria-label="Chuyển giao diện Sáng hoặc Tối">
+          <span class="theme-thumb" aria-hidden="true"></span>
+          <span class="theme-opt theme-opt-light" title="Giao diện Sáng">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" class="theme-icon">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2.5v2M12 19.5v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.5 12h2M19.5 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>
+            </svg>
+          </span>
+          <span class="theme-opt theme-opt-dark" title="Giao diện Tối">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" class="theme-icon">
+              <path d="M19.5 14.2A7.5 7.5 0 0 1 9.8 4.5a7.5 7.5 0 1 0 9.7 9.7z"></path>
+            </svg>
+          </span>
+        </button>
+      </div>
+    </header>
+
+    <main id="workspace" class="workspace" data-genre="none">
+      <!-- Left Column: Mode Accordion + Pinned Action Dock -->
+      <aside class="sidebar-col">
+        <section class="surface-card sidebar-card">
+          <div class="section-head">
+            <h2 id="sidebar-heading" class="section-title">Phương thức hoạt động</h2>
+            <span id="sidebar-env-tag" class="subtle-tag">Sẵn sàng</span>
+          </div>
+
+          <div id="mode-accordion" class="mode-accordion" role="listbox" aria-label="Chọn phương thức vận hành">
+            <button type="button" class="mode-item" data-mode="localhost" role="option" aria-selected="false">
+              <div class="mode-row">
+                <div class="mode-icon-box" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" class="ui-icon">
+                    <path d="M5 6.5h14a1 1 0 0 1 1 1V16H4V7.5a1 1 0 0 1 1-1z"></path>
+                    <path d="M2.5 16h19l-1.2 2.5H3.7L2.5 16z"></path>
+                  </svg>
+                </div>
+                <div class="mode-meta">
+                  <div class="mode-name-row">
+                    <span class="mode-name">Chạy đơn máy (Localhost)</span>
+                    <span class="mode-badge">Cục bộ</span>
+                  </div>
+                  <div class="mode-desc-wrap">
+                    <div class="mode-desc-inner">
+                      <p class="mode-desc">Khởi chạy Server và mở bảng điều khiển Web ngay trên máy này.</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </button>
+
+            <button type="button" class="mode-item" data-mode="lan-parent" role="option" aria-selected="false">
+              <div class="mode-row">
+                <div class="mode-icon-box" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" class="ui-icon">
+                    <path d="M4 5.5h16a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1z"></path>
+                    <path d="M4 13.5h16a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1z"></path>
+                    <path d="M7 8.5h.01M7 16.5h.01"></path>
+                  </svg>
+                </div>
+                <div class="mode-meta">
+                  <div class="mode-name-row">
+                    <span class="mode-name">Máy Mẹ — LAN / VM</span>
+                    <span class="mode-badge">Đa máy</span>
+                  </div>
+                  <div class="mode-desc-wrap">
+                    <div class="mode-desc-inner">
+                      <p class="mode-desc">Cấp chứng chỉ SAN theo IP LAN, bật Server và xuất gói .zip cho Máy Con.</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </button>
+
+            <button type="button" class="mode-item" data-mode="lan-child" role="option" aria-selected="false">
+              <div class="mode-row">
+                <div class="mode-icon-box" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" class="ui-icon">
+                    <path d="M12 3l7 3v5c0 4.8-3 8.9-7 10-4-1.1-7-5.2-7-10V6l7-3z"></path>
+                    <path d="M9.5 12.2l1.8 1.8 3.4-3.6"></path>
+                  </svg>
+                </div>
+                <div class="mode-meta">
+                  <div class="mode-name-row">
+                    <span class="mode-name">Máy Con — Dịch vụ &amp; Ghép đôi</span>
+                    <span class="mode-badge">Giám sát</span>
+                  </div>
+                  <div class="mode-desc-wrap">
+                    <div class="mode-desc-inner">
+                      <p class="mode-desc">Mở trình cài đặt Dịch vụ Windows hoặc ghép đôi mô phỏng bằng mã 8 ký tự.</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </button>
+          </div>
+
+          <div id="child-locked-summary" class="child-locked-summary" hidden>
+            <div class="cls-card">
+              <div class="cls-title">Phiên bảo vệ trẻ em đang bật</div>
+              <p class="cls-body">Các tùy chọn thay đổi hệ thống và thoát ứng dụng đang được khóa. Phụ huynh có thể xác thực để mở khóa bất cứ lúc nào.</p>
+              <div class="cls-helpline">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" class="ui-icon">
+                  <path d="M6.5 4.5h3l1.5 4-2 1.5a11 11 0 0 0 5 5l1.5-2 4 1.5v3a1.5 1.5 0 0 1-1.6 1.5A14 14 0 0 1 5 6.1 1.5 1.5 0 0 1 6.5 4.5z"></path>
+                </svg>
+                <span>Hỗ trợ trẻ em khẩn cấp: <strong>Tổng đài 111</strong></span>
+              </div>
+            </div>
+          </div>
+
+          <div id="action-dock" class="action-dock">
+            <button id="btn-primary" type="button" class="action-btn btn-primary">
+              <span id="btn-primary-icon" class="btn-icon-slot" aria-hidden="true"></span>
+              <span id="btn-primary-label" class="btn-label">Khởi chạy &amp; Mở Web</span>
+            </button>
+
+            <button id="btn-stop" type="button" class="action-btn btn-stop" disabled>
+              <span class="btn-icon-slot" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" class="ui-icon">
+                  <path d="M6.5 6.5h11v11h-11z"></path>
+                </svg>
+              </span>
+              <span id="btn-stop-label" class="btn-label">Dừng Server</span>
+              <kbd class="kbd-cap">Ctrl+.</kbd>
+            </button>
+
+            <div id="secondary-actions" class="secondary-actions is-single"></div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Right Column: 3 Stacked Surface Tiers -->
+      <section class="main-col">
+        <!-- Tier 1: Status & Primary Readout -->
+        <section id="status-card" class="surface-card status-card">
+          <div class="status-header">
+            <div class="status-headline-wrap">
+              <h1 id="status-title" class="status-title">Trung tâm điều khiển</h1>
+              <p id="status-subtitle" class="status-subtitle">Đang đồng bộ trạng thái hệ thống...</p>
+            </div>
+            <div id="tier1-pill" class="status-pill is-idle">
+              <span class="led-dot" aria-hidden="true"></span>
+              <span id="tier1-pill-text" class="status-pill-text">Sẵn sàng</span>
+            </div>
+          </div>
+
+          <div id="status-progress-wrap" class="status-progress-wrap" hidden>
+            <div class="progress-meta">
+              <span id="progress-label" class="progress-label">Thời lượng còn lại hôm nay</span>
+              <span id="progress-value" class="progress-value mono-num">00:00</span>
+            </div>
+            <div class="progress-rail">
+              <div id="progress-fill" class="progress-fill"></div>
+            </div>
+          </div>
+
+          <div id="metrics-row" class="metrics-row">
+            <div class="metric-item">
+              <span class="metric-key">Địa chỉ phục vụ</span>
+              <span id="metric-origin" class="metric-val mono-num" title="">https://localhost:8443</span>
+            </div>
+            <div class="metric-item">
+              <span class="metric-key" id="metric-second-key">Dữ liệu &amp; Máy Con</span>
+              <span id="metric-second-val" class="metric-val mono-num">0</span>
+            </div>
+            <div class="metric-item">
+              <span class="metric-key" id="metric-third-key">Trạng thái dịch vụ</span>
+              <span id="metric-third-val" class="metric-val">Sẵn sàng</span>
+            </div>
+          </div>
+
+          <div id="sim-lock-banner" class="notice-banner tone-warn" hidden>
+            <div class="notice-content">
+              <strong class="notice-title">Thiết bị đang tạm khóa theo giới hạn giờ</strong>
+              <span id="sim-lock-text" class="notice-desc"></span>
+            </div>
+            <button id="btn-dismiss-sim-lock" type="button" class="mini-btn">Phụ huynh gỡ khóa</button>
+          </div>
+
+          <div id="error-banner" class="notice-banner tone-danger" hidden>
+            <div class="notice-content">
+              <strong class="notice-title">Thông báo lỗi</strong>
+              <span id="error-banner-text" class="notice-desc"></span>
+            </div>
+            <button id="btn-close-error" type="button" class="mini-btn">Đóng</button>
+          </div>
+        </section>
+
+        <!-- Tier 2: Tabbed Settings Panel (Height-Synced by ResizeObserver) -->
+        <section id="settings-card" class="surface-card settings-card">
+          <div class="tabs-header">
+            <div id="tabs-bar" class="tabs-bar" role="tablist" aria-label="Bảng cài đặt">
+              <span id="tab-thumb" class="tab-thumb" aria-hidden="true"></span>
+            </div>
+          </div>
+
+          <div id="tab-panels-stage" class="tab-panels-stage">
+            <!-- Connect & Network Panel -->
+            <div class="tab-panel" data-panel-id="connect" role="tabpanel">
+              <div class="panel-grid">
+                <div class="setting-row" data-cap="needs_port">
+                  <div class="setting-label-col">
+                    <div class="setting-label">Cấu hình cổng nhanh</div>
+                    <div class="setting-hint">Chuyển nhanh cổng HTTPS tiêu chuẩn hoặc tùy chỉnh.</div>
+                  </div>
+                  <div id="ctrl-port-preset" class="setting-ctrl-col"></div>
+                </div>
+
+                <div class="setting-row" data-cap="needs_lan_host">
+                  <div class="setting-label-col">
+                    <div class="setting-label">Địa chỉ IP LAN Máy Mẹ</div>
+                    <div class="setting-hint">Chọn card mạng Wi-Fi hoặc Ethernet để cấp chứng chỉ SAN.</div>
+                  </div>
+                  <div id="ctrl-lan-host" class="setting-ctrl-col"></div>
+                </div>
+
+                <div class="setting-row" data-cap="needs_port">
+                  <div class="setting-label-col">
+                    <div class="setting-label">Cổng HTTPS Server</div>
+                    <div class="setting-hint">Phạm vi cho phép từ 1024 đến 65535.</div>
+                  </div>
+                  <div id="ctrl-port-stepper" class="setting-ctrl-col"></div>
+                </div>
+
+                <div class="setting-row" data-cap="needs_ready_timeout">
+                  <div class="setting-label-col">
+                    <div class="setting-label">Ngưỡng chờ Server sẵn sàng</div>
+                    <div id="ready-timeout-readout" class="setting-hint mono-num">45 giây</div>
+                  </div>
+                  <div id="ctrl-ready-slider" class="setting-ctrl-col"></div>
+                </div>
+
+                <div class="setting-row setting-row-block" data-cap="needs_origin_trust">
+                  <div class="setting-label-col">
+                    <div class="setting-label">Origin &amp; Độ tin cậy TLS</div>
+                    <div class="setting-hint">Tự điền khi bật Server, hoặc nhập Origin / SPKI Pin / CA PEM của Máy Mẹ.</div>
+                  </div>
+                  <div class="trust-fields">
+                    <div class="input-with-btn">
+                      <input id="input-origin" type="text" class="text-input mono-num" placeholder="https://192.168.1.10:8443">
+                      <button id="btn-copy-origin" type="button" class="mini-btn" title="Sao chép Origin">Sao chép</button>
+                    </div>
+                    <div class="trust-subrow">
+                      <input id="input-pin" type="text" class="text-input mono-num" placeholder="SPKI Pin SHA-256">
+                      <div class="input-with-btn">
+                        <input id="input-ca-pem" type="text" class="text-input mono-num" placeholder="Đường dẫn CA PEM">
+                        <button id="btn-pick-ca" type="button" class="mini-btn">Chọn tệp</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="ctrl-auto-browser" class="toggle-slot" data-cap="needs_browser_toggle"></div>
+                <div id="ctrl-auto-export" class="toggle-slot" data-cap="needs_auto_export_lan"></div>
+              </div>
+            </div>
+
+            <!-- Pairing & Devices Panel -->
+            <div class="tab-panel" data-panel-id="pairing" role="tabpanel">
+              <!-- Parent Admin Pairing Flow -->
+              <div class="panel-grid" data-cap="needs_pairing_admin">
+                <div class="inline-auth-bar">
+                  <input id="parent-user" type="text" class="text-input" placeholder="Tài khoản phụ huynh" value="parent">
+                  <input id="parent-pass" type="password" class="text-input" placeholder="Mật khẩu">
+                  <input id="parent-otp" type="text" class="text-input mono-num input-otp" placeholder="OTP">
+                  <button id="btn-parent-login" type="button" class="action-btn btn-secondary">Đăng nhập</button>
+                </div>
+
+                <div class="setting-row">
+                  <div class="setting-label-col">
+                    <div class="setting-label">Hồ sơ Trẻ em</div>
+                    <div id="parent-auth-status" class="setting-hint">Đăng nhập để tải danh sách hồ sơ từ Server.</div>
+                  </div>
+                  <div id="ctrl-child-select" class="setting-ctrl-col"></div>
+                </div>
+
+                <div class="setting-row">
+                  <div class="setting-label-col">
+                    <div class="setting-label">Thời hạn mã ghép đôi</div>
+                    <div class="setting-hint">Hiệu lực từ 5 đến 120 phút (mã dùng một lần).</div>
+                  </div>
+                  <div id="ctrl-expires-stepper" class="setting-ctrl-col"></div>
+                </div>
+
+                <div id="ctrl-consent-toggle" class="toggle-slot"></div>
+
+                <div class="pairing-result-bar">
+                  <button id="btn-gen-code" type="button" class="action-btn btn-secondary">Tạo mã ghép đôi 8 ký tự</button>
+                  <div class="code-display-box">
+                    <span id="pairing-code-value" class="pairing-code mono-num">--------</span>
+                    <button id="btn-copy-code" type="button" class="mini-btn" disabled>Sao chép</button>
+                  </div>
+                  <button id="btn-list-devices" type="button" class="mini-btn">Làm mới thiết bị</button>
+                </div>
+
+                <div id="devices-compact-list" class="compact-list"></div>
+              </div>
+
+              <!-- Child Setup Pairing Flow (pre-lock) -->
+              <div class="panel-grid" data-cap="needs_child_setup">
+                <div class="setting-row setting-row-block">
+                  <div class="setting-label-col">
+                    <div class="setting-label">Ghép đôi Máy Con bằng mã 8 ký tự</div>
+                    <div class="setting-hint">Nhập mã tạo từ Máy Mẹ để khởi động mô phỏng Máy Con và khóa quyền điều khiển.</div>
+                  </div>
+                  <div class="child-pair-bar">
+                    <input id="input-child-code" type="text" maxlength="10" class="text-input mono-num input-pair-code" placeholder="ABCD2345">
+                    <button id="btn-pair-demo" type="button" class="action-btn btn-secondary">Ghép đôi &amp; Bắt đầu</button>
+                  </div>
+                </div>
+
+                <div class="setting-row">
+                  <div class="setting-label-col">
+                    <div class="setting-label">Hồ sơ Máy Con cục bộ</div>
+                    <div id="child-saved-desc" class="setting-hint">Chưa có hồ sơ đã ghép đôi trên máy này.</div>
+                  </div>
+                  <div class="setting-ctrl-col">
+                    <button id="btn-run-saved-demo" type="button" class="mini-btn">Chạy hồ sơ đã lưu</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Packaging & Testing Tools Panel -->
+            <div class="tab-panel" data-panel-id="tools" role="tabpanel">
+              <div class="panel-grid" data-cap="needs_packaging_tools">
+                <div class="setting-row">
+                  <div class="setting-label-col">
+                    <div class="setting-label">Gói cài đặt cho Máy Con (.zip)</div>
+                    <div class="setting-hint">Đóng gói mã sạch kèm Origin/PIN/CA, không chứa khóa bí mật hay SQLite.</div>
+                  </div>
+                  <div class="setting-ctrl-col">
+                    <button id="btn-export-zip" type="button" class="action-btn btn-secondary">Xuất tệp .zip</button>
+                  </div>
+                </div>
+
+                <div class="setting-row">
+                  <div class="setting-label-col">
+                    <div class="setting-label">Cài Dịch vụ Windows Máy Con</div>
+                    <div class="setting-hint">Mở công cụ cài Windows Service trong tiến trình riêng biệt.</div>
+                  </div>
+                  <div class="setting-ctrl-col">
+                    <button id="btn-open-installer-tool" type="button" class="mini-btn">Mở trình cài đặt</button>
+                  </div>
+                </div>
+
+                <div class="setting-row">
+                  <div class="setting-label-col">
+                    <div class="setting-label">Mở cổng Firewall trên Máy Mẹ</div>
+                    <div class="setting-hint">Sao chép câu lệnh PowerShell mở cổng HTTPS LAN cho Windows Defender.</div>
+                  </div>
+                  <div class="setting-ctrl-col">
+                    <button id="btn-copy-firewall" type="button" class="mini-btn">Chép lệnh Firewall</button>
+                  </div>
+                </div>
+
+                <div class="setting-row" data-cap="needs_pytest_runner">
+                  <div class="setting-label-col">
+                    <div class="setting-label">Kiểm thử hệ thống tự động</div>
+                    <div class="setting-hint">Chạy pytest và xem kết quả trực tiếp trong Nhật ký hoạt động bên dưới.</div>
+                  </div>
+                  <div class="tools-pytest-ctrl">
+                    <div id="ctrl-pytest-scope"></div>
+                    <button id="btn-run-pytest" type="button" class="action-btn btn-secondary">Chạy kiểm thử</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Locked Child Console: Tasks & Emergency -->
+            <div class="tab-panel" data-panel-id="child_tasks" role="tabpanel">
+              <div class="panel-grid" data-cap="needs_child_console">
+                <div class="setting-row">
+                  <div class="setting-label-col">
+                    <div class="setting-label">Nhiệm vụ thưởng giờ</div>
+                    <div id="child-task-hint" class="setting-hint">Chọn nhiệm vụ đã hoàn thành để gửi bố mẹ duyệt thưởng thêm phút.</div>
+                  </div>
+                  <div class="child-task-actions">
+                    <div id="ctrl-child-task-select"></div>
+                    <button id="btn-submit-task" type="button" class="action-btn btn-secondary">Gửi hoàn thành</button>
+                  </div>
+                </div>
+
+                <div class="setting-row">
+                  <div class="setting-label-col">
+                    <div class="setting-label">Tiện ích hỗ trợ trẻ em</div>
+                    <div class="setting-hint">Gửi yêu cầu xin thêm thời gian, báo trang học tập bị chặn nhầm hoặc làm mới.</div>
+                  </div>
+                  <div class="child-utility-btns">
+                    <button id="btn-child-more-time" type="button" class="mini-btn">Xin thêm giờ</button>
+                    <button id="btn-child-report-domain" type="button" class="mini-btn">Báo chặn nhầm</button>
+                    <button id="btn-child-refresh" type="button" class="mini-btn">Làm mới</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Locked Child Console: History -->
+            <div class="tab-panel" data-panel-id="child_history" role="tabpanel">
+              <div class="panel-grid" data-cap="needs_child_console">
+                <div id="child-history-list" class="compact-list"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Tier 3: Collapsible Activity Log -->
+        <section id="log-card" class="log-panel is-collapsed">
+          <div id="log-header" class="log-header" role="button" tabindex="0" aria-expanded="false">
+            <div class="log-title-group">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" class="ui-icon">
+                <path d="M4.5 6.5h15a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z"></path>
+                <path d="M7.5 10l2.5 2-2.5 2M12 14h4"></path>
+              </svg>
+              <span class="log-title">Nhật ký hoạt động</span>
+              <span id="log-count" class="log-count mono-num">0</span>
+            </div>
+            <div id="log-preview" class="log-preview">Sẵn sàng nhận nhật ký từ dịch vụ.</div>
+            <div class="log-actions">
+              <button id="btn-copy-log" type="button" class="log-btn">Sao chép</button>
+              <button id="btn-clear-log" type="button" class="log-btn">Xoá</button>
+              <button id="btn-toggle-log" type="button" class="log-btn">Mở rộng</button>
+            </div>
+          </div>
+          <div id="log-body-wrap" class="log-body-wrap">
+            <div class="log-body-inner">
+              <div id="log-list" class="log-list" aria-live="polite"></div>
+            </div>
+          </div>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <!-- Custom Modal Dialog (Parent Auth Unlock & Report Domain) -->
+  <div id="modal-backdrop" class="modal-backdrop" hidden>
+    <div id="modal-dialog" class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-head">
+        <h3 id="modal-title" class="modal-title">Xác thực phụ huynh</h3>
+        <button id="btn-modal-close" type="button" class="modal-close-btn" aria-label="Đóng hộp thoại">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" class="ui-icon">
+            <path d="M6 6l12 12M18 6l-12 12"></path>
+          </svg>
+        </button>
+      </div>
+      <p id="modal-desc" class="modal-desc"></p>
+
+      <div id="modal-unlock-fields" class="modal-fields">
+        <label class="field-group">
+          <span class="field-lbl">Tài khoản phụ huynh</span>
+          <input id="unlock-user" type="text" class="text-input" value="parent" autocomplete="username">
+        </label>
+        <label class="field-group">
+          <span class="field-lbl">Mật khẩu</span>
+          <input id="unlock-pass" type="password" class="text-input" autocomplete="current-password">
+        </label>
+        <label class="field-group">
+          <span class="field-lbl">Mã OTP (nếu bật bảo mật 2 lớp)</span>
+          <input id="unlock-otp" type="text" class="text-input mono-num" placeholder="Không bắt buộc">
+        </label>
+      </div>
+
+      <div id="modal-domain-fields" class="modal-fields" hidden>
+        <label class="field-group">
+          <span class="field-lbl">Tên miền bị chặn nhầm</span>
+          <input id="report-domain-input" type="text" class="text-input mono-num" placeholder="ví dụ: school.example">
+        </label>
+      </div>
+
+      <div id="modal-error" class="modal-error" hidden></div>
+
+      <div class="modal-foot">
+        <button id="btn-modal-cancel" type="button" class="action-btn btn-secondary">Hủy</button>
+        <button id="btn-modal-submit" type="button" class="action-btn btn-primary">Xác nhận</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

@@ -2,6 +2,8 @@
 from typing import Annotated, ClassVar, Literal
 from uuid import UUID
 
+import _ogk_rust
+
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from server.app.schemas import normalize_domain
@@ -100,21 +102,7 @@ class Event(Message):
 
     @model_validator(mode="after")
     def minimal_subject(self):
-        from pydantic import TypeAdapter
-
-        if self.type != "app_stop" and self.duration_sec:
-            raise ValueError("Only app_stop can carry duration")
-        if self.type in ("domain_query", "blocked_domain"):
-            from .filter_policy import event_domain
-
-            if self.subject != normalize_domain(self.subject) or self.subject != event_domain(self.subject):
-                raise ValueError("Use a normalized domain only")
-        elif self.type in ("app_start", "app_stop", "blocked_app"):
-            TypeAdapter(AppName).validate_python(self.subject)
-        elif (self.subject != AGENT_APP_NAME
-              and not (self.accept_legacy_subjects and self.subject in LEGACY_AGENT_SUBJECTS)):
-            raise ValueError("Expected the OpenGuard Kids application name")
-        return self
+        return _ogk_rust.proto_event_minimal_subject(self)
 
 
 class LegacyEvent(Event):
@@ -140,12 +128,7 @@ class ChildRequestCreate(Message):
 
     @model_validator(mode="after")
     def subject(self):
-        if self.kind == "more_time" and self.domain is not None:
-            raise ValueError("A time request cannot contain a domain")
-        if self.kind == "blocked_by_mistake":
-            if not self.domain or self.domain != normalize_domain(self.domain):
-                raise ValueError("A normalized domain is required")
-        return self
+        return _ogk_rust.proto_child_request_subject(self)
 
 
 class ChildRequestDecision(Message):

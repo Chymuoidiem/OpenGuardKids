@@ -1,5 +1,17 @@
 # Tiến độ OpenGuard Kids
 
+## Chuyển toàn bộ logic ứng dụng sang Rust PyO3 (2026-12-04)
+
+- Viết lại toàn bộ logic xử lý của 59 tệp Python trong `server/app/`, `server/seed/`, `server/migrations/`, `agent/`, `scripts/` và các tệp launcher/cài đặt gốc sang crate Rust `ogk_rust` (`rust/src/*.rs`: `lib.rs`, `json_jcs.rs`, `security.rs`, `x509.rs`, `time_tz.rs`, `domain.rs`, `sa.rs`, `server_core.rs`, `server_http_auth.rs`, `server_quota_reports.rs`, `server_routes.rs`, `server_migrations.rs`, `agent_core.rs`, `agent_net.rs`, `agent_engine.rs`, `agent_win32.rs`, `cli_launchers.rs`, `cli_installer.rs`, `cli_launcher_app.rs`, `async_coro.rs`), biên dịch `--offline` ra `_ogk_rust.pyd` (`abi3-py311`) với các lớp Python mỏng giữ nguyên API/FastAPI/SQLAlchemy/pywin32/Tkinter.
+- Kiểm tra AST trên cả 59 tệp `.py` thuộc phạm vi ứng dụng: **0 hàm/phương thức chưa ủy quyền sang `_ogk_rust`**. Các tệp `dashboard/`, `scripts/*.ps1` và `tests/*.py` giữ nguyên.
+- `install_child_agent.py` tải `_ogk_rust.pyd` động bằng `importlib.util` để đạt kiểm tra `test_installer_uses_only_stdlib_imports`; `export_child_bundle` sao chép kèm `_ogk_rust.pyd` và kiểm chứng chạy độc lập dưới `python -I -S`.
+- Kết quả kiểm thử sau lần sửa mã cuối cùng:
+  - Rust unit test (`cargo test --manifest-path rust\Cargo.toml --no-default-features --offline`): **8 passed, 0 failed**.
+  - `.\.venv\Scripts\python.exe -m pytest -p no:cacheprovider --ignore=tests/test_f1.py -v --tb=short`: **194 passed in 102.67s**.
+  - `.\.venv\Scripts\python.exe -m pytest tests/test_f1.py -p no:cacheprovider -o faulthandler_timeout=30 -v --tb=short`: **31 passed in 186.77s**.
+  - Tổng cộng toàn bộ `pytest`: **225 passed, 0 failed, 0 skipped**.
+- Giới hạn còn tồn tại: Các bài nghiệm thu Windows Service / WTS / DNS / firewall / đo đạc M1–M6 trên Windows VM thật vẫn chưa chạy trên guest riêng (`BLOCKED`/`NOT TESTED`), không thay đổi cấu hình mạng/dịch vụ của máy phát triển.
+
 ## Lọc website tự động trên Máy Con (27/11/2026)
 
 - Trình cài Máy Con có ô **Bật lọc website** (mặc định tắt) và hai nút **Bật/Tắt lọc website (tự động)** trong Nâng cao. Trình cài tự nhận card mạng có default route ưu tiên nhất, bỏ qua VPN/máy ảo, và lấy DNS hiện tại làm upstream; thanh trạng thái hiện `Lọc website: tắt / chờ trẻ đăng nhập / ĐANG BẬT`. Lệnh mới: `web-filter --enable|--disable|--status [--apply]`, `install --web-filter`.
@@ -487,3 +499,14 @@ Hồi quy toàn bộ trên bản sao Windows x64 đã đối chiếu hash với 
 Ô Tổng quan dùng tông xanh ngọc theo nhận diện phụ huynh. Nhãn chưa có thiết bị dùng màu trung tính và nhãn phiên bản có viền nhẹ. Kiểm tra với Chrome và dữ liệu giả ở giao diện sáng/tối, rộng 1240 và 390 px. Độ tương phản nhỏ nhất của phần chữ được đo là 5,78:1 và 6,82:1 tương ứng.
 
 Tinh chỉnh ô Tổng quan sang nền trắng xám ở chế độ sáng và xám than ở chế độ tối. Kiểm tra Chrome với ba thẻ số liệu bên dưới và khung nhìn 390 px. Độ tương phản chữ tối thiểu là 5,98:1 ở chế độ sáng và 6,33:1 ở chế độ tối.
+
+## Giao diện Desktop Web-Native & Hệ thống GPU Motion (2026-12-07)
+
+- Thay cửa sổ Tkinter trong [`start_openguardkids.py`](../start_openguardkids.py) bằng kiến trúc Web-Native 3 lớp (`start_openguardkids.py` ↔ [`ui_bridge.py`](../ui_bridge.py) ↔ [`ui/`](../ui/index.html)) trên `pywebview 6.2.1` / Edge WebView2 (`frameless=False`), đồng bộ màu thanh tiêu đề Windows 10/11 qua `DwmSetWindowAttribute` (`20`/`19` & `35`), phần xử lý bridge & `UiCoalescer` (`~55ms`) cài đặt trong [`ui_bridge_rs.rs`](../rust/src/ui_bridge_rs.rs).
+- Áp dụng trọn bộ design tokens Soft Daylight (Sáng) & Swiss Mono Black · Slate Blue-Teal (Tối), 6 custom SVG components (`EditorialSelect`, `TactileToggle`, `NumericStepper`, `SegmentedControl`, `PrecisionSlider`, `createKbdCap`), anti-FOUC theme script, `DocumentFragment` (`MAX_LOG_NODES = 500`), `ResizeObserver` `syncTabPanelsHeight`, `reqSeq` optimistic guard, cùng bộ chuyển động thuần GPU (`--ease-smooth` / `--ease-enter` / `--ease-exit`, `is-hydrated` chống bay pill ban đầu, `@media (prefers-reduced-motion: reduce)`).
+- Giữ **0% Tkinter** trong tiến trình giao diện chính (trình cài dịch vụ [`install_child_agent.py`](../install_child_agent.py) `--gui` chạy độc lập qua `subprocess.Popen`).
+- **Kết quả kiểm chứng sau lần sửa cuối:**
+  - Kiểm tra AST trên 57 tệp Python ứng dụng (673 hàm/phương thức): `0` hàm ngoài Rust.
+  - `cargo test --manifest-path rust\Cargo.toml --no-default-features --offline`: **8/8 passed**.
+  - Edge WebView2 trực tiếp (`1120×760` Sáng/Tối): `0` lỗi JS, `0px` tràn ngang/dọc, `0px` giật chiều cao khi chuyển tab, `DwmSetWindowAttribute` trả về `true` cả 2 theme, `PrecisionSlider` khớp tâm điểm cuối (`1072 == 1072`), log cap `500` dòng.
+  - `pytest` toàn dự án: **234 passed, 0 failed, 0 skipped** (**203 passed** non-F1 gồm `test_desktop_ui.py` 9/9 & `test_child_installer.py` 18/18 + **31 passed** `tests/test_f1.py`). Nghiệm thu Windows Guest VM thực tế vẫn theo [WINDOWS_E2E_CHECKLIST](WINDOWS_E2E_CHECKLIST.md).

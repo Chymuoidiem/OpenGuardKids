@@ -1,13 +1,5 @@
-import base64
-import hashlib
-import hmac
-import os
-import secrets
-import uuid
-
+import _ogk_rust
 from argon2 import PasswordHasher
-from argon2.exceptions import VerifyMismatchError
-from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 
 passwords = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2)
@@ -17,40 +9,36 @@ ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 
 
 def new_id():
-    return str(uuid.uuid4())
+    return _ogk_rust.new_id()
 
 
 def token():
-    return secrets.token_urlsafe(32)
+    return _ogk_rust.token()
 
 
 def encode(raw):
-    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+    return _ogk_rust.encode(raw)
 
 
 def digest(raw):
-    return hashlib.sha256(raw).hexdigest()
+    return _ogk_rust.digest(raw)
 
 
 def secret_hash(secret):
-    return digest(secret.encode("utf-8"))
+    return _ogk_rust.secret_hash(secret)
 
 
 def keyed_hash(key, purpose, value):
-    return hmac.digest(key, f"OGK:{purpose}:v1\0{value}".encode(), "sha256").hex()
+    return _ogk_rust.keyed_hash(key, purpose, value)
 
 
 def encrypt(key, purpose, value):
-    nonce = os.urandom(12)
-    return nonce + AESGCM(key).encrypt(nonce, value, purpose.encode())
+    return _ogk_rust.encrypt(key, purpose, value)
 
 
 def decrypt(key, purpose, value):
-    return AESGCM(key).decrypt(value[:12], value[12:], purpose.encode())
+    return _ogk_rust.decrypt(key, purpose, value)
 
 
 def password_ok(encoded, candidate):
-    try:
-        return passwords.verify(encoded, candidate)
-    except VerifyMismatchError:
-        return False
+    return _ogk_rust.password_ok(passwords, encoded, candidate)

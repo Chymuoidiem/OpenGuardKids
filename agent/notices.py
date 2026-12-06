@@ -1,5 +1,7 @@
 """Plain Vietnamese text shown to the child in the interactive session."""
 
+import _ogk_rust
+
 STARTUP = "OpenGuard Kids đang chạy. Bấm vào biểu tượng chiếc khiên để xem ứng dụng làm gì."
 PRIVACY = """Chiếc khiên ở khay Windows cho em biết OpenGuard Kids đang chạy công khai. Nếu ứng dụng không thể hiện thông báo cho em, ứng dụng sẽ dừng kiểm soát.
 
@@ -22,23 +24,8 @@ UNLOCK_NOTICE = ("Phụ huynh đã gỡ lệnh Khóa ngay của OpenGuard Kids. 
 
 
 def friendly_notice(message):
-    if message.startswith("Còn "):
-        return f"{message} Đây là giờ dùng máy theo quy tắc bố mẹ đặt."
-    if message.startswith("Em hãy nhìn một vật"):
-        return "Đến lúc nghỉ mắt 20-20-20. " + message
-    if message.startswith("Đã hết khung giờ"):
-        return "Ngoài giờ dùng máy theo lịch bố mẹ đặt. Em có thể xem lịch hoặc xin thêm giờ."
-    if message.startswith("Đã hết ngân sách"):
-        return "Đã hết thời gian được cấp cho máy này. Em hãy kết nối để cập nhật thời gian hoặc xin thêm giờ."
-    if message.startswith("Nhóm ứng dụng này đã hết giờ"):
-        return "Đã hết thời gian của nhóm ứng dụng theo quy tắc bố mẹ đặt. Em có thể chọn ứng dụng khác được phép."
-    return message
+    return _ogk_rust.notices_friendly_notice(message)
 
 
 def block_message(block):
-    is_website = block["kind"] == "domain"
-    subject = "Website" if is_website else "Ứng dụng"
-    guidance = ("Em có thể bấm Báo trang bị chặn nhầm." if is_website else
-                "Em có thể nhờ bố mẹ xem lại quy tắc hoặc xin thêm giờ nếu đã hết giờ.")
-    return (f"{subject} {block['subject']} đã bị chặn. {block['reason']}\n"
-            f"{block['rule']} · {block['actor']}. {guidance}")
+    return _ogk_rust.notices_block_message(block)

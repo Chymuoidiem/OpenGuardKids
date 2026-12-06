@@ -10,7 +10,7 @@ Ngày lập: 2026-11-12. Phạm vi gồm toàn bộ DOCX gốc, các bổ sung M
 - TnRm = bảng thứ n, hàng m (tính header); Pn = đoạn cấp body thứ n trong OOXML. Định vị không dựa trên số trang cached trong footer.
 - **B** = BẮT BUỘC; **N** = NÊN CÓ; **T** = CÓ THÌ TỐT; **C** = CẤM. Bổ sung bắt buộc theo M/A được ghi rõ nguồn, không gán nhầm là yêu cầu nguyên văn DOCX.
 - Module: **S** server; **Agt** agent; **UI** dashboard/tray; **Ops** setup/cleanup; **QA** tests/evidence/docs. Phase P00–P14 ở [kế hoạch](IMPLEMENTATION_PLAN.md). Test `V-<ID>` là định danh kiểm chứng dự kiến, chưa phải test đã chạy.
-- Các hàng dưới đây giữ acceptance dự kiến của kế hoạch gốc; kết quả tự động/backend/P07/F1 cập nhật ở các bảng bằng chứng cuối file. F1: **F1 IMPLEMENTATION COMPLETE – WINDOWS E2E PENDING**, 30/30 test F1 và 56/56 toàn repository (0 fail/skip); các V-ID Windows chưa chạy vẫn **NOT TESTED**. Ba sản phẩm học thuật FNL01–03 được **hoãn ngoài đợt phát triển**; không phải NOT APPLICABLE. Cấm được kiểm tra như yêu cầu phủ định, không phải chức năng sẽ xây.
+- Các hàng dưới đây giữ acceptance dự kiến của kế hoạch gốc; kết quả tự động/backend/P07/F1 cập nhật ở các bảng bằng chứng cuối file. Sau đợt chuyển toàn bộ logic ứng dụng sang Rust PyO3 (`_ogk_rust.pyd`, 04/12/2026): kiểm tra AST 59 tệp `.py` đạt 0 hàm chưa ủy quyền, Rust unit test đạt 8/8, toàn bộ `pytest` đạt **225/225** (194 + 31, 0 fail/skip); các V-ID Windows chưa chạy trên VM thật vẫn **BLOCKED / NOT TESTED**. Ba sản phẩm học thuật FNL01–03 được **hoãn ngoài đợt phát triển**; không phải NOT APPLICABLE. Cấm được kiểm tra như yêu cầu phủ định, không phải chức năng sẽ xây.
 
 ## Bối cảnh và kiến trúc gốc
 
@@ -387,5 +387,6 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | DEL06 | B | README cài trong 15 phút | README mở rộng ở Task 6; chưa đo thời gian trên máy sạch | NOT TESTED |
 | DEL07 | B | ARCHITECTURE/API/POLICY_PROTOCOL/TEST_PLAN, .env.example | Có đủ (TEST_PLAN, .env.example thêm ở Task 6) | PASS |
 | DEL08 | B | Checklist demo D1 | demo/demo_checklist.md (Task 6) | PASS (chưa quay) |
+| UI-DESKTOP | N | Trung tâm điều khiển Desktop Web-Native (`pywebview` + GPU motion) | `start_openguardkids.py`, `ui_bridge.py`, `ui/*`, `rust/src/ui_bridge_rs.rs` | PASS (`test_desktop_ui.py` 9/9 + Edge WebView2 `1120×760` Sáng/Tối + full regression 234/234 `pytest`) |
 | FNL01–03 | B | BaoCao.docx, BaoCaoKyThuatMang.pdf, video | Hoãn theo yêu cầu đợt phát triển | NOT TESTED (hoãn) |
 | BAN01–10 | C | Danh mục cấm | Quét mã/dependency Task 6: không có keylogger, chụp màn hình, đọc nội dung, ẩn tiến trình, URL đầy đủ, analytics; telemetry framework tắt cố định | PASS (rà soát mã); BAN05 phụ thuộc quy trình nhóm |

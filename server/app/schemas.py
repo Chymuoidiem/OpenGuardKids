@@ -1,10 +1,7 @@
-from datetime import datetime, timezone
-import idna
-import re
 from typing import Annotated, Literal
 from uuid import UUID
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import _ogk_rust
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, field_validator, model_validator
 
 
@@ -26,7 +23,7 @@ Category = KnownCategory | Literal["uncategorized"]
 
 
 def utc_text(ts):
-    return datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return _ogk_rust.utc_text(ts)
 
 
 class Closed(BaseModel):
@@ -65,11 +62,7 @@ class VerifyTotp(Closed):
 
 
 def valid_timezone(value):
-    try:
-        ZoneInfo(value)
-    except (ZoneInfoNotFoundError, ValueError):
-        raise ValueError("Invalid IANA timezone") from None
-    return value
+    return _ogk_rust.valid_timezone(value)
 
 
 class ChildDraft(Closed):
@@ -81,7 +74,7 @@ class ChildDraft(Closed):
     @field_validator("timezone")
     @classmethod
     def timezone_exists(cls, value):
-        return valid_timezone(value)
+        return _ogk_rust.valid_timezone(value)
 
 
 class ChildPatch(Closed):
@@ -90,9 +83,7 @@ class ChildPatch(Closed):
 
     @model_validator(mode="after")
     def reject_explicit_nulls(self):
-        if any(getattr(self, name) is None for name in self.model_fields_set):
-            raise ValueError("Omit unchanged fields instead of sending null")
-        return self
+        return _ogk_rust.reject_explicit_nulls(self)
 
 
 class EnrollCreate(Closed):
@@ -136,21 +127,11 @@ class AppRule(Closed):
     @field_validator("name")
     @classmethod
     def executable_basename(cls, value):
-        if not re.fullmatch(r"[^\\/:*?\"<>|\x00-\x1f]+\.exe", value, re.IGNORECASE):
-            raise ValueError("Expected executable basename")
-        normalized = value.casefold()
-        if len(normalized) > 64:
-            raise ValueError("Executable basename exceeds 64 characters after normalization")
-        return normalized
+        return _ogk_rust.validate_executable_basename(value)
 
 
 def normalize_domain(value):
-    value = idna.encode(value.removesuffix("."), uts46=True, std3_rules=True).decode("ascii")
-    labels = value.split(".")
-    if (len(value) > 253 or len(labels) < 2 or labels[-1].isdigit()
-            or any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels)):
-        raise ValueError("Expected DNS domain, without URL or IP")
-    return value
+    return _ogk_rust.normalize_domain_uts46(value)
 
 
 class DomainRule(Closed):
@@ -164,13 +145,11 @@ class DomainRule(Closed):
     @field_validator("domain")
     @classmethod
     def domain_only(cls, value):
-        return normalize_domain(value)
+        return _ogk_rust.normalize_domain(value)
 
     @model_validator(mode="after")
     def assigned_category(self):
-        if self.action == "category" and self.category == "uncategorized":
-            raise ValueError("Choose a category for this domain")
-        return self
+        return _ogk_rust.check_assigned_category(self)
 
 
 class GroupBudget(Closed):
@@ -202,7 +181,7 @@ class FilterSettings(Closed):
     @field_validator("doh_endpoints", "verified_schools")
     @classmethod
     def normalized_domains(cls, values):
-        return sorted({normalize_domain(value) for value in values})
+        return _ogk_rust.normalized_domain_list(values)
 
 
 class CategoryWindow(Closed):
@@ -211,9 +190,7 @@ class CategoryWindow(Closed):
 
     @model_validator(mode="after")
     def ordered(self):
-        if self.start_slot >= self.end_slot:
-            raise ValueError("The category window must end after it starts")
-        return self
+        return _ogk_rust.check_category_window(self)
 
 
 class AccessSettings(Closed):
@@ -244,15 +221,12 @@ class PolicyDraft(Closed):
 
     @model_validator(mode="after")
     def study_has_limit(self):
-        if self.access and self.access.study is not None and not any(
-                group.group_id == "education" and group.daily_limit_sec is not None for group in self.group_budgets):
-            raise ValueError("Set a daily education limit before enabling separate study")
-        return self
+        return _ogk_rust.check_study_has_limit(self)
 
     @field_validator("timezone")
     @classmethod
     def timezone_exists(cls, value):
-        return valid_timezone(value)
+        return _ogk_rust.valid_timezone(value)
 
 
 class PolicyAck(Closed):
@@ -295,16 +269,11 @@ class PolicyPayload(PolicyDraft):
     @field_validator("issued_at", "effective_at")
     @classmethod
     def valid_utc_timestamp(cls, value):
-        parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-        if utc_text(parsed.timestamp()) != value:
-            raise ValueError("Expected a canonical UTC timestamp")
-        return value
+        return _ogk_rust.valid_utc_timestamp(value)
 
     @model_validator(mode="after")
     def validate_time_order(self):
-        if self.effective_at < self.issued_at:
-            raise ValueError("Policy cannot take effect before issue")
-        return self
+        return _ogk_rust.check_policy_time_order(self)
 
 
 class PolicyEnvelope(Closed):

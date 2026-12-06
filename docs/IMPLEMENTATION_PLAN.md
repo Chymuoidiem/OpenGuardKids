@@ -434,3 +434,11 @@ Trong UI-3 và UI-7, kiểm tra chuyển từ hạn mức học riêng sang hạ
 ## Sửa lỗi nghiệm thu sản phẩm (2026-11-27)
 
 Chạy hồi quy heartbeat có quota, nâng cấp dữ liệu sự kiện và tự dừng khi Tray không hoạt động. Các bước P13 còn lại cần guest Windows x64 gồm quan sát SCM sau mất Tray, khôi phục DNS lab và đối chiếu nhịp tim cùng quota với thời gian sử dụng.
+
+## Chuyển mã nguồn Python sang Rust PyO3 (2026-12-04)
+
+Chuyển toàn bộ các hàm/phương thức trong 59 tệp Python (`server/`, `agent/`, `scripts/`, migrations và trình khởi chạy gốc) sang crate Rust native `ogk_rust` (`_ogk_rust.pyd`, `abi3-py311`, 20 module trong `rust/src/`) qua PyO3 trong khi bảo toàn hoàn toàn hợp đồng FastAPI, SQLAlchemy/Alembic, pywin32, `stdlib-only` của `install_child_agent.py` và các ràng buộc NT1–NT6. Kiểm tra AST ghi nhận 0 hàm chưa ủy quyền; kiểm chứng sau lần sửa cuối đạt **8 passed** (`cargo test --offline`) và **225 passed** (194 non-F1 + 31 F1 `pytest`, 0 failed/skipped). Nghiệm thu Windows VM thật vẫn tuân theo [WINDOWS_E2E_CHECKLIST](WINDOWS_E2E_CHECKLIST.md).
+
+## Giao diện Desktop Web-Native & Hệ thống GPU Motion (2026-12-07)
+
+Nâng cấp giao diện Trung tâm điều khiển (`start_openguardkids.launch_gui`) lên kiến trúc 3 lớp Web-Native (`start_openguardkids.py` ↔ [`ui_bridge.py`](../ui_bridge.py) ↔ [`ui/`](../ui/index.html)) chạy trên `pywebview` / Edge WebView2 (`frameless=False`), phần backend và bộ gom xung `55ms` (`UiCoalescer`) viết bằng Rust trong [`ui_bridge_rs.rs`](../rust/src/ui_bridge_rs.rs). Đạt **0% Tkinter** trong tiến trình UI chính (cài đặt dịch vụ `install_child_agent.py --gui` chạy qua `subprocess.Popen`), đồng bộ màu thanh tiêu đề Windows Sáng/Tối qua `DwmSetWindowAttribute` (`20`/`19` & `35`), hỗ trợ đầy đủ 6 custom SVG components, chuyển động thuần GPU (`--ease-smooth` / `--ease-enter` / `--ease-exit`, không bounce, hỗ trợ `prefers-reduced-motion`), và `localStorage` + `.ogk-launcher-config.json` không lưu bí mật.

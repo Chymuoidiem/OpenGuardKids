@@ -1,29 +1,18 @@
 """Authenticated control and transparency APIs for the Windows agent."""
 import asyncio
-from datetime import datetime, time, timedelta
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
+import _ogk_rust
 from fastapi import APIRouter, Query, Request, WebSocket, WebSocketDisconnect
-from sqlalchemy import func, insert, select, text, update
-from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from agent.protocol import (
-    AGENT_APP_NAME, LEGACY_AGENT_SUBJECTS, AgentStatus, ChildRequestCreate,
-    ChildRequestDecision, ChildRequestView, Command, CommandAck,
+    AgentStatus, ChildRequestCreate, ChildRequestDecision, ChildRequestView, Command, CommandAck,
     CommandCreate, Control, ControlRequest, EventBatch, EventReceipt, Heartbeat,
     RequestHistory, Transparency,
 )
 
-from .agent_models import AgentChildRequest, AgentCommand, AgentPresence
-from .db import transaction
-from .http import ApiError, active_device, audit, browser, child_query, engine, missing, now, owned_child, owned_device, peer, rate
-from .live import publish_live
-from .models import Child, Device, Outbox, Policy, PolicyVersion, Receipt, events
-from .policy import canonical
-from .privacy_models import EventDelivery
-from .security import digest, new_id
+from .http import ApiError, peer, rate
 
 router = APIRouter(tags=["windows-agent"])
 socket_router = APIRouter()
@@ -31,354 +20,101 @@ PENDING = ("pending", "delivered")
 
 
 def authenticate(request, path_device=None):
-    with Session(engine(request)) as db:
-        device, _ = active_device(db, request)
-        if path_device is not None and device.id != str(path_device):
-            raise missing()
-        return device.id
+    return _ogk_rust.ac_authenticate(request, path_device)
 
 
 def control(body, request, *, heartbeat):
-    from .quota import pause_until
-    device_id = authenticate(request, body.device_id)
-    rate(request, "heartbeat" if heartbeat else "agent-control", device_id, 6 if heartbeat else 45, 60)
-    with transaction(engine(request)) as db:
-        device, _ = active_device(db, request)
-        timestamp = now(request)
-        if heartbeat:
-            row = db.get(AgentPresence, device_id)
-            boot_id = str(body.boot_id)
-            if row is not None and row.boot_id == boot_id and body.sequence <= row.sequence:
-                raise ApiError(409, "stale_heartbeat", "Nhịp tim đã được xử lý hoặc đến sai thứ tự.")
-            if row is None:
-                row = AgentPresence(device_id=device_id)
-                db.add(row)
-            row.previous_heartbeat = row.last_heartbeat if row.boot_id == boot_id else None
-            row.last_heartbeat, row.boot_id = timestamp, boot_id
-            for field in ("sequence", "policy_version", "agent_state", "tray_present", "queued_events", "quota_used_sec"):
-                setattr(row, field, getattr(body, field))
-            device.last_seen = timestamp
-        db.execute(update(AgentCommand).where(AgentCommand.device_id == device.id,
-                   AgentCommand.status.in_(PENDING), AgentCommand.expires_at <= timestamp)
-                   .values(status="expired", result="expired"))
-        waiting = db.scalars(select(AgentCommand).where(AgentCommand.device_id == device.id,
-                             AgentCommand.status.in_(PENDING)).order_by(AgentCommand.created_at)).all()
-        for command in waiting:
-            command.status = "delivered"
-        child_id = device.child_id
-        result = dict(device_id=device.id, credential_epoch=device.credential_epoch, nonce=body.nonce,
-                      server_time=timestamp, latest_version=db.get(Policy, child_id).current_version,
-                      bonus_seconds_today=bonus_seconds(db, db.get(Child, child_id), timestamp),
-                      pause_until=pause_until(db, child_id, timestamp),
-                      commands=[command_view(item) for item in waiting])
-    if heartbeat:
-        publish_live(request, child_id)
-    return result
+    return _ogk_rust.ac_control(body, request, heartbeat=heartbeat)
 
 
 @router.post("/heartbeat", response_model=Control)
 def heartbeat(body: Heartbeat, request: Request):
-    return control(body, request, heartbeat=True)
+    return _ogk_rust.ac_control(body, request, heartbeat=True)
 
 
 @router.get("/devices/{device_id}/agent-status", response_model=AgentStatus)
 def agent_status(device_id: UUID, request: Request):
-    with Session(engine(request)) as db:
-        actor = browser(db, request, roles={"parent", "child-view"})
-        device = owned_device(db, actor, device_id)
-        state = db.get(AgentPresence, device.id)
-        if state is None or device.status != "active":
-            raise missing()
-        return {field: getattr(state, field) for field in AgentStatus.model_fields}
+    return _ogk_rust.ac_agent_status(device_id, request)
 
 
 @router.post("/agent/control", response_model=Control)
 def poll(body: ControlRequest, request: Request):
-    return control(body, request, heartbeat=False)
+    return _ogk_rust.ac_control(body, request, heartbeat=False)
 
 
 def hint(websocket, device_id):
-    with Session(engine(websocket)) as db:
-        device, _ = active_device(db, websocket)
-        if device.id != str(device_id):
-            raise missing()
-        version = db.get(Policy, device.child_id).current_version
-        marker = db.scalar(select(func.max(Outbox.created_at)).where(
-            Outbox.target == device.id, Outbox.topic == "agent.command"))
-        count = db.scalar(select(func.count()).select_from(Outbox).where(
-            Outbox.target == device.id, Outbox.topic == "agent.command", Outbox.created_at == marker))
-        return version, marker, count
+    return _ogk_rust.ac_hint(websocket, device_id)
 
 
 @socket_router.websocket("/ws/device/{device_id}")
 async def device_socket(websocket: WebSocket, device_id: UUID):
-    if websocket.scope.get("scheme") != "wss" or "origin" in websocket.headers:
-        await websocket.close(code=1008)
-        return
-    try:
-        await run_in_threadpool(rate, websocket, "agent-ws-ip", peer(websocket), 60, 60)
-        current = await run_in_threadpool(hint, websocket, device_id)
-        await websocket.accept()
-        await websocket.send_json({"type": "control_changed"})
-        idle = 0
-        while True:
-            try:
-                message = await asyncio.wait_for(websocket.receive(), timeout=0.5)
-            except TimeoutError:
-                message = None
-            if message is not None:
-                if message["type"] != "websocket.disconnect":
-                    await websocket.close(code=1008)
-                return
-            latest = await run_in_threadpool(hint, websocket, device_id)
-            idle += 1
-            if latest != current or idle >= 40:
-                await websocket.send_json({"type": "control_changed"})
-                current, idle = latest, 0
-    except ApiError:
-        await websocket.close(code=1008)
-    except WebSocketDisconnect:
-        return
+    return await _ogk_rust.ac_device_socket(websocket, device_id)
 
 
 def command_view(row):
-    return {field: getattr(row, field) for field in Command.model_fields}
+    return _ogk_rust.ac_command_view(row)
 
 
 def conflict():
-    return ApiError(409, "operation_conflict", "Mã thao tác đã được dùng với nội dung khác.")
+    return _ogk_rust.ac_conflict_err()
 
 
 @router.post("/commands", response_model=Command, status_code=201)
 def issue_command(body: CommandCreate, request: Request):
-    with transaction(engine(request)) as db:
-        actor = browser(db, request, roles={"parent"}, write=True)
-        device = owned_device(db, actor, body.device_id)
-        if device.status != "active":
-            raise missing()
-        existing = db.get(AgentCommand, str(body.operation_id))
-        if existing:
-            if (existing.actor, existing.device_id, existing.kind, existing.ttl_seconds) != (
-                    actor.user.id, device.id, body.kind, body.ttl_seconds):
-                raise conflict()
-            return command_view(existing)
-        timestamp = now(request)
-        is_credit = body.kind == "add_15_minutes"
-        if not is_credit:
-            db.execute(update(AgentCommand).where(AgentCommand.device_id == device.id,
-                       AgentCommand.kind.in_(("lock_now", "unlock")),
-                       AgentCommand.status.in_(PENDING)).values(status="expired", result="superseded"))
-        row = AgentCommand(id=str(body.operation_id), actor=actor.user.id, device_id=device.id,
-                           child_id=device.child_id, kind=body.kind, created_at=timestamp,
-                           ttl_seconds=body.ttl_seconds, expires_at=timestamp + body.ttl_seconds,
-                           status="pending")
-        db.add(row)
-        if is_credit:
-            from .quota import reward
-            reward(db, device.child_id, 900, "command/" + row.id, timestamp)
-        targets = db.scalars(select(Device.id).where(
-            Device.child_id == device.child_id, Device.status == "active")).all() if is_credit else [device.id]
-        for target in targets:
-            db.add(Outbox(id=new_id(), topic="agent.command", target=target, payload={}, created_at=timestamp))
-        audit(db, request, actor.user.id, "agent.command_created", row.id, child_id=device.child_id,
-              new={"kind": body.kind, "expires_at": row.expires_at, "device_id": device.id})
-        child_id = device.child_id
-        result = command_view(row)
-    if is_credit:
-        publish_live(request, child_id)
-    return result
+    return _ogk_rust.ac_issue_command(body, request)
 
 
 @router.get("/commands/{command_id}", response_model=Command)
 def get_command(command_id: UUID, request: Request):
-    with transaction(engine(request)) as db:
-        actor = browser(db, request, roles={"parent"})
-        row = db.scalar(select(AgentCommand).where(AgentCommand.id == str(command_id),
-            AgentCommand.child_id.in_(child_query(actor).with_only_columns(Child.id))))
-        if row is None:
-            raise missing()
-        if row.status in PENDING and row.expires_at <= now(request):
-            row.status, row.result = "expired", "expired"
-        return command_view(row)
+    return _ogk_rust.ac_get_command(command_id, request)
 
 
 @router.post("/commands/{command_id}/ack", response_model=Command)
 def acknowledge_command(command_id: UUID, body: CommandAck, request: Request):
-    device_id = authenticate(request)
-    rate(request, "command-ack", device_id, 60, 60)
-    with transaction(engine(request)) as db:
-        device, _ = active_device(db, request)
-        row = db.get(AgentCommand, str(command_id))
-        if row is None or row.device_id != device.id:
-            raise missing()
-        timestamp = now(request)
-        if row.status == "delivered":
-            if row.expires_at <= timestamp:
-                row.status, row.result = "expired", "expired"
-            else:
-                row.status = row.result = body.result
-                row.applied_at = timestamp if body.result == "applied" else None
-                audit(db, request, device.id, "agent.command_result", row.id, child_id=device.child_id,
-                      new={"result": body.result})
-        return command_view(row)
+    return _ogk_rust.ac_acknowledge_command(command_id, body, request)
 
 
 @router.post("/events/batch", response_model=EventReceipt)
 def batch_events(body: EventBatch, request: Request):
-    device_id = authenticate(request)
-    rate(request, "agent-events", device_id, 60, 60)
-    data = [event.model_dump(mode="json") for event in body.events]
-    request_hash = digest(canonical(data))
-    receipt_key = digest(f"agent-events/{device_id}/{body.batch_id}".encode())
-    with transaction(engine(request)) as db:
-        device, _ = active_device(db, request)
-        timestamp = now(request)
-        existing = db.get(Receipt, receipt_key)
-        notify_child = None
-        if existing:
-            if existing.request_hash != request_hash:
-                raise conflict()
-        else:
-            valid_revisions = set(db.scalars(select(PolicyVersion.id).where(
-                PolicyVersion.child_id == device.child_id,
-                PolicyVersion.id.in_({event["policy_id"] for event in data}))).all())
-            if any(event["device_id"] != device.id or event["child_id"] != device.child_id
-                   or event["policy_id"] not in valid_revisions or event["ts"] > timestamp + 30
-                   or event["ts"] <= timestamp - 90 * 86400 for event in data):
-                raise ApiError(422, "event_scope", "Sự kiện ngoài phạm vi hoặc thời hạn.")
-            for event in data:
-                if event["subject"] in LEGACY_AGENT_SUBJECTS:
-                    event["subject"] = AGENT_APP_NAME
-            db.execute(insert(events), data)
-            db.add(Receipt(scope=receipt_key, request_hash=request_hash, result_ref=str(len(data)),
-                           expires_at=max(event["ts"] for event in data) + 90 * 86400))
-            db.flush()
-            db.add(EventDelivery(scope=receipt_key, device_id=device.id))
-            if any(event["type"] in ("blocked_app", "blocked_domain") for event in data):
-                notify_child = device.child_id
-    if notify_child:
-        publish_live(request, notify_child)
-    return {"batch_id": body.batch_id, "accepted": len(data)}
+    return _ogk_rust.ac_batch_events(body, request)
 
 
 def bonus_seconds(db, child, timestamp):
-    from .quota_models import QuotaAccount
-    zone = ZoneInfo(child.timezone)
-    day = datetime.fromtimestamp(timestamp, zone).date()
-    start = int(datetime.combine(day, time.min, zone).timestamp())
-    end = int(datetime.combine(day + timedelta(days=1), time.min, zone).timestamp())
-    account = db.get(QuotaAccount, (child.id, day.isoformat(), "common"))
-    if account:
-        return account.reward_sec
-    count = db.scalar(select(func.count()).select_from(AgentCommand).where(
-        AgentCommand.child_id == child.id, AgentCommand.kind == "add_15_minutes",
-        AgentCommand.status == "applied", AgentCommand.created_at >= start, AgentCommand.created_at < end))
-    return 900 * count
+    return _ogk_rust.ac_bonus_seconds(db, child, timestamp)
 
 
 def child_context(db, request, child_id):
-    if request.headers.get("authorization"):
-        device, _ = active_device(db, request)
-        if device.child_id != str(child_id):
-            raise missing()
-        return db.get(Child, device.child_id)
-    actor = browser(db, request, roles={"parent", "child-view"})
-    return owned_child(db, actor, child_id)
+    return _ogk_rust.ac_child_context(db, request, child_id)
 
 
 @router.get("/children/{child_id}/transparency", response_model=Transparency)
 def transparency(child_id: UUID, request: Request):
-    if request.headers.get("authorization"):
-        rate(request, "agent-transparency", authenticate(request), 20, 60)
-    from .reports import report
-
-    with Session(engine(request)) as db:
-        db.execute(text("BEGIN"))
-        child = child_context(db, request, child_id)
-        revisions = db.execute(select(PolicyVersion.version, PolicyVersion.created_at).where(
-            PolicyVersion.child_id == child.id, PolicyVersion.created_at > now(request) - 90 * 86400
-        ).order_by(PolicyVersion.version.desc()).limit(50)).all()
-        timestamp = now(request)
-        data = report(db, child, timestamp)
-        return {"revisions": [tuple(row) for row in revisions],
-                "app_usage": [{"day": row["day"], "app_seconds": row["used_sec"]} for row in data["days"]],
-                "bonus_seconds_today": bonus_seconds(db, child, timestamp),
-                "report": {key: data[key] for key in ("today", "today_apps", "today_categories",
-                                                       "recent_blocks", "timezone", "policy_version")}}
+    return _ogk_rust.ac_transparency(child_id, request)
 
 
 def request_view(row):
-    return {field: getattr(row, field) for field in ChildRequestView.model_fields}
+    return _ogk_rust.ac_request_view(row)
 
 
 @router.post("/children/{child_id}/agent-requests", response_model=ChildRequestView, status_code=201)
 def submit_child_view(child_id: UUID, body: ChildRequestCreate, request: Request):
-    with Session(engine(request)) as db:
-        actor = browser(db, request, roles={"child-view"}, write=True)
-        scope = owned_child(db, actor, child_id).id
-    rate(request, "browser-child-request", scope, 10, 60)
-    with transaction(engine(request)) as db:
-        actor = browser(db, request, roles={"child-view"}, write=True)
-        child = owned_child(db, actor, child_id)
-        result = save_request(db, request, child.id, None, body, actor.user.id)
-    publish_live(request, child_id)
-    return result
+    return _ogk_rust.ac_submit_child_view(child_id, body, request)
 
 
 def save_request(db, request, child_id, device_id, body, actor_id):
-    row = db.get(AgentChildRequest, str(body.operation_id))
-    if row is not None:
-        if (row.child_id, row.device_id, row.kind, row.domain) != (child_id, device_id, body.kind, body.domain):
-            raise conflict()
-    else:
-        row = AgentChildRequest(id=str(body.operation_id), device_id=device_id, child_id=child_id,
-                                kind=body.kind, domain=body.domain, status="pending", created_at=now(request))
-        db.add(row)
-        audit(db, request, actor_id, "agent.request_created", row.id, child_id=child_id, new={"kind": body.kind})
-    return request_view(row)
+    return _ogk_rust.ac_save_request(db, request, child_id, device_id, body, actor_id)
 
 
 @router.post("/agent/requests", response_model=ChildRequestView, status_code=201)
 def submit_request(body: ChildRequestCreate, request: Request):
-    rate(request, "agent-request", authenticate(request), 10, 60)
-    with transaction(engine(request)) as db:
-        device, _ = active_device(db, request)
-        child_id = device.child_id
-        result = save_request(db, request, child_id, device.id, body, device.id)
-    publish_live(request, child_id)
-    return result
+    return _ogk_rust.ac_submit_request(body, request)
 
 
 @router.get("/children/{child_id}/agent-requests", response_model=RequestHistory)
 def request_history(child_id: UUID, request: Request, limit: int = Query(50, ge=1, le=100)):
-    if request.headers.get("authorization"):
-        rate(request, "agent-request-history", authenticate(request), 20, 60)
-    with Session(engine(request)) as db:
-        child = child_context(db, request, child_id)
-        rows = db.scalars(select(AgentChildRequest).where(AgentChildRequest.child_id == child.id)
-                          .order_by(AgentChildRequest.created_at.desc(), AgentChildRequest.id.desc()).limit(limit))
-        return {"items": [request_view(row) for row in rows]}
+    return _ogk_rust.ac_request_history(child_id, request, limit=limit)
 
 
 @router.patch("/agent/requests/{request_id}", response_model=ChildRequestView)
 def review_request(request_id: UUID, body: ChildRequestDecision, request: Request):
-    with transaction(engine(request)) as db:
-        actor = browser(db, request, roles={"parent"}, write=True)
-        row = db.scalar(select(AgentChildRequest).where(AgentChildRequest.id == str(request_id),
-            AgentChildRequest.child_id.in_(child_query(actor).with_only_columns(Child.id))))
-        if row is None:
-            raise missing()
-        if row.status == "pending":
-            row.status, row.feedback = body.status, body.feedback
-            if row.kind == "more_time" and row.status == "approved":
-                from .quota import notify, reward
-                reward(db, row.child_id, 900, "request/" + row.id, now(request))
-                notify(db, row.child_id, now(request))
-            audit(db, request, actor.user.id, "agent.request_reviewed", row.id, child_id=row.child_id,
-                  old={"status": "pending"}, new={"status": row.status})
-        elif (row.status, row.feedback) != (body.status, body.feedback):
-            raise conflict()
-        child_id = row.child_id
-        result = request_view(row)
-    publish_live(request, child_id)
-    return result
+    return _ogk_rust.ac_review_request(request_id, body, request)
