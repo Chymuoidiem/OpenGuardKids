@@ -132,11 +132,10 @@ if not exist ".venv\Scripts\python.exe" goto :NO_VENV_CLI
 exit /b %ERRORLEVEL%
 
 :FIND_STDLIB_PYTHON
-if not exist ".venv\Scripts\python.exe" goto :CHECK_PF
-".venv\Scripts\python.exe" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
-if errorlevel 1 goto :CHECK_PF
-set "PY_RUN_CMD=.venv\Scripts\python.exe"
-goto :EXEC_PY
+if exist ".venv\Scripts\python.exe" (
+    set "PY_RUN_CMD=.venv\Scripts\python.exe"
+    goto :EXEC_PY
+)
 
 :CHECK_PF
 set "PF_PY="

@@ -11,4 +11,5 @@ __pycache__/
 /OpenGuardKids-ChildInstaller/
 /.ogk-child-runtime/
 /.ogk-launcher-config.json
+/.ogk-webview-cache/
 /rust/target/

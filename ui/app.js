@@ -629,15 +629,20 @@ function renderStatusTier(state) {
 
     el.metricOrigin.textContent = state.effective_origin || "https://localhost:8443";
     el.metricOrigin.title = el.metricOrigin.textContent;
-    el.metricSecondKey.textContent = "Hồ sơ / Thiết bị";
-    el.metricSecondVal.textContent = `${sys.children_count ?? 0} trẻ · ${sys.devices_count ?? 0} máy`;
-    el.metricThirdKey.textContent = "Môi trường";
-    el.metricThirdVal.textContent = sys.service_installed ? "Service đã cài" : sys.has_venv ? "Sẵn sàng (.venv)" : "Chế độ chuẩn";
+    const pa = state.parent_auth || {};
+    const nChild = Array.isArray(pa.children) ? pa.children.length : 0;
+    const nDev = Array.isArray(pa.devices) ? pa.devices.length : 0;
+    el.metricSecondKey.textContent = nChild || nDev ? "Hồ sơ / Thiết bị" : "Gói Máy Con (.zip)";
+    el.metricSecondVal.textContent = nChild || nDev ? `${nChild} trẻ · ${nDev} máy` : sys.child_zip_ready ? "Đã đóng gói .zip" : sys.bundle_ready ? "Sẵn sàng thư mục" : "Chưa đóng gói";
+    el.metricThirdKey.textContent = "Dịch vụ Windows";
+    const svcState = sys.child_service_state || "Chưa cài đặt";
+    el.metricThirdVal.textContent = svcState !== "Chưa cài đặt" ? svcState : sys.venv_ready ? "Chưa cài (Sẵn .venv)" : "Chưa cài đặt";
   }
 
-  el.topbarChip.hidden = !sys.service_installed;
-  if (sys.service_installed) {
-    el.topbarChip.textContent = `Service: ${sys.service_status || "đã cài"}`;
+  const svcChip = sys.child_service_state && sys.child_service_state !== "Chưa cài đặt" ? sys.child_service_state : "";
+  el.topbarChip.hidden = !svcChip;
+  if (svcChip) {
+    el.topbarChip.textContent = `Service: ${svcChip}`;
   }
   el.sidebarEnvTag.textContent = state.server_running ? "Đang chạy" : "Sẵn sàng";
 }

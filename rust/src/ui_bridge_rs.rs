@@ -1,9 +1,9 @@
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
@@ -11,6 +11,7 @@ use std::time::Instant;
 use crate::cli_launcher_app::{
     cli_start_clean_console_stream_line, cli_start_parse_port, cli_start_validate_pairing_code_format,
 };
+use crate::x509::compute_spki_pin_from_cert_bytes;
 
 const MAX_PENDING_LOGS: usize = 500;
 const COALESCE_INTERVAL_MS: u64 = 55;
@@ -216,6 +217,22 @@ impl BridgeCmd {
                 let win = ctx.get_item("win")?;
                 let theme: String = ctx.get_item("theme")?.extract()?;
                 let _ = ui_apply_dwm_titlebar(py, &win, &theme);
+                Ok(py.None())
+            }
+            "on_loaded" => {
+                let api = ctx.get_item("api")?;
+                let state_obj = api.getattr("_state")?;
+                let state = state_obj.cast::<PyDict>()?;
+                if let Some(win) = state.get_item("window")? {
+                    if !win.is_none() {
+                        if let Ok(snap) = build_snapshot_dict(py, &api) {
+                            if let Ok(json_s) = py.import("json")?.getattr("dumps")?.call1((snap,))?.extract::<String>() {
+                                let js = format!("window.__ogkPush && window.__ogkPush({{\"logs\":[],\"patches\":{{\"snapshot\":{json_s}}}}});");
+                                let _ = win.call_method1("evaluate_js", (js,));
+                            }
+                        }
+                    }
+                }
                 Ok(py.None())
             }
             "on_closing" => {
@@ -675,15 +692,285 @@ fn ensure_child_runner<'py>(py: Python<'py>, state: &Bound<'py, PyDict>) -> PyRe
     Ok(cr)
 }
 
+fn first_existing_file(root: &Path, rel_paths: &[&str]) -> Option<PathBuf> {
+    for rel in rel_paths {
+        let p = root.join(rel);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn fast_query_service_state_rust(service_name: &str) -> String {
+    use windows_sys::Win32::System::Services::{
+        CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_MANAGER_CONNECT,
+        SERVICE_PAUSED, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_STATUS, SERVICE_STOPPED,
+    };
+    let mut wide: Vec<u16> = service_name.encode_utf16().collect();
+    wide.push(0);
+    unsafe {
+        let scm = OpenSCManagerW(std::ptr::null(), std::ptr::null(), SC_MANAGER_CONNECT);
+        if scm.is_null() {
+            return "Chưa cài đặt".to_string();
+        }
+        let svc = OpenServiceW(scm, wide.as_ptr(), SERVICE_QUERY_STATUS);
+        if svc.is_null() {
+            CloseServiceHandle(scm);
+            return "Chưa cài đặt".to_string();
+        }
+        let mut status: SERVICE_STATUS = std::mem::zeroed();
+        let ok = QueryServiceStatus(svc, &mut status);
+        CloseServiceHandle(svc);
+        CloseServiceHandle(scm);
+        if ok == 0 {
+            return "Chưa cài đặt".to_string();
+        }
+        match status.dwCurrentState {
+            SERVICE_RUNNING => "Running".to_string(),
+            SERVICE_STOPPED => "Stopped".to_string(),
+            SERVICE_PAUSED => "Paused".to_string(),
+            _ => "Đang chuyển trạng thái".to_string(),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn fast_query_service_state_rust(_service_name: &str) -> String {
+    "Chưa cài đặt".to_string()
+}
+
+#[cfg(windows)]
+fn fast_detect_lan_candidates_rust(py: Python<'_>) -> PyResult<Py<PyList>> {
+    use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
+        GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH,
+    };
+    use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+
+    let items = PyList::empty(py);
+    let mut buf_len: u32 = 16384;
+    let mut buf: Vec<u8> = vec![0u8; buf_len as usize];
+    let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    let mut ret;
+    for _ in 0..4 {
+        ret = unsafe {
+            GetAdaptersAddresses(
+                AF_INET as u32,
+                flags,
+                std::ptr::null(),
+                buf.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH,
+                &mut buf_len,
+            )
+        };
+        if ret == ERROR_BUFFER_OVERFLOW {
+            buf.resize(buf_len as usize, 0);
+            continue;
+        }
+        if ret != NO_ERROR {
+            return Ok(items.unbind());
+        }
+        let mut seen = HashSet::new();
+        let mut ptr = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
+        while !ptr.is_null() {
+            let ad = unsafe { &*ptr };
+            // OperStatus == 1 (IfOperStatusUp), IfType != 24 (IF_TYPE_SOFTWARE_LOOPBACK)
+            if ad.OperStatus == 1 && ad.IfType != 24 {
+                let iface = if !ad.FriendlyName.is_null() {
+                    let mut len = 0usize;
+                    unsafe {
+                        while *ad.FriendlyName.add(len) != 0 && len < 260 {
+                            len += 1;
+                        }
+                        String::from_utf16_lossy(std::slice::from_raw_parts(ad.FriendlyName, len))
+                    }
+                } else {
+                    "LAN".to_string()
+                };
+                let mut ua = ad.FirstUnicastAddress;
+                while !ua.is_null() {
+                    let addr = unsafe { (*ua).Address.lpSockaddr };
+                    if !addr.is_null() {
+                        let fam = unsafe { (*addr).sa_family };
+                        if fam == AF_INET {
+                            let sa_in = addr as *const SOCKADDR_IN;
+                            let bytes = unsafe { (*sa_in).sin_addr.S_un.S_addr.to_ne_bytes() };
+                            let ip = format!("{}.{}.{}.{}", bytes[0], bytes[1], bytes[2], bytes[3]);
+                            if !ip.starts_with("127.") && !ip.starts_with("169.254.") && seen.insert(ip.clone()) {
+                                let d = PyDict::new(py);
+                                d.set_item("interface", &iface)?;
+                                d.set_item("ip", &ip)?;
+                                items.append(d)?;
+                            }
+                        }
+                    }
+                    ua = unsafe { (*ua).Next };
+                }
+            }
+            ptr = ad.Next;
+        }
+        break;
+    }
+    Ok(items.unbind())
+}
+
+#[cfg(not(windows))]
+fn fast_detect_lan_candidates_rust(py: Python<'_>) -> PyResult<Py<PyList>> {
+    Ok(PyList::empty(py).unbind())
+}
+
+fn fast_read_child_profile_rust(py: Python<'_>, root_path: &Path) -> PyResult<Py<PyDict>> {
+    let profile_path = root_path.join(".ogk-child-runtime").join("child-profile.json");
+    let out = PyDict::new(py);
+    out.set_item("enrolled", false)?;
+    out.set_item("child_name", "")?;
+    out.set_item("device_id", "")?;
+    out.set_item("child_id", "")?;
+    out.set_item("origin", "")?;
+    out.set_item("pins", PyList::empty(py))?;
+    out.set_item("ca_pem", "")?;
+    if profile_path.is_file() {
+        if let Ok(raw) = fs::read_to_string(&profile_path) {
+            if let Ok(parsed) = py.import("json")?.getattr("loads")?.call1((raw,)) {
+                if let Ok(d) = parsed.cast::<PyDict>() {
+                    for k in ["enrolled", "child_name", "device_id", "child_id", "origin", "pins", "ca_pem"] {
+                        if let Some(v) = d.get_item(k)? {
+                            out.set_item(k, v)?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(out.unbind())
+}
+
+fn fast_collect_system_status_rust(py: Python<'_>, root_path: &Path, prof: &Bound<'_, PyDict>) -> PyResult<Py<PyDict>> {
+    let venv_py_win = root_path.join(".venv").join("Scripts").join("python.exe");
+    let venv_py_posix = root_path.join(".venv").join("bin").join("python");
+    let venv_py = if venv_py_win.is_file() {
+        Some(venv_py_win)
+    } else if venv_py_posix.is_file() {
+        Some(venv_py_posix)
+    } else {
+        None
+    };
+
+    let has_all = |dir: Option<&str>, names: [&str; 3]| -> bool {
+        let base = match dir {
+            Some(d) => root_path.join(d),
+            None => root_path.to_path_buf(),
+        };
+        names.iter().all(|n| base.join(n).is_file())
+    };
+    let lan_ready = has_all(None, ["lan-ca.pem", "lan-cert.pem", "lan.key"])
+        || has_all(Some("data"), ["lan-ca.pem", "lan-cert.pem", "lan.key"]);
+    let lab_ready = has_all(None, ["lab-ca.pem", "lab-cert.pem", "lab.key"])
+        || has_all(Some("data"), ["lab-ca.pem", "lab-cert.pem", "lab.key"]);
+
+    let bundle_dir = root_path.join("OpenGuardKids-ChildInstaller");
+    let bundle_setup = bundle_dir.join("child-setup.json");
+    let zip_path = root_path.join("OpenGuardKids-ChildPC.zip");
+    let db_exists = root_path.join("demo.sqlite3").is_file()
+        || root_path.join("lan.sqlite3").is_file()
+        || root_path.join("data").join("demo.sqlite3").is_file();
+
+    let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".to_string());
+    let install_exists = Path::new(&pf).join("OpenGuardKids").exists();
+    let service_state = fast_query_service_state_rust("OpenGuardKids");
+    let paired = prof
+        .get_item("device_id")?
+        .and_then(|v| v.extract::<String>().ok())
+        .map(|s| !s.is_empty())
+        .unwrap_or(false);
+
+    let out = PyDict::new(py);
+    out.set_item("venv_ready", venv_py.is_some())?;
+    out.set_item("venv_python", venv_py.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())?;
+    out.set_item("demo_db_exists", db_exists)?;
+    out.set_item("lan_cert_ready", lan_ready)?;
+    out.set_item("lab_cert_ready", lab_ready)?;
+    out.set_item("bundle_ready", bundle_setup.is_file())?;
+    out.set_item("bundle_dir", bundle_dir.to_string_lossy().into_owned())?;
+    out.set_item("child_zip_ready", zip_path.is_file())?;
+    out.set_item("user_child_paired", paired)?;
+    out.set_item("child_service_state", service_state)?;
+    out.set_item("child_install_exists", install_exists)?;
+    Ok(out.unbind())
+}
+
+fn fast_infer_trust_defaults_rust(py: Python<'_>, root_path: &Path) -> PyResult<Py<PyDict>> {
+    let out = PyDict::new(py);
+    out.set_item("origin", "https://localhost:8443")?;
+    out.set_item("pins", PyList::empty(py))?;
+    out.set_item("ca_pem", "")?;
+    out.set_item("cert_pem", "")?;
+
+    let bundle_setup = root_path.join("OpenGuardKids-ChildInstaller").join("child-setup.json");
+    if bundle_setup.is_file() {
+        if let Ok(raw) = fs::read_to_string(&bundle_setup) {
+            if let Ok(parsed) = py.import("json")?.getattr("loads")?.call1((raw,)) {
+                if let Ok(d) = parsed.cast::<PyDict>() {
+                    let orig: String = d.get_item("origin")?.and_then(|v| v.extract().ok()).unwrap_or_default();
+                    let pins_opt = d.get_item("pins")?;
+                    let ca_rel: String = d.get_item("ca_pem")?.and_then(|v| v.extract().ok()).unwrap_or_default();
+                    if !orig.is_empty() && pins_opt.as_ref().map(|p| p.is_truthy().unwrap_or(false)).unwrap_or(false) {
+                        out.set_item("origin", orig)?;
+                        out.set_item("pins", pins_opt.unwrap())?;
+                        if !ca_rel.is_empty() {
+                            let cp = Path::new(&ca_rel);
+                            let full_ca = if cp.is_absolute() { cp.to_path_buf() } else { bundle_setup.parent().unwrap().join(cp) };
+                            if full_ca.is_file() {
+                                out.set_item("ca_pem", full_ca.to_string_lossy().into_owned())?;
+                            }
+                        }
+                        return Ok(out.unbind());
+                    }
+                }
+            }
+        }
+    }
+
+    if let (Some(cert_p), Some(ca_p)) = (
+        first_existing_file(root_path, &["lan-cert.pem", "data/lan-cert.pem"]),
+        first_existing_file(root_path, &["lan-ca.pem", "data/lan-ca.pem"]),
+    ) {
+        if let Ok(raw) = fs::read(&cert_p) {
+            if let Ok(pin) = compute_spki_pin_from_cert_bytes(&raw) {
+                out.set_item("pins", PyList::new(py, [pin])?)?;
+            }
+        }
+        out.set_item("ca_pem", ca_p.to_string_lossy().into_owned())?;
+        out.set_item("cert_pem", cert_p.to_string_lossy().into_owned())?;
+        return Ok(out.unbind());
+    }
+
+    if let Some(cert_p) = first_existing_file(root_path, &["lab-cert.pem", "data/lab-cert.pem"]) {
+        if let Ok(raw) = fs::read(&cert_p) {
+            if let Ok(pin) = compute_spki_pin_from_cert_bytes(&raw) {
+                out.set_item("pins", PyList::new(py, [pin])?)?;
+            }
+        }
+        out.set_item("cert_pem", cert_p.to_string_lossy().into_owned())?;
+    }
+    if let Some(ca_p) = first_existing_file(root_path, &["lab-ca.pem", "data/lab-ca.pem"]) {
+        out.set_item("ca_pem", ca_p.to_string_lossy().into_owned())?;
+    }
+    Ok(out.unbind())
+}
+
 fn resolve_origin_pins_ca(
     py: Python<'_>,
     state: &Bound<'_, PyDict>,
 ) -> PyResult<(String, Vec<String>, Py<PyAny>)> {
-    let mod_obj = ensure_launcher_mod(py, state)?;
-    let root = mod_obj.getattr("ROOT")?;
+    let root_s: String = state.get_item("root_str")?.unwrap().extract()?;
+    let root_path = Path::new(&root_s);
     let cfg = state.get_item("config")?.unwrap();
     let cfg_dict = cfg.cast::<PyDict>()?;
-    let defaults = mod_obj.call_method1("infer_server_trust_defaults", (&root,))?;
+    let defaults_py = fast_infer_trust_defaults_rust(py, root_path)?;
+    let defaults = defaults_py.bind(py);
 
     let mut origin = cfg_dict
         .get_item("origin")?
@@ -693,9 +980,9 @@ fn resolve_origin_pins_ca(
         .to_string();
     if origin.is_empty() {
         origin = defaults
-            .call_method1("get", ("origin", ""))?
-            .extract::<String>()
-            .unwrap_or_else(|_| "https://localhost:8443".to_string());
+            .get_item("origin")?
+            .and_then(|v| v.extract::<String>().ok())
+            .unwrap_or_else(|| "https://localhost:8443".to_string());
     }
 
     let pin_s = cfg_dict
@@ -708,8 +995,8 @@ fn resolve_origin_pins_ca(
         vec![pin_s]
     } else {
         defaults
-            .call_method1("get", ("pins", PyList::empty(py)))?
-            .extract::<Vec<String>>()
+            .get_item("pins")?
+            .and_then(|v| v.extract::<Vec<String>>().ok())
             .unwrap_or_default()
     };
 
@@ -720,25 +1007,15 @@ fn resolve_origin_pins_ca(
         .trim()
         .to_string();
     let path_cls = py.import("pathlib")?.getattr("Path")?;
-    let ca_obj = if !ca_s.is_empty() {
-        let p = path_cls.call1((ca_s,))?;
-        if p.call_method0("is_file")?.is_truthy()? {
-            p.unbind()
-        } else {
-            py.None()
-        }
+    let ca_obj = if !ca_s.is_empty() && Path::new(&ca_s).is_file() {
+        path_cls.call1((ca_s,))?.unbind()
     } else {
         let dca: String = defaults
-            .call_method1("get", ("ca_pem", ""))?
-            .extract()
+            .get_item("ca_pem")?
+            .and_then(|v| v.extract::<String>().ok())
             .unwrap_or_default();
-        if !dca.is_empty() {
-            let p = path_cls.call1((dca,))?;
-            if p.call_method0("is_file")?.is_truthy()? {
-                p.unbind()
-            } else {
-                py.None()
-            }
+        if !dca.is_empty() && Path::new(&dca).is_file() {
+            path_cls.call1((dca,))?.unbind()
         } else {
             py.None()
         }
@@ -833,9 +1110,11 @@ fn push_patch_dict(py: Python<'_>, api: &Bound<'_, PyAny>, key: &str, val: &Boun
 fn build_snapshot_dict<'py>(py: Python<'py>, api: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
     let state_obj = api.getattr("_state")?;
     let state = state_obj.cast::<PyDict>()?;
-    let mod_obj = ensure_launcher_mod(py, state)?;
-    let root = mod_obj.getattr("ROOT")?;
-    let sys_st = mod_obj.call_method1("collect_system_status", (&root,))?;
+    let root_s: String = state.get_item("root_str")?.unwrap().extract()?;
+    let root_path = Path::new(&root_s);
+    let prof_py = fast_read_child_profile_rust(py, root_path)?;
+    let prof = prof_py.bind(py);
+    let sys_st = fast_collect_system_status_rust(py, root_path, prof)?;
     state.set_item("system_status", &sys_st)?;
 
     let cfg_obj = state.get_item("config")?.unwrap();
@@ -867,10 +1146,11 @@ fn build_snapshot_dict<'py>(py: Python<'py>, api: &Bound<'py, PyAny>) -> PyResul
         .and_then(|v| v.is_truthy().ok())
         .unwrap_or(false);
 
-    let cr = ensure_child_runner(py, state)?;
-    let child_running = cr.call_method0("is_running")?.is_truthy()?;
-    let prof = mod_obj.call_method1("read_child_runner_profile", (&root,))?;
-    let child_profile_saved = prof.call_method1("get", ("enrolled", false))?.is_truthy()?;
+    let child_running = match state.get_item("child_runner")? {
+        Some(ref cr) if !cr.is_none() => cr.call_method0("is_running")?.is_truthy()?,
+        _ => false,
+    };
+    let child_profile_saved = prof.get_item("enrolled")?.map(|v| v.is_truthy().unwrap_or(false)).unwrap_or(false);
 
     let caps = ui_build_capabilities(
         py,
@@ -884,10 +1164,7 @@ fn build_snapshot_dict<'py>(py: Python<'py>, api: &Bound<'py, PyAny>) -> PyResul
     )?;
 
     let (origin, pins, _ca) = resolve_origin_pins_ca(py, state)?;
-    let child_web = mod_obj
-        .call_method1("child_view_url", (&origin,))?
-        .extract::<String>()
-        .unwrap_or_else(|_| format!("{origin}/child"));
+    let child_web = format!("{}/child", origin.trim_end_matches('/'));
 
     let snap = PyDict::new(py);
     snap.set_item("theme", theme)?;
@@ -967,6 +1244,7 @@ pub fn ui_bridge_init_state(
     let mod_obj = py.import("start_openguardkids")?;
     let root = mod_obj.getattr("ROOT")?;
     let root_s: String = root.str()?.extract()?;
+    let root_path = Path::new(&root_s);
     let cfg_py = ui_load_config(py, &root_s)?;
     let cfg = cfg_py.bind(py);
     let mode = if demo_child {
@@ -980,32 +1258,32 @@ pub fn ui_bridge_init_state(
     };
     cfg.set_item("mode", &mode)?;
 
-    let lan_candidates = mod_obj.call_method0("detect_lan_candidates_safe")?;
+    let lan_candidates_py = fast_detect_lan_candidates_rust(py)?;
+    let lan_candidates = lan_candidates_py.bind(py);
     let cur_lan: String = cfg
         .get_item("lan_host")?
         .and_then(|v| v.extract().ok())
         .unwrap_or_default();
     if cur_lan.is_empty() {
-        if let Ok(iter) = lan_candidates.try_iter() {
-            for item_res in iter {
-                if let Ok(item) = item_res {
-                    let ip: String = item.call_method1("get", ("ip", ""))?.extract().unwrap_or_default();
-                    if !ip.is_empty() && ip != "127.0.0.1" {
-                        cfg.set_item("lan_host", ip)?;
-                        break;
-                    }
+        for item_res in lan_candidates.try_iter()? {
+            if let Ok(item) = item_res {
+                let ip: String = item.call_method1("get", ("ip", ""))?.extract().unwrap_or_default();
+                if !ip.is_empty() && ip != "127.0.0.1" {
+                    cfg.set_item("lan_host", ip)?;
+                    break;
                 }
             }
         }
     }
 
-    let prof = mod_obj.call_method1("read_child_runner_profile", (&root,))?;
+    let prof_py = fast_read_child_profile_rust(py, root_path)?;
+    let prof = prof_py.bind(py);
     let snap = PyDict::new(py);
     snap.set_item("running", false)?;
-    snap.set_item("enrolled", prof.call_method1("get", ("enrolled", false))?)?;
-    snap.set_item("child_name", prof.call_method1("get", ("child_name", ""))?)?;
-    snap.set_item("device_id", prof.call_method1("get", ("device_id", ""))?)?;
-    snap.set_item("child_id", prof.call_method1("get", ("child_id", ""))?)?;
+    snap.set_item("enrolled", prof.get_item("enrolled")?.unwrap_or_else(|| false.into_pyobject(py).unwrap().to_owned().into_any()))?;
+    snap.set_item("child_name", prof.get_item("child_name")?.unwrap_or_else(|| "".into_pyobject(py).unwrap().into_any()))?;
+    snap.set_item("device_id", prof.get_item("device_id")?.unwrap_or_else(|| "".into_pyobject(py).unwrap().into_any()))?;
+    snap.set_item("child_id", prof.get_item("child_id")?.unwrap_or_else(|| "".into_pyobject(py).unwrap().into_any()))?;
     snap.set_item("policy_version", 0)?;
     snap.set_item("online", false)?;
     snap.set_item("remaining_sec", py.None())?;
@@ -2190,6 +2468,15 @@ pub fn ui_launch_desktop_window(
             payload: shown_ctx.into_any().unbind(),
         },
     )?;
+    let loaded_ctx = PyDict::new(py);
+    loaded_ctx.set_item("api", &api)?;
+    let loaded_cb = Py::new(
+        py,
+        BridgeCmd {
+            kind: "on_loaded".to_string(),
+            payload: loaded_ctx.into_any().unbind(),
+        },
+    )?;
     let closing_ctx = PyDict::new(py);
     closing_ctx.set_item("api", &api)?;
     let closing_cb = Py::new(
@@ -2200,19 +2487,26 @@ pub fn ui_launch_desktop_window(
         },
     )?;
     win.getattr("events")?.getattr("shown")?.call_method1("__iadd__", (shown_cb,))?;
+    win.getattr("events")?.getattr("loaded")?.call_method1("__iadd__", (loaded_cb,))?;
     win.getattr("events")?.getattr("closing")?.call_method1("__iadd__", (closing_cb,))?;
 
     if demo_child {
-        let root = mod_obj.getattr("ROOT")?;
-        let prof = mod_obj.call_method1("read_child_runner_profile", (&root,))?;
-        if prof.call_method1("get", ("enrolled", false))?.is_truthy().unwrap_or(false) {
+        let root_s: String = state.get_item("root_str")?.unwrap().extract()?;
+        let prof = fast_read_child_profile_rust(py, Path::new(&root_s))?;
+        if prof.bind(py).get_item("enrolled")?.map(|v| v.is_truthy().unwrap_or(false)).unwrap_or(false) {
             let _ = ui_bridge_pair_child_demo(py, &api, "", true, true);
         }
     }
 
+    let root_s: String = state.get_item("root_str")?.unwrap().extract()?;
+    let cache_dir = Path::new(&root_s).join(".ogk-webview-cache");
+    let _ = fs::create_dir_all(&cache_dir);
+
     let skw = PyDict::new(py);
     skw.set_item("gui", "edgechromium")?;
     skw.set_item("debug", false)?;
+    skw.set_item("private_mode", false)?;
+    skw.set_item("storage_path", cache_dir.to_string_lossy().into_owned())?;
     webview.getattr("start")?.call((), Some(&skw))?;
     Ok(0)
 }

@@ -510,3 +510,7 @@ Tinh chỉnh ô Tổng quan sang nền trắng xám ở chế độ sáng và x�
   - `cargo test --manifest-path rust\Cargo.toml --no-default-features --offline`: **8/8 passed**.
   - Edge WebView2 trực tiếp (`1120×760` Sáng/Tối): `0` lỗi JS, `0px` tràn ngang/dọc, `0px` giật chiều cao khi chuyển tab, `DwmSetWindowAttribute` trả về `true` cả 2 theme, `PrecisionSlider` khớp tâm điểm cuối (`1072 == 1072`), log cap `500` dòng.
   - `pytest` toàn dự án: **234 passed, 0 failed, 0 skipped** (**203 passed** non-F1 gồm `test_desktop_ui.py` 9/9 & `test_child_installer.py` 18/18 + **31 passed** `tests/test_f1.py`). Nghiệm thu Windows Guest VM thực tế vẫn theo [WINDOWS_E2E_CHECKLIST](WINDOWS_E2E_CHECKLIST.md).
+- **Tối ưu tăng tốc mở UI bằng Win32 Rust (`D71`):**
+  - Chuyển kiểm tra mạng LAN (`GetAdaptersAddresses`) và trạng thái Windows Service (`OpenSCManagerW`/`QueryServiceStatus`) vào Rust thuần (bỏ 2 tiến trình con Python + PowerShell khi mở app), cộng thêm `win.events.loaded`, `storage_path` (`.ogk-webview-cache`) và fast-path `.venv` trong `run_app.bat`.
+  - Đo thực tế: `BridgeAPI.__init__` **`2,709.1 ms → 6.3 ms`**, `get_initial_state` **`928.8 ms → 1.0 ms`**, tổng mở UI từ **`7,046.1 ms → 2,527.4 ms` (cold) / `1,767.4 ms` (warm)** (`shown` sau `~653.7 ms`).
+  - Kiểm chứng lại sau tối ưu: **8/8 `cargo test`**, **27/27** (`tests/test_desktop_ui.py` + `tests/test_child_installer.py`), và Edge WebView2 xác nhận Tier 1 hiển thị đúng `Dịch vụ Windows` / `Gói Máy Con`.
