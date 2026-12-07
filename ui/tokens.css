@@ -99,6 +99,81 @@
   --log-muted: #71717A;
 }
 
+/* Light + Christmas: Nordic Snow & Pine (WCAG AA+) */
+[data-theme="light"][data-season="christmas"] {
+  --bg-app: #F6F4EF;
+  --bg-elevated: #FFFFFF;
+  --bg-subtle: #FAF9F5;
+  --bg-inset: #ECE9E1;
+  --bg-hover: #F2EFE7;
+  --bg-active: #E6E2D8;
+  --border: rgba(22, 42, 34, 0.09);
+  --border-strong: rgba(22, 42, 34, 0.16);
+
+  --fg-primary: #16221C;
+  --fg-secondary: #4E5D55;
+  --fg-muted: #76857D;
+
+  --primary-bg: #991B1B;
+  --primary-hover: #7F1D1D;
+  --primary-fg: #FFFFFF;
+  --accent: #165B43;
+  --accent-soft: #E8F2EE;
+  --ok: #165B43;
+  --preset-icon-bg: #ECE9E1;
+  --preset-icon-fg: #3F4E47;
+  --toggle-on-bg: #165B43;
+
+  --festive-accent: #991B1B;
+  --festive-gold: #825E18;
+  --festive-gold-soft: #F6EFE0;
+  --festive-snow: rgba(92, 124, 145, 0.28);
+
+  --log-bg: #F8F6F1;
+  --log-header-bg: #FFFFFF;
+  --log-border: rgba(22, 42, 34, 0.08);
+  --log-fg: #2A3B33;
+  --log-muted: #76857D;
+}
+
+/* Dark + Christmas: Midnight Pine & Hearth (WCAG AA+) */
+[data-theme="dark"][data-season="christmas"] {
+  --bg-app: #040605;
+  --bg-elevated: #0D110F;
+  --bg-subtle: #141917;
+  --bg-inset: #111614;
+  --bg-hover: #1A211E;
+  --bg-active: #212A26;
+  --border: rgba(236, 244, 240, 0.11);
+  --border-strong: rgba(236, 244, 240, 0.19);
+  --seg-thumb-bg: #1E2823;
+
+  --fg-primary: #EEF3F0;
+  --fg-secondary: #98A9A1;
+  --fg-muted: #6C7E76;
+
+  --primary-bg: #A83232;
+  --primary-hover: #BE3B3B;
+  --primary-fg: #FFFFFF;
+  --accent: #52AD8E;
+  --accent-soft: rgba(46, 125, 98, 0.18);
+  --ok: #5EC09E;
+  --preset-icon-bg: #171E1B;
+  --preset-icon-fg: #A1B0A9;
+  --toggle-on-bg: #2B755B;
+
+  --festive-accent: #C74B4B;
+  --festive-gold: #CFA85C;
+  --festive-gold-soft: rgba(207, 168, 92, 0.15);
+  --festive-snow: rgba(241, 245, 249, 0.40);
+
+  --log-bg: #080B0A;
+  --log-header-bg: #0D110F;
+  --log-border: rgba(236, 244, 240, 0.10);
+  --log-fg: #DCE5E0;
+  --log-muted: #6C7E76;
+}
+
 @keyframes theme-dissolve-in {
   from {
     opacity: 0;
@@ -120,6 +195,8 @@ html.is-theme-transitioning,
 html.is-theme-transitioning body,
 html.is-theme-transitioning .surface-card,
 html.is-theme-transitioning .topbar,
+html.is-theme-transitioning .brand-mark,
+html.is-theme-transitioning .season-switch,
 html.is-theme-transitioning .mode-item,
 html.is-theme-transitioning .action-btn,
 html.is-theme-transitioning .log-panel,

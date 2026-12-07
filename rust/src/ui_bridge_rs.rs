@@ -248,7 +248,12 @@ impl BridgeCmd {
             "on_shown" => {
                 let win = ctx.get_item("win")?;
                 let theme: String = ctx.get_item("theme")?.extract()?;
-                let _ = ui_apply_dwm_titlebar(py, &win, &theme);
+                let season: String = ctx
+                    .get_item("season")
+                    .ok()
+                    .and_then(|v| v.extract::<String>().ok())
+                    .unwrap_or_else(|| "default".to_string());
+                let _ = ui_apply_dwm_titlebar(py, &win, &theme, &season);
                 Ok(py.None())
             }
             "on_loaded" => {
@@ -284,6 +289,7 @@ fn config_path_from_root(root_str: &str) -> PathBuf {
 fn default_config_dict(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     let d = PyDict::new(py);
     d.set_item("theme", "light")?;
+    d.set_item("season", "default")?;
     d.set_item("mode", "localhost")?;
     d.set_item("port", 8443)?;
     d.set_item("port_preset", "8443")?;
@@ -310,6 +316,12 @@ fn apply_config_patch<'py>(
         let s: String = v.extract().unwrap_or_else(|_| "light".to_string());
         if s == "dark" || s == "light" {
             cfg.set_item("theme", s)?;
+        }
+    }
+    if let Some(v) = patch.get_item("season")? {
+        let s: String = v.extract().unwrap_or_else(|_| "default".to_string());
+        if s == "default" || s == "christmas" {
+            cfg.set_item("season", s)?;
         }
     }
     if let Some(v) = patch.get_item("mode")? {
@@ -646,10 +658,16 @@ fn load_dwm_set_window_attribute() -> Option<DwmSetWindowAttributeFn> {
 }
 
 #[pyfunction]
-pub fn ui_apply_dwm_titlebar(py: Python<'_>, window: &Bound<'_, PyAny>, theme: &str) -> PyResult<bool> {
+#[pyo3(signature = (window, theme, season="default"))]
+pub fn ui_apply_dwm_titlebar(
+    py: Python<'_>,
+    window: &Bound<'_, PyAny>,
+    theme: &str,
+    season: &str,
+) -> PyResult<bool> {
     #[cfg(not(windows))]
     {
-        let _ = (py, window, theme);
+        let _ = (py, window, theme, season);
         return Ok(false);
     }
     #[cfg(windows)]
@@ -678,6 +696,7 @@ pub fn ui_apply_dwm_titlebar(py: Python<'_>, window: &Bound<'_, PyAny>, theme: &
             None
         };
         let is_dark = theme == "dark";
+        let is_christmas = season == "christmas";
         let applied = py.detach(move || -> bool {
             let mut hwnd = hwnd_val as *mut core::ffi::c_void;
             if hwnd.is_null() {
@@ -720,7 +739,12 @@ pub fn ui_apply_dwm_titlebar(py: Python<'_>, window: &Bound<'_, PyAny>, theme: &
                 }
             }
             // DWMWA_CAPTION_COLOR (35): COLORREF 0x00BBGGRR matching --bg-app
-            let colorref: i32 = if is_dark { 0x00000000 } else { 0x00EFF3F4 };
+            let colorref: i32 = match (is_dark, is_christmas) {
+                (true, true) => 0x00050604,   // #040605
+                (true, false) => 0x00000000,  // #000000
+                (false, true) => 0x00EFF4F6,  // #F6F4EF
+                (false, false) => 0x00EFF3F4, // #F4F3EF
+            };
             let hr35 = unsafe {
                 set_attr(
                     hwnd,
@@ -1312,6 +1336,11 @@ fn build_snapshot_dict<'py>(py: Python<'py>, api: &Bound<'py, PyAny>) -> PyResul
         .get_item("theme")?
         .and_then(|v| v.extract::<String>().ok())
         .unwrap_or_else(|| "light".to_string());
+    let season = cfg
+        .get_item("season")?
+        .and_then(|v| v.extract::<String>().ok())
+        .filter(|s| s == "christmas" || s == "default")
+        .unwrap_or_else(|| "default".to_string());
     let child_locked = state
         .get_item("child_locked")?
         .and_then(|v| v.is_truthy().ok())
@@ -1353,6 +1382,7 @@ fn build_snapshot_dict<'py>(py: Python<'py>, api: &Bound<'py, PyAny>) -> PyResul
 
     let snap = PyDict::new(py);
     snap.set_item("theme", theme)?;
+    snap.set_item("season", season)?;
     snap.set_item("mode", mode)?;
     snap.set_item("child_locked", child_locked)?;
     snap.set_item("server_running", server_running)?;
@@ -1534,15 +1564,57 @@ pub fn ui_bridge_set_theme(
     let patch = PyDict::new(py);
     patch.set_item("theme", t)?;
     let updated_cfg = ui_save_config(py, &root_s, &patch)?;
+    let season = updated_cfg
+        .bind(py)
+        .get_item("season")?
+        .and_then(|v| v.extract::<String>().ok())
+        .filter(|s| s == "christmas" || s == "default")
+        .unwrap_or_else(|| "default".to_string());
     state.set_item("config", &updated_cfg)?;
     if let Some(win) = state.get_item("window")? {
         if !win.is_none() {
-            let _ = ui_apply_dwm_titlebar(py, &win, t);
+            let _ = ui_apply_dwm_titlebar(py, &win, t, &season);
         }
     }
     let res = PyDict::new(py);
     res.set_item("ok", true)?;
     res.set_item("theme", t)?;
+    res.set_item("season", season)?;
+    res.set_item("seq", seq)?;
+    Ok(res.unbind())
+}
+
+#[pyfunction]
+#[pyo3(signature = (api, season, seq=0))]
+pub fn ui_bridge_set_season(
+    py: Python<'_>,
+    api: &Bound<'_, PyAny>,
+    season: &str,
+    seq: u64,
+) -> PyResult<Py<PyDict>> {
+    let s = if season == "christmas" { "christmas" } else { "default" };
+    let state_obj = api.getattr("_state")?;
+    let state = state_obj.cast::<PyDict>()?;
+    let root_s: String = state.get_item("root_str")?.unwrap().extract()?;
+    let patch = PyDict::new(py);
+    patch.set_item("season", s)?;
+    let updated_cfg = ui_save_config(py, &root_s, &patch)?;
+    let theme = updated_cfg
+        .bind(py)
+        .get_item("theme")?
+        .and_then(|v| v.extract::<String>().ok())
+        .filter(|t| t == "dark" || t == "light")
+        .unwrap_or_else(|| "light".to_string());
+    state.set_item("config", &updated_cfg)?;
+    if let Some(win) = state.get_item("window")? {
+        if !win.is_none() {
+            let _ = ui_apply_dwm_titlebar(py, &win, &theme, s);
+        }
+    }
+    let res = PyDict::new(py);
+    res.set_item("ok", true)?;
+    res.set_item("season", s)?;
+    res.set_item("theme", theme)?;
     res.set_item("seq", seq)?;
     Ok(res.unbind())
 }
@@ -1589,6 +1661,23 @@ pub fn ui_bridge_update_settings(
     let state = state_obj.cast::<PyDict>()?;
     let root_s: String = state.get_item("root_str")?.unwrap().extract()?;
     let updated_cfg = ui_save_config(py, &root_s, patch)?;
+    let sync_dwm = patch.contains("theme")? || patch.contains("season")?;
+    if sync_dwm {
+        if let Some(win) = state.get_item("window")? {
+            if !win.is_none() {
+                let cfg_b = updated_cfg.bind(py);
+                let theme = cfg_b
+                    .get_item("theme")?
+                    .and_then(|v| v.extract::<String>().ok())
+                    .unwrap_or_else(|| "light".to_string());
+                let season = cfg_b
+                    .get_item("season")?
+                    .and_then(|v| v.extract::<String>().ok())
+                    .unwrap_or_else(|| "default".to_string());
+                let _ = ui_apply_dwm_titlebar(py, &win, &theme, &season);
+            }
+        }
+    }
     state.set_item("config", updated_cfg)?;
     let snap = build_snapshot_dict(py, api)?;
     snap.set_item("seq", seq)?;
@@ -2630,13 +2719,27 @@ pub fn ui_launch_desktop_window(
     let state = state_obj.cast::<PyDict>()?;
     state.set_item("launcher_mod", mod_obj)?;
     let cfg = state.get_item("config")?.unwrap();
-    let theme: String = cfg.cast::<PyDict>()?.get_item("theme")?.unwrap().extract().unwrap_or_else(|_| "light".to_string());
+    let cfg_dict = cfg.cast::<PyDict>()?;
+    let theme: String = cfg_dict
+        .get_item("theme")?
+        .and_then(|v| v.extract().ok())
+        .unwrap_or_else(|| "light".to_string());
+    let season: String = cfg_dict
+        .get_item("season")?
+        .and_then(|v| v.extract().ok())
+        .filter(|s| s == "christmas" || s == "default")
+        .unwrap_or_else(|| "default".to_string());
     let root_path = mod_obj.getattr("ROOT")?;
     let ui_html = root_path.call_method1("joinpath", ("ui", "index.html"))?;
     let html_uri = ui_html.call_method0("as_uri")?.str()?.extract::<String>()?;
 
     let webview = py.import("webview")?;
-    let bg = if theme == "dark" { "#000000" } else { "#F4F3EF" };
+    let bg = match (theme.as_str(), season.as_str()) {
+        ("dark", "christmas") => "#040605",
+        ("light", "christmas") => "#F6F4EF",
+        ("dark", _) => "#000000",
+        _ => "#F4F3EF",
+    };
     let wkw = PyDict::new(py);
     wkw.set_item("js_api", &api)?;
     wkw.set_item("width", 1120)?;
@@ -2655,6 +2758,7 @@ pub fn ui_launch_desktop_window(
     let shown_ctx = PyDict::new(py);
     shown_ctx.set_item("win", &win)?;
     shown_ctx.set_item("theme", &theme)?;
+    shown_ctx.set_item("season", &season)?;
     let shown_cb = Py::new(
         py,
         BridgeCmd {

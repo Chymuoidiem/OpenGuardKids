@@ -48,9 +48,9 @@ def build_capabilities(
     )
 
 
-def apply_dwm_titlebar(window: Any, theme: str) -> bool:
-    """Sync Windows 10/11 titlebar theme via DwmSetWindowAttribute (20/19 and 35)."""
-    return _ogk_rust.ui_apply_dwm_titlebar(window, theme)
+def apply_dwm_titlebar(window: Any, theme: str, season: str = "default") -> bool:
+    """Sync Windows 10/11 titlebar theme and seasonal caption color via DwmSetWindowAttribute."""
+    return _ogk_rust.ui_apply_dwm_titlebar(window, theme, season)
 
 
 def launch_desktop_window(
@@ -85,6 +85,10 @@ class BridgeAPI:
     def set_theme(self, theme: str, seq: int = 0) -> dict[str, Any]:
         with self._lock:
             return _ogk_rust.ui_bridge_set_theme(self, theme, int(seq))
+
+    def set_season(self, season: str, seq: int = 0) -> dict[str, Any]:
+        with self._lock:
+            return _ogk_rust.ui_bridge_set_season(self, season, int(seq))
 
     def select_mode(self, mode: str, seq: int = 0) -> dict[str, Any]:
         with self._lock:

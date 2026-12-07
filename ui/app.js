@@ -6,6 +6,7 @@ import {
   createSvgIcon,
   createTactileToggle,
 } from "./components.js";
+import { createFestiveSnowController } from "./festive.js";
 
 const MAX_LOG_NODES = 500;
 const MODE_TITLES = {
@@ -21,6 +22,7 @@ const el = {
   topbarChip: document.getElementById("topbar-chip"),
   topbarModePill: document.getElementById("topbar-mode-pill"),
   topbarModeText: document.getElementById("topbar-mode-text"),
+  seasonSwitch: document.getElementById("season-switch"),
   themeSwitch: document.getElementById("theme-switch"),
   sidebarHeading: document.getElementById("sidebar-heading"),
   sidebarEnvTag: document.getElementById("sidebar-env-tag"),
@@ -94,6 +96,7 @@ const el = {
 
 let appState = null;
 let reqSeq = 0;
+let seasonTouched = false;
 let hydrated = false;
 let hydrating = false;
 let activeTabId = "connect";
@@ -108,6 +111,7 @@ let tabThumbPlaced = false;
 let secondaryBtnKey = "";
 const tabPanelEls = Array.from(document.querySelectorAll(".tab-panel"));
 const modeCards = Array.from(document.querySelectorAll(".mode-item"));
+const festiveSnow = createFestiveSnowController();
 
 // Custom component instances
 const topbarViewSelect = createEditorialSelect({
@@ -285,6 +289,43 @@ function applyThemeVisual(theme, animate = false) {
   const applyDOM = () => {
     document.documentElement.dataset.theme = next;
     el.themeSwitch.setAttribute("aria-checked", next === "dark" ? "true" : "false");
+    festiveSnow.refreshPalette();
+  };
+
+  if (!animate) {
+    applyDOM();
+    return;
+  }
+
+  if (typeof document.startViewTransition === "function") {
+    document.startViewTransition(applyDOM);
+  } else {
+    document.documentElement.classList.add("is-theme-transitioning");
+    applyDOM();
+    setTimeout(() => {
+      document.documentElement.classList.remove("is-theme-transitioning");
+    }, 440);
+  }
+}
+
+function applySeasonVisual(season, animate = false) {
+  const next = season === "christmas" ? "christmas" : "default";
+  const isChristmas = next === "christmas";
+  try {
+    localStorage.setItem("ogk-season", next);
+  } catch (_e) {
+    // ignore storage quota errors
+  }
+
+  const applyDOM = () => {
+    document.documentElement.dataset.season = next;
+    if (el.seasonSwitch) {
+      const label = isChristmas ? "Tắt chế độ Giáng sinh" : "Bật chế độ Giáng sinh";
+      el.seasonSwitch.setAttribute("aria-pressed", isChristmas ? "true" : "false");
+      el.seasonSwitch.setAttribute("aria-label", label);
+      el.seasonSwitch.title = label;
+    }
+    festiveSnow.sync();
   };
 
   if (!animate) {
@@ -757,6 +798,10 @@ function applySnapshot(snapshot) {
   if (snapshot.theme) {
     applyThemeVisual(snapshot.theme, false);
   }
+  const snapSeason = snapshot.season || (snapshot.config && snapshot.config.season);
+  if (snapSeason && !seasonTouched) {
+    applySeasonVisual(snapSeason, false);
+  }
 
   const caps = snapshot.capabilities || {};
   const genre = caps.genre || snapshot.mode || "localhost";
@@ -1013,6 +1058,32 @@ modeCards.forEach((card) => {
   });
 });
 
+if (el.seasonSwitch) {
+  el.seasonSwitch.addEventListener("click", async () => {
+    const cur = document.documentElement.dataset.season === "christmas" ? "christmas" : "default";
+    const next = cur === "christmas" ? "default" : "christmas";
+    seasonTouched = true;
+    applySeasonVisual(next, true);
+    if (appState) {
+      appState.season = next;
+      if (appState.config) appState.config.season = next;
+    }
+    const api = getApi();
+    if (api) {
+      const mySeq = ++reqSeq;
+      try {
+        if (typeof api.set_season === "function") {
+          await api.set_season(next, mySeq);
+        } else if (typeof api.update_settings === "function") {
+          await api.update_settings({ season: next }, mySeq);
+        }
+      } catch (_e) {
+        // ignore offline season persistence error
+      }
+    }
+  });
+}
+
 el.themeSwitch.addEventListener("click", async () => {
   const cur = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
   const next = cur === "dark" ? "light" : "dark";
@@ -1266,4 +1337,5 @@ const bootPollTimer = setInterval(async () => {
   if (ok) clearInterval(bootPollTimer);
 }, 80);
 
+applySeasonVisual(document.documentElement.dataset.season || "default", false);
 hydrateFromBackend();

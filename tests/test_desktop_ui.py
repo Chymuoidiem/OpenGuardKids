@@ -42,8 +42,9 @@ def test_forbidden_css_html_js_guardrails() -> None:
     styles = (UI_DIR / "styles.css").read_text(encoding="utf-8")
     comps = (UI_DIR / "components.js").read_text(encoding="utf-8")
     appjs = (UI_DIR / "app.js").read_text(encoding="utf-8")
+    festivejs = (UI_DIR / "festive.js").read_text(encoding="utf-8")
     combined_css = tokens + "\n" + styles
-    combined_ui = html + "\n" + combined_css + "\n" + comps + "\n" + appjs
+    combined_ui = html + "\n" + combined_css + "\n" + comps + "\n" + appjs + "\n" + festivejs
 
     forbidden_css = [
         r"linear-gradient",
@@ -88,6 +89,11 @@ def test_forbidden_css_html_js_guardrails() -> None:
         "@keyframes theme-dissolve-in",
         "is-theme-transitioning",
         "prefers-reduced-motion",
+        '[data-theme="light"][data-season="christmas"]',
+        '[data-theme="dark"][data-season="christmas"]',
+        "--festive-accent:",
+        "--festive-gold:",
+        "--festive-snow:",
     ]:
         assert expected in tokens, f"Missing token/rule in tokens.css: {expected}"
 
@@ -95,6 +101,9 @@ def test_forbidden_css_html_js_guardrails() -> None:
     assert "<noscript>" in html
     assert 'data-genre="none"' in html
     assert "localStorage.getItem" in html
+    assert 'id="season-switch"' in html
+    assert "ogk-season" in html
+    assert "dataset.season" in html
 
     for expected_js in [
         "MAX_LOG_NODES = 500",
@@ -106,8 +115,20 @@ def test_forbidden_css_html_js_guardrails() -> None:
         "is-hydrated",
         "is-no-thumb-anim",
         "is-log-enter",
+        "festive.js",
+        "applySeasonVisual",
+        "set_season",
     ]:
         assert expected_js in appjs, f"Missing mechanism in app.js: {expected_js}"
+
+    for expected_festive in [
+        "createFestiveSnowController",
+        "prefers-reduced-motion",
+        "visibilitychange",
+        "requestAnimationFrame",
+        "cancelAnimationFrame",
+    ]:
+        assert expected_festive in festivejs, f"Missing mechanism in festive.js: {expected_festive}"
 
     assert "1fr auto 1fr" in styles
     assert "ps-thumb-slot" in styles and "ps-thumb-slot" in comps
@@ -128,6 +149,7 @@ def test_ui_config_persistence_and_no_secrets(tmp_path: Path) -> None:
         tmp_path,
         {
             "theme": "dark",
+            "season": "christmas",
             "mode": "lan-parent",
             "port": 9443,
             "ready_timeout": 999,
@@ -137,16 +159,21 @@ def test_ui_config_persistence_and_no_secrets(tmp_path: Path) -> None:
         },
     )
     assert saved["theme"] == "dark"
+    assert saved["season"] == "christmas"
     assert saved["port"] == 9443
     assert saved["port_preset"] == "9443"
     assert saved["ready_timeout"] == 120
     assert saved["expires_minutes"] == 5
+
+    ignored_invalid = ui_bridge.save_ui_config(tmp_path, {"season": "invalid-season"})
+    assert ignored_invalid["season"] == "christmas"
 
     raw = json.loads((tmp_path / ".ogk-launcher-config.json").read_text(encoding="utf-8"))
     assert "password" not in raw
     assert "token" not in raw
     reloaded = ui_bridge.load_ui_config(tmp_path)
     assert reloaded["theme"] == "dark"
+    assert reloaded["season"] == "christmas"
     assert reloaded["mode"] == "lan-parent"
 
 
@@ -202,6 +229,29 @@ def test_coalescing_throttler_and_sequence_guard() -> None:
 def test_dwm_titlebar_safe_fallback() -> None:
     assert ui_bridge.apply_dwm_titlebar(SimpleNamespace(), "dark") is False
     assert ui_bridge.apply_dwm_titlebar(0, "light") is False
+    assert ui_bridge.apply_dwm_titlebar(SimpleNamespace(), "dark", "christmas") is False
+    assert ui_bridge.apply_dwm_titlebar(0, "light", "christmas") is False
+
+
+def test_bridge_api_set_season_persists_and_normalizes(tmp_path: Path) -> None:
+    api = ui_bridge.BridgeAPI("localhost", demo_child=False)
+    api._state["root_str"] = str(tmp_path)
+    api._state["config"] = ui_bridge.load_ui_config(tmp_path)
+
+    res = api.set_season("christmas", 7)
+    assert res["ok"] is True
+    assert res["season"] == "christmas"
+    assert res["seq"] == 7
+
+    snap = api.get_initial_state()
+    assert snap["season"] == "christmas"
+    assert snap["config"]["season"] == "christmas"
+
+    res_norm = api.set_season("unexpected", 8)
+    assert res_norm["ok"] is True
+    assert res_norm["season"] == "default"
+    assert res_norm["seq"] == 8
+    assert ui_bridge.load_ui_config(tmp_path)["season"] == "default"
 
 
 def test_bridge_api_spawns_installer_subprocess_without_tkinter() -> None:

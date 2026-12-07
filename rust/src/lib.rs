@@ -750,6 +750,7 @@ fn _ogk_rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ui_bridge_rs::ui_bridge_init_state, m)?)?;
     m.add_function(wrap_pyfunction!(ui_bridge_rs::ui_bridge_get_initial_state, m)?)?;
     m.add_function(wrap_pyfunction!(ui_bridge_rs::ui_bridge_set_theme, m)?)?;
+    m.add_function(wrap_pyfunction!(ui_bridge_rs::ui_bridge_set_season, m)?)?;
     m.add_function(wrap_pyfunction!(ui_bridge_rs::ui_bridge_select_mode, m)?)?;
     m.add_function(wrap_pyfunction!(ui_bridge_rs::ui_bridge_update_settings, m)?)?;
     m.add_function(wrap_pyfunction!(ui_bridge_rs::ui_bridge_start_mode, m)?)?;

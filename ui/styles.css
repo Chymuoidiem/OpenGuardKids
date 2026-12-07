@@ -26,6 +26,7 @@ html:not(.is-hydrated) .tab-panel,
 html:not(.is-hydrated) .tab-thumb,
 html:not(.is-hydrated) .seg-thumb,
 html:not(.is-hydrated) .theme-thumb,
+html:not(.is-hydrated) .season-switch,
 html:not(.is-hydrated) .tt-thumb,
 html:not(.is-hydrated) .mode-desc-wrap,
 html:not(.is-hydrated) .mode-desc-inner {
@@ -241,6 +242,81 @@ input {
 .theme-icon {
   width: 15px;
   height: 15px;
+}
+
+/* Season Toggle (Nordic Winter Mode) */
+.season-switch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bg-inset);
+  border: 1px solid var(--border);
+  color: var(--fg-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--dur-switch) var(--ease-smooth),
+    border-color var(--dur-switch) var(--ease-smooth),
+    color var(--dur-switch) var(--ease-smooth),
+    transform var(--dur-micro) var(--ease-smooth);
+}
+
+.season-switch:hover {
+  border-color: var(--border-strong);
+  color: var(--fg-primary);
+}
+
+.season-switch:active {
+  transform: scale(0.96);
+}
+
+.season-switch:focus-visible,
+.theme-switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.season-icon {
+  width: 15px;
+  height: 15px;
+}
+
+[data-season="christmas"] .season-switch {
+  background: var(--festive-gold-soft);
+  border-color: var(--festive-gold);
+  color: var(--festive-gold);
+}
+
+[data-season="christmas"] .season-switch:hover {
+  border-color: var(--festive-accent);
+  color: var(--festive-accent);
+}
+
+/* Nordic Winter Editorial Micro-Details (0px layout shift) */
+[data-season="christmas"] .topbar {
+  box-shadow: inset 0 2px 0 var(--festive-accent);
+}
+
+[data-season="christmas"] .brand-mark {
+  border-color: var(--festive-gold);
+}
+
+[data-season="christmas"] .tab-thumb {
+  border-color: var(--border-strong);
+}
+
+/* Snow Canvas Layer (below dropdown menus z=40 and modals z=90) */
+#festive-snow-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 30;
 }
 
 /* Workspace Two-Column Layout */
