@@ -48,9 +48,275 @@ window.addEventListener('online', () => {
   updateConnection('checking');
   startLiveStream();
 });
+const festiveSnow = (() => {
+  const MIN_FLAKES = 20;
+  const MAX_FLAKES = 42;
+  const RESIZE_DEBOUNCE_MS = 150;
+  const AXIS_ANGLES = [0, Math.PI / 3, (2 * Math.PI) / 3];
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let canvas = null;
+  let ctx = null;
+  let rafId = 0;
+  let resizeTimer = null;
+  let width = 0;
+  let height = 0;
+  let dpr = 1;
+  let flakes = [];
+  let bokehs = [];
+  let snowColor = 'rgba(92, 124, 145, 0.28)';
+  let goldColor = '#d4ad62';
+  let greenBokeh = '#66c4a3';
+  let currentTheme = 'light';
+
+  const isChristmas = () => document.documentElement.dataset.season === 'christmas';
+  const readTheme = () => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+  const shouldRun = () => isChristmas() && !document.hidden && !reducedMotion.matches;
+
+  function ensureCanvas() {
+    if (canvas && ctx) return true;
+    if (!document.body) return false;
+    let element = $('festiveSnowCanvas');
+    if (!element) {
+      element = document.createElement('canvas');
+      element.id = 'festiveSnowCanvas';
+      element.setAttribute('aria-hidden', 'true');
+      element.hidden = true;
+      document.body.append(element);
+    }
+    const context = element.getContext('2d');
+    if (!context) return false;
+    canvas = element;
+    ctx = context;
+    return true;
+  }
+
+  function refreshPalette() {
+    currentTheme = readTheme();
+    const styles = getComputedStyle(document.documentElement);
+    const token = styles.getPropertyValue('--festive-snow').trim();
+    const gold = styles.getPropertyValue('--festive-gold').trim();
+    const pine = styles.getPropertyValue('--primary').trim();
+    snowColor = token || (currentTheme === 'dark' ? 'rgba(241, 245, 249, 0.38)' : 'rgba(92, 124, 145, 0.28)');
+    goldColor = gold || '#d4ad62';
+    greenBokeh = pine || '#66c4a3';
+  }
+
+  function flakeCount(w, h) {
+    return Math.max(MIN_FLAKES, Math.min(MAX_FLAKES, Math.round((w * h) / 30000)));
+  }
+
+  function createFlake(w, h, randomY) {
+    const roll = Math.random();
+    return {
+      x: Math.random() * w,
+      y: randomY ? Math.random() * h : -8 - Math.random() * 20,
+      dotRadius: 1.0 + Math.random() * 1.4,
+      crystalRadius: 2.9 + Math.random() * 1.9,
+      starRadius: 2.6 + Math.random() * 1.7,
+      speedY: 0.24 + Math.random() * 0.40,
+      swayAmp: 0.14 + Math.random() * 0.28,
+      swayFreq: 0.006 + Math.random() * 0.008,
+      phase: Math.random() * Math.PI * 2,
+      rot: Math.random() * Math.PI,
+      rotSpeed: (Math.random() - 0.5) * 0.01,
+      alphaScale: 0.55 + Math.random() * 0.45,
+      kind: roll < 0.34 ? 'crystal' : roll < 0.54 ? 'star' : 'dot',
+    };
+  }
+
+  function createBokeh(w, h, idx) {
+    const onLeft = idx % 2 === 0;
+    const band = Math.max(40, w * 0.22);
+    return {
+      x: onLeft ? Math.random() * band : w - Math.random() * band,
+      y: Math.random() * h,
+      r: 10 + Math.random() * 14,
+      speedY: 0.06 + Math.random() * 0.09,
+      phase: Math.random() * Math.PI * 2,
+      gold: idx % 3 === 0,
+      alpha: 0.038 + Math.random() * 0.032,
+    };
+  }
+
+  function resizeCanvas() {
+    if (!canvas || !ctx) return;
+    width = Math.max(1, window.innerWidth || 1);
+    height = Math.max(1, window.innerHeight || 1);
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const target = flakeCount(width, height);
+    while (flakes.length < target) flakes.push(createFlake(width, height, true));
+    if (flakes.length > target) flakes.length = target;
+    for (const flake of flakes) {
+      if (flake.x > width) flake.x = Math.random() * width;
+      if (flake.y > height) flake.y = Math.random() * height;
+    }
+
+    const bokehTarget = width >= 960 ? 8 : 4;
+    if (bokehs.length !== bokehTarget) {
+      bokehs = Array.from({length: bokehTarget}, (_, idx) => createBokeh(width, height, idx));
+    }
+  }
+
+  function drawStar4(x, y, radius, rot) {
+    const inner = radius * 0.34;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot * 0.35);
+    ctx.beginPath();
+    for (let k = 0; k < 8; k += 1) {
+      const ang = (k * Math.PI) / 4;
+      const r = k % 2 === 0 ? radius : inner;
+      const px = Math.cos(ang) * r;
+      const py = Math.sin(ang) * r;
+      if (k === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawCrystal(x, y, radius, rot) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.beginPath();
+    for (const angle of AXIS_ANGLES) {
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      ctx.moveTo(-cosA * radius, -sinA * radius);
+      ctx.lineTo(cosA * radius, sinA * radius);
+      if (radius >= 3.3) {
+        const leftA = angle + Math.PI / 3;
+        const rightA = angle - Math.PI / 3;
+        for (const scale of (radius >= 3.9 ? [0.46, 0.72] : [0.62])) {
+          const bx = cosA * radius * scale;
+          const by = sinA * radius * scale;
+          const tip = radius * 0.27;
+          ctx.moveTo(bx, by);
+          ctx.lineTo(bx + Math.cos(leftA) * tip, by + Math.sin(leftA) * tip);
+          ctx.moveTo(bx, by);
+          ctx.lineTo(bx + Math.cos(rightA) * tip, by + Math.sin(rightA) * tip);
+          ctx.moveTo(-bx, -by);
+          ctx.lineTo(-bx - Math.cos(leftA) * tip, -by - Math.sin(leftA) * tip);
+          ctx.moveTo(-bx, -by);
+          ctx.lineTo(-bx - Math.cos(rightA) * tip, -by - Math.sin(rightA) * tip);
+        }
+      }
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function renderFrame() {
+    if (!shouldRun() || !canvas || !ctx) {
+      stop();
+      return;
+    }
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = snowColor;
+    ctx.strokeStyle = snowColor;
+    ctx.lineWidth = 0.9;
+    ctx.lineCap = 'round';
+
+    const isLight = currentTheme !== 'dark';
+    if (!isLight) {
+      for (const b of bokehs) {
+        b.y += b.speedY;
+        b.phase += 0.005;
+        if (b.y > height + b.r) b.y = -b.r;
+        ctx.globalAlpha = b.alpha * (0.75 + 0.25 * Math.sin(b.phase));
+        ctx.fillStyle = b.gold ? goldColor : greenBokeh;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    for (const flake of flakes) {
+      flake.phase += flake.swayFreq;
+      flake.y += flake.speedY;
+      flake.x += Math.sin(flake.phase) * flake.swayAmp;
+      flake.rot += flake.rotSpeed;
+
+      if (flake.y > height + 10) {
+        flake.y = -10;
+        flake.x = Math.random() * width;
+      }
+      if (flake.x < -12) flake.x = width + 10;
+      else if (flake.x > width + 12) flake.x = -10;
+
+      if (flake.kind === 'star') {
+        ctx.globalAlpha = (isLight ? 0.34 : 0.42) + 0.22 * Math.sin(flake.phase * 1.4);
+        ctx.fillStyle = goldColor;
+        drawStar4(flake.x, flake.y, flake.starRadius, flake.rot);
+      } else if (isLight || flake.kind === 'crystal') {
+        ctx.globalAlpha = flake.alphaScale;
+        ctx.strokeStyle = snowColor;
+        drawCrystal(flake.x, flake.y, flake.crystalRadius, flake.rot);
+      } else {
+        ctx.globalAlpha = flake.alphaScale;
+        ctx.fillStyle = snowColor;
+        ctx.beginPath();
+        ctx.arc(flake.x, flake.y, flake.dotRadius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+    rafId = requestAnimationFrame(renderFrame);
+  }
+
+  function start() {
+    if (rafId || !shouldRun() || !ensureCanvas()) return;
+    refreshPalette();
+    resizeCanvas();
+    canvas.hidden = false;
+    rafId = requestAnimationFrame(renderFrame);
+  }
+
+  function stop() {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    if (resizeTimer) {
+      clearTimeout(resizeTimer);
+      resizeTimer = null;
+    }
+    if (ctx && canvas) {
+      ctx.clearRect(0, 0, width || canvas.width, height || canvas.height);
+      canvas.hidden = true;
+    }
+  }
+
+  function sync() {
+    refreshPalette();
+    if (shouldRun()) start();
+    else stop();
+  }
+
+  window.addEventListener('resize', () => {
+    if (!rafId) return;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      resizeTimer = null;
+      if (rafId) resizeCanvas();
+    }, RESIZE_DEBOUNCE_MS);
+  }, {passive:true});
+  reducedMotion.addEventListener('change', sync);
+  window.addEventListener('ogk-appearance-change', sync);
+  sync();
+  return {sync, stop};
+})();
+
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) closeLiveStream();
   else startLiveStream();
+  festiveSnow.sync();
 });
 updateConnection(connectionState);
 
@@ -201,7 +467,7 @@ function syncSidebar() {
   const activeLink = $('parentNavigation').querySelector('[aria-current]');
   if (drawer.open) drawer.close('resize');
   $('sidebarDesktop').hidden = compactLayout.matches;
-  (compactLayout.matches ? drawer : $('sidebarDesktop')).append($('sidebarContent'));
+  (compactLayout.matches ? drawer : $('sidebarDesktop')).prepend($('sidebarContent'));
   if (focusInDrawer && !compactLayout.matches) activeLink?.focus();
 }
 
@@ -2424,10 +2690,12 @@ $('clearRecovery').onclick = () => { clearRecoveryCodes(); $('stopTotp').focus()
 $('endCurrentSession').onclick = () => $('logout').click();
 window.addEventListener('pagehide', () => {
   closeLiveStream();
+  festiveSnow.stop();
   clearTotpSetup();
   clearRecoveryCodes();
   clearPairCode();
 });
+window.addEventListener('pageshow', () => festiveSnow.sync());
 $('startChildView').onclick = () => run(async () => {
   if (sessionRole !== 'parent' || parentScopeState !== 'ready') return;
   const childId = $('child').value;

@@ -296,17 +296,249 @@ input {
   color: var(--festive-accent);
 }
 
-/* Nordic Winter Editorial Micro-Details (0px layout shift) */
+/* Nordic Winter & Warm Holiday Labels Edition (0px layout shift) */
+html:not([data-season="christmas"]) .festive-art,
+html:not([data-season="christmas"]) .festive-topbar-greeting,
+html:not([data-season="christmas"]) .desktop-sidebar-festive,
+html:not([data-season="christmas"]) .festive-log-art {
+  display: none;
+}
+
+.festive-art {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  z-index: 0;
+  flex-shrink: 0;
+}
+
+.festive-art--watermark {
+  opacity: 0.16;
+}
+
+[data-theme="dark"][data-season="christmas"] .festive-art--watermark {
+  opacity: 0.24;
+}
+
 [data-season="christmas"] .topbar {
   box-shadow: inset 0 2px 0 var(--festive-accent);
 }
 
 [data-season="christmas"] .brand-mark {
+  position: relative;
+  overflow: visible;
   border-color: var(--festive-gold);
 }
 
+[data-season="christmas"] .brand-mark > svg:not(.festive-art) {
+  position: relative;
+  z-index: 1;
+}
+
+.festive-art--brand {
+  top: -4px;
+  right: -4px;
+  width: 15px;
+  height: 15px;
+  z-index: 2;
+}
+
 [data-season="christmas"] .tab-thumb {
+  border-color: var(--festive-gold);
+}
+
+[data-season="christmas"] .mode-item.is-selected {
+  border-color: var(--festive-gold);
+  box-shadow: inset 3px 0 0 var(--festive-gold);
+}
+
+[data-season="christmas"] .cls-card {
+  position: relative;
+  overflow: hidden;
+  border-color: var(--festive-gold);
+  box-shadow: inset 3px 0 0 var(--festive-gold);
+}
+
+[data-season="christmas"] .cls-card > :not(.festive-art) {
+  position: relative;
+  z-index: 1;
+}
+
+.festive-art--cls {
+  top: 8px;
+  right: 10px;
+  width: 44px;
+  height: 44px;
+}
+
+[data-season="christmas"] .status-card {
+  position: relative;
+  overflow: hidden;
   border-color: var(--border-strong);
+  box-shadow: inset 0 2px 0 var(--festive-gold);
+}
+
+[data-season="christmas"] .status-card > :not(.festive-art) {
+  position: relative;
+  z-index: 1;
+}
+
+.festive-art--status {
+  right: 10px;
+  bottom: 6px;
+  width: 48px;
+  height: 48px;
+}
+
+[data-season="christmas"] .modal-dialog {
+  position: relative;
+  overflow-x: hidden;
+  border-color: var(--festive-gold);
+  box-shadow: inset 0 3px 0 var(--festive-accent), 0 18px 44px rgb(0 0 0 / 26%);
+}
+
+[data-season="christmas"] .modal-dialog > :not(.festive-art) {
+  position: relative;
+  z-index: 1;
+}
+
+.festive-art--modal {
+  top: 14px;
+  right: 54px;
+  width: 28px;
+  height: 28px;
+  opacity: 0.86;
+}
+
+@media (max-width: 520px) {
+  .festive-art--status {
+    width: 46px;
+    height: 46px;
+    right: 8px;
+    bottom: 6px;
+  }
+
+  .festive-art--cls {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+.festive-topbar-greeting {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-secondary);
+  pointer-events: none;
+  user-select: none;
+}
+
+[data-theme="dark"][data-season="christmas"] .festive-topbar-greeting {
+  color: var(--festive-gold);
+}
+
+.festive-topbar-greeting .wordmark {
+  width: 112px;
+  height: 22px;
+}
+
+.festive-topbar-greeting .holly-mini {
+  width: 16px;
+  height: 13px;
+}
+
+.festive-topbar-greeting .holly-mini.mirror {
+  transform: scaleX(-1);
+}
+
+@media (min-width: 980px) {
+  [data-season="christmas"] .festive-topbar-greeting {
+    display: flex;
+  }
+}
+
+.desktop-sidebar-festive {
+  margin-top: 10px;
+  padding: 12px 10px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-subtle);
+  box-shadow: inset 0 2px 0 var(--festive-gold);
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  color: var(--fg-primary);
+  pointer-events: none;
+  user-select: none;
+}
+
+.desktop-sidebar-festive .wordmark {
+  width: 126px;
+  height: 44px;
+}
+
+.desktop-sidebar-festive .tree-mini {
+  width: 56px;
+  height: 60px;
+}
+
+.desktop-sidebar-festive .sub-note {
+  font-size: 11px;
+  color: var(--fg-secondary);
+  font-weight: 500;
+}
+
+@media (max-height: 700px), (max-width: 860px) {
+  [data-season="christmas"] .desktop-sidebar-festive {
+    display: none;
+  }
+}
+
+[data-season="christmas"] .log-body-inner {
+  position: relative;
+  overflow: hidden;
+}
+
+[data-season="christmas"] .log-list {
+  position: relative;
+  z-index: 1;
+}
+
+.festive-log-art {
+  position: absolute;
+  right: 14px;
+  bottom: 8px;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  opacity: 0.14;
+  color: var(--log-fg);
+  pointer-events: none;
+  user-select: none;
+  z-index: 0;
+}
+
+[data-theme="dark"][data-season="christmas"] .festive-log-art {
+  opacity: 0.18;
+}
+
+.festive-log-art .wordmark {
+  width: 108px;
+  height: 22px;
+}
+
+.festive-log-art .emblem {
+  width: 38px;
+  height: 38px;
+}
+
+@media (forced-colors: active) {
+  .festive-art,
+  .festive-topbar-greeting,
+  .desktop-sidebar-festive,
+  .festive-log-art {
+    display: none !important;
+  }
 }
 
 /* Snow Canvas Layer (below dropdown menus z=40 and modals z=90) */

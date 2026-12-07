@@ -114,8 +114,8 @@
   --fg-secondary: #4E5D55;
   --fg-muted: #76857D;
 
-  --primary-bg: #991B1B;
-  --primary-hover: #7F1D1D;
+  --primary-bg: #165B43;
+  --primary-hover: #124C38;
   --primary-fg: #FFFFFF;
   --accent: #165B43;
   --accent-soft: #E8F2EE;
@@ -128,6 +128,8 @@
   --festive-gold: #825E18;
   --festive-gold-soft: #F6EFE0;
   --festive-snow: rgba(92, 124, 145, 0.28);
+  --art-snow: #ffffff;
+  --art-snow-edge: rgba(22, 59, 43, 0.22);
 
   --log-bg: #F8F6F1;
   --log-header-bg: #FFFFFF;
@@ -136,24 +138,24 @@
   --log-muted: #76857D;
 }
 
-/* Dark + Christmas: Midnight Pine & Hearth (WCAG AA+) */
+/* Dark + Christmas: Deep Forest Card & Hearth (WCAG AA+) */
 [data-theme="dark"][data-season="christmas"] {
-  --bg-app: #040605;
-  --bg-elevated: #0D110F;
-  --bg-subtle: #141917;
-  --bg-inset: #111614;
-  --bg-hover: #1A211E;
-  --bg-active: #212A26;
-  --border: rgba(236, 244, 240, 0.11);
-  --border-strong: rgba(236, 244, 240, 0.19);
-  --seg-thumb-bg: #1E2823;
+  --bg-app: #040B07;
+  --bg-elevated: #0A1810;
+  --bg-subtle: #0F2217;
+  --bg-inset: #0C1A12;
+  --bg-hover: #152D20;
+  --bg-active: #1C3929;
+  --border: rgba(236, 244, 240, 0.12);
+  --border-strong: rgba(236, 244, 240, 0.22);
+  --seg-thumb-bg: #173022;
 
   --fg-primary: #EEF3F0;
   --fg-secondary: #98A9A1;
   --fg-muted: #6C7E76;
 
-  --primary-bg: #A83232;
-  --primary-hover: #BE3B3B;
+  --primary-bg: #1B5C45;
+  --primary-hover: #144735;
   --primary-fg: #FFFFFF;
   --accent: #52AD8E;
   --accent-soft: rgba(46, 125, 98, 0.18);
@@ -164,12 +166,14 @@
 
   --festive-accent: #C74B4B;
   --festive-gold: #CFA85C;
-  --festive-gold-soft: rgba(207, 168, 92, 0.15);
+  --festive-gold-soft: rgba(207, 168, 92, 0.16);
   --festive-snow: rgba(241, 245, 249, 0.40);
+  --art-snow: #ffffff;
+  --art-snow-edge: none;
 
-  --log-bg: #080B0A;
-  --log-header-bg: #0D110F;
-  --log-border: rgba(236, 244, 240, 0.10);
+  --log-bg: #060F0A;
+  --log-header-bg: #0A1810;
+  --log-border: rgba(236, 244, 240, 0.11);
   --log-fg: #DCE5E0;
   --log-muted: #6C7E76;
 }

@@ -182,3 +182,71 @@ def test_dashboard_action_links_keep_navigation_and_download_semantics(client):
     assert tag == "a"
     assert "action-link" in attrs["class"].split()
     assert "download" in attrs
+
+
+def test_dashboard_nordic_winter_mode_shell_and_snow_controller(client):
+    html_response = client.get("/")
+    assert html_response.status_code == 200
+    html = html_response.text
+    markup = DashboardMarkup()
+    markup.feed(html)
+
+    tag, attrs = markup.ids["seasonToggle"]
+    assert tag == "button"
+    assert attrs["type"] == "button"
+    assert attrs["aria-pressed"] == "false"
+    assert "icon-button" in attrs["class"].split()
+    assert html.index('id="seasonToggle"') < html.index('id="themeToggle"')
+
+    symbol_tag, _ = markup.ids["icon-snowflake"]
+    assert symbol_tag == "symbol"
+    assert '<symbol id="icon-snowflake"' in html
+    for art_id in (
+        "art-festive-tree",
+        "art-festive-bell",
+        "art-festive-stocking",
+        "art-festive-hat",
+        "art-festive-baubles",
+        "art-festive-holly",
+        "art-festive-flake",
+        "art-text-merry-christmas",
+        "art-text-happy-holidays",
+        "art-text-winter-season",
+        "art-text-best-wishes",
+        "art-text-merry-stacked",
+        "art-banner-holidays",
+        "art-tag-frame",
+    ):
+        art_tag, _ = markup.ids[art_id]
+        assert art_tag == "symbol", art_id
+        assert f'<symbol id="{art_id}"' in html, art_id
+    for marker in (
+        "festive-art",
+        "festive-login-stage",
+        "festive-banner-decor",
+        "sidebar-festive-card",
+        'name="color-scheme"',
+        "--art-snow",
+        "ogk-season",
+        "seasonPreference",
+        "[data-season=christmas]",
+        "[data-theme=dark][data-season=christmas]",
+    ):
+        assert marker in html, marker
+    assert "backdrop-filter" not in html
+
+    js_response = client.get("/dashboard.js")
+    assert js_response.status_code == 200
+    js = js_response.text
+    for expected in (
+        "festiveSnowCanvas",
+        "--festive-gold",
+        "drawStar4",
+        "prefers-reduced-motion",
+        "visibilitychange",
+        "requestAnimationFrame",
+        "cancelAnimationFrame",
+    ):
+        assert expected in js, expected
+    for emoji in ("🎄", "❄️", "🎅", "🎁", "⛄"):
+        assert emoji not in html and emoji not in js

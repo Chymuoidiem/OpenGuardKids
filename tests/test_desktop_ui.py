@@ -94,6 +94,8 @@ def test_forbidden_css_html_js_guardrails() -> None:
         "--festive-accent:",
         "--festive-gold:",
         "--festive-snow:",
+        "--art-snow:",
+        "--art-snow-edge:",
     ]:
         assert expected in tokens, f"Missing token/rule in tokens.css: {expected}"
 
@@ -104,6 +106,37 @@ def test_forbidden_css_html_js_guardrails() -> None:
     assert 'id="season-switch"' in html
     assert "ogk-season" in html
     assert "dataset.season" in html
+    for art_id in [
+        "art-festive-tree",
+        "art-festive-bell",
+        "art-festive-stocking",
+        "art-festive-hat",
+        "art-festive-baubles",
+        "art-festive-holly",
+        "art-festive-flake",
+        "art-text-merry-christmas",
+        "art-text-happy-holidays",
+        "art-text-winter-season",
+        "art-text-best-wishes",
+        "art-text-merry-stacked",
+        "art-banner-holidays",
+        "art-tag-frame",
+    ]:
+        assert f'id="{art_id}"' in html, f"Missing festive symbol {art_id} in ui/index.html"
+    for art_ref in [
+        'href="#art-festive-holly"',
+        'href="#art-festive-hat"',
+        'href="#art-festive-baubles"',
+        'href="#art-text-merry-christmas"',
+        'href="#art-text-merry-stacked"',
+        'href="#art-text-winter-season"',
+    ]:
+        assert art_ref in html, f"Missing festive symbol usage {art_ref} in ui/index.html"
+    assert ".festive-art" in styles
+    assert ".festive-topbar-greeting" in styles
+    assert ".desktop-sidebar-festive" in styles
+    assert ".festive-log-art" in styles
+    assert "forced-colors" in styles
 
     for expected_js in [
         "MAX_LOG_NODES = 500",
@@ -123,6 +156,7 @@ def test_forbidden_css_html_js_guardrails() -> None:
 
     for expected_festive in [
         "createFestiveSnowController",
+        "--festive-gold",
         "prefers-reduced-motion",
         "visibilitychange",
         "requestAnimationFrame",

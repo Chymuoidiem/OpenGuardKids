@@ -298,7 +298,9 @@ function applyThemeVisual(theme, animate = false) {
   }
 
   if (typeof document.startViewTransition === "function") {
-    document.startViewTransition(applyDOM);
+    const vt = document.startViewTransition(applyDOM);
+    if (vt && vt.ready && vt.ready.catch) vt.ready.catch(() => {});
+    if (vt && vt.finished && vt.finished.catch) vt.finished.catch(() => {});
   } else {
     document.documentElement.classList.add("is-theme-transitioning");
     applyDOM();
@@ -334,7 +336,9 @@ function applySeasonVisual(season, animate = false) {
   }
 
   if (typeof document.startViewTransition === "function") {
-    document.startViewTransition(applyDOM);
+    const vt = document.startViewTransition(applyDOM);
+    if (vt && vt.ready && vt.ready.catch) vt.ready.catch(() => {});
+    if (vt && vt.finished && vt.finished.catch) vt.finished.catch(() => {});
   } else {
     document.documentElement.classList.add("is-theme-transitioning");
     applyDOM();
