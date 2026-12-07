@@ -282,8 +282,13 @@ pub fn cli_patch_proactor_winerror_10054(py: Python<'_>) -> PyResult<()> {
             payload: payload.into_any().unbind(),
         },
     )?;
+    // Wrap in a real Python function so it acts as a bound-method descriptor on
+    // `_ProactorBasePipeTransport` and supports writable metadata for `functools.wraps`.
+    let ns = PyDict::new(py);
+    ns.set_item("_ogk_cmd", cmd)?;
+    let py_fn = py.eval(c"lambda *a, **kw: _ogk_cmd(*a, **kw)", Some(&ns), None)?;
     let functools = py.import("functools")?;
-    let wrapped = functools.getattr("wraps")?.call1((orig,))?.call1((cmd,))?;
+    let wrapped = functools.getattr("wraps")?.call1((orig,))?.call1((py_fn,))?;
     transport_cls.setattr("_call_connection_lost", wrapped)?;
     Ok(())
 }

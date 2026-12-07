@@ -257,3 +257,38 @@ def test_bridge_modules_delegate_to_rust() -> None:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 src = ast.get_source_segment((ROOT / rel).read_text(encoding="utf-8"), node) or ""
                 assert "_ogk_rust." in src, f"{rel}:{node.name} must delegate to _ogk_rust"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows asyncio proactor patch")
+def test_serve_quiet_proactor_patch_binds_and_suppresses_10054(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio.proactor_events as pe
+    import serve_quiet
+
+    orig = pe._ProactorBasePipeTransport._call_connection_lost
+    monkeypatch.setattr(pe._ProactorBasePipeTransport, "_call_connection_lost", orig)
+
+    called_with = []
+
+    def fake_orig(self, exc):
+        called_with.append((self, exc))
+        err = ConnectionResetError("reset")
+        err.winerror = 10054
+        raise err
+
+    monkeypatch.setattr(pe._ProactorBasePipeTransport, "_call_connection_lost", fake_orig)
+    serve_quiet.patch_proactor_winerror_10054()
+
+    class DummySock:
+        def __init__(self):
+            self.closed = False
+
+        def close(self):
+            self.closed = True
+
+    dummy = pe._ProactorBasePipeTransport.__new__(pe._ProactorBasePipeTransport)
+    sock = DummySock()
+    dummy._sock = sock
+    dummy._server = None
+    dummy._call_connection_lost(None)
+    assert len(called_with) == 1 and called_with[0][0] is dummy
+    assert sock.closed is True and dummy._sock is None
