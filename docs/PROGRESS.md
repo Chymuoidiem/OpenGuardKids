@@ -514,3 +514,34 @@ Tinh chỉnh ô Tổng quan sang nền trắng xám ở chế độ sáng và x�
   - Chuyển kiểm tra mạng LAN (`GetAdaptersAddresses`) và trạng thái Windows Service (`OpenSCManagerW`/`QueryServiceStatus`) vào Rust thuần (bỏ 2 tiến trình con Python + PowerShell khi mở app), cộng thêm `win.events.loaded`, `storage_path` (`.ogk-webview-cache`) và fast-path `.venv` trong `run_app.bat`.
   - Đo thực tế: `BridgeAPI.__init__` **`2,709.1 ms → 6.3 ms`**, `get_initial_state` **`928.8 ms → 1.0 ms`**, tổng mở UI từ **`7,046.1 ms → 2,527.4 ms` (cold) / `1,767.4 ms` (warm)** (`shown` sau `~653.7 ms`).
   - Kiểm chứng lại sau tối ưu: **8/8 `cargo test`**, **27/27** (`tests/test_desktop_ui.py` + `tests/test_child_installer.py`), và Edge WebView2 xác nhận Tier 1 hiển thị đúng `Dịch vụ Windows` / `Gói Máy Con`.
+
+## Tối ưu hóa hiệu năng tối đa bằng Rust thuần không giữ GIL (`D72`, 2026-12-07)
+
+- **Kiến trúc & hạng mục hoàn thành (Phase 0–4, tương thích 100% `--offline`):**
+  - **Phase 0 (Nền tảng):** Bật `[profile.release]` (`opt-level = 3`, `lto = "thin"`, `codegen-units = 1`, `strip = "symbols"`) trong [`rust/Cargo.toml`](../rust/Cargo.toml); tạo [`sqlite_native.rs`](../rust/src/sqlite_native.rs) gọi động `sqlite3.dll` (3.50.4) kèm `NativeDbPool` / `DisposeWrapper` / WAL / `synchronous=NORMAL` / `secure_delete=ON` / `cache_size=-16384`; mở rộng [`json_jcs.rs`](../rust/src/json_jcs.rs) (`JsonVal` AST + pretty JSON) và tối ưu AES-GCM Windows CNG trong [`security.rs`](../rust/src/security.rs) (`py.detach()`).
+  - **Phase 1 (DNS & mạng Agent):** Tạo [`dns_wire.rs`](../rust/src/dns_wire.rs) triển khai đầy đủ RFC 1035/EDNS0, `NativeResolver` (cache LRU/TTL, UDP/TCP fallback) và `NativeDnsListeners` (OS threads) thuần Rust không qua `dnspython`/`socketserver`, gắn với [`agent_net.rs`](../rust/src/agent_net.rs), [`agent/dns_proxy.py`](../agent/dns_proxy.py) và `NativeDomainFilter` trong [`agent_core.rs`](../rust/src/agent_core.rs).
+  - **Phase 2 (Win32, IPC, băm tệp, SQLite Agent):** Chuyển `Identity`, Named Pipe IPC và DPAPI trong [`agent_win32.rs`](../rust/src/agent_win32.rs) / [`agent_core.rs`](../rust/src/agent_core.rs) sang `windows-sys` trong `py.detach()`, cache `(pid, created_ft)` + `CreateFileW(FILE_READ_ATTRIBUTES)` tránh kích hoạt Defender AV scan, thêm index `ix_queued_ts` cho `NativeStore` và bỏ `copy.deepcopy(pol)` lặp trong [`agent_engine.rs`](../rust/src/agent_engine.rs).
+  - **Phase 3 (Server SQLite không giữ GIL & xóa `sa.rs`):** Tạo [`server_db.rs`](../rust/src/server_db.rs) xử lý 40+ tuyến đường nóng (auth/rate-limit, quota, live reports/CSV, resources, devices, agent control) trực tiếp qua `NativeDbPool` bên trong `py.detach()`, nối `app.state.native_db` ở [`server/app/main.py`](../server/app/main.py) và [`async_coro.rs`](../rust/src/async_coro.rs), thay thế toàn bộ lệnh gọi `sa::*` còn lại bằng SQLAlchemy 2.0 `text()`/`from_statement()` và **xóa hoàn toàn `rust/src/sa.rs`**.
+  - **Phase 4 (Desktop UI Bridge & CLI Launchers):** Chuyển `ui_apply_dwm_titlebar` (`FindWindowW` + `DwmSetWindowAttribute`), đọc/ghi `.ogk-launcher-config.json`, thu thập snapshot (profile + SCM + SPKI), `fast_detect_lan_candidates_native`, và `ui_bridge_copy_text` trong [`ui_bridge_rs.rs`](../rust/src/ui_bridge_rs.rs) sang Rust không giữ GIL; loại bỏ `py.import("json")` và `time.sleep` lặp trong [`cli_launcher_app.rs`](../rust/src/cli_launcher_app.rs), [`cli_launchers.rs`](../rust/src/cli_launchers.rs) và [`cli_installer.rs`](../rust/src/cli_installer.rs).
+- **Chỉ số FFI/GIL (`rust/src/*.rs` — trước → sau):**
+  - `py.detach(`: `0` → **`138`**
+  - `sa::` (`rust/src/sa.rs`): `179` → **`0`** (đã xóa tệp)
+  - `py.import(`: `838` → **`609`** (`-229`, 0 trong vòng lặp nóng)
+  - `.getattr(`: `3,814` → **`2,857`** (`-957`)
+  - `.call_method*`: `2,698` → **`2,129`** (`-569`)
+- **Benchmark đo thực tế (trước → sau trên bản release `codegen-units = 1`, `_ogk_rust.pyd` = 9,009,152 bytes):**
+  - `DNSProxy.answer` (block): `p50=0.129 ms / p95=0.315 ms` → **`p50=0.0051 ms / p95=0.0068 ms`** (**25.3× p50 / 46.3× p95**)
+  - `DNSProxy.answer` (allow hit): `p50=0.128 ms / p95=0.283 ms` → **`p50=0.0056 ms / p95=0.0070 ms`** (**22.9× p50 / 40.4× p95**)
+  - `DomainFilter.decide`: `5.10 µs` → **`3.71 µs/call`**
+  - `hash_file` (1 MiB, warm cache): `3.471 ms` → **`0.0560 ms`** (**62×**)
+  - `Store.add_event`: `5.040 ms` → **`0.325 ms/ev`** (DPAPI thật, **15.5×**) / **`0.0336 ms/ev`** (mock protector, **150×**)
+  - `Identity.candidates`: `p50=160.49 ms / p95=220.71 ms` → **`cold=17.23 ms, warm p50=11.39 ms / p95=12.50 ms`** (**14.1× p50 / 17.7× p95**)
+  - `GET /api/v1/reports/{cid}/live`: `p50=8.72 ms / p95=31.40 ms` → **`p50=3.63 ms / p95=4.48 ms`** (**2.4× p50 / 7.0× p95**)
+  - `GET /api/v1/quota/{cid}`: `p50=6.95 ms / p95=12.26 ms` → **`p50=3.53 ms / p95=4.50 ms`** (**2.0× p50 / 2.7× p95**)
+  - `UI get_initial_state`: `p50=0.55 ms / p95=1.34 ms` (chạy 100% không giữ GIL trong lúc đọc đĩa/SCM/SPKI).
+  - Đa luồng Zero-GIL: `25` lượt quét Win32 song song trong `400 ms` + `406,285` vòng Python luồng chính với `max_gap = 0.32 ms`.
+- **Kết quả kiểm chứng đầy đủ:**
+  - `cargo test --manifest-path rust\Cargo.toml --no-default-features --offline`: **12/12 passed**, `0` cảnh báo biên dịch.
+  - `pytest` toàn bộ dự án: **234 passed, 0 failed, 0 skipped trong 110.74s** (**203 passed** non-F1 trong `83.84s` + **31 passed** `tests/test_f1.py` trong `26.90s`; giảm từ `419.77s` trước đó).
+  - Kiểm tra độc lập `python -I -S install_child_agent.py export-bundle`: thoát mã `0`, xuất đủ `55` tệp kèm `_ogk_rust.pyd` và `child-setup.json`.
+  - Giới hạn giữ nguyên: nghiệm thu Windows Guest VM thực tế (SCM, DNS mạng thật, khóa màn hình thật) vẫn ở trạng thái `NOT TESTED` trên máy host theo [WINDOWS_E2E_CHECKLIST](WINDOWS_E2E_CHECKLIST.md) và `AGENTS.md §6`.

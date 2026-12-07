@@ -2,18 +2,23 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyAny, PyDict, PyList, PySet};
+use pyo3::types::{PyAny, PyDict, PyList};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::json_jcs::{canonical_vec, extract_bytes_like};
-use crate::sa;
-use crate::security::{decrypt_aead, encrypt_aead, hmac_sha256_bytes, new_uuid_v4, sha256_hex};
-use crate::server_core::{current_revision, study_setting, TransactionCtx};
-use crate::server_http_auth::{
-    err_missing, http_active_device, http_audit, http_browser, http_engine, http_now,
-    http_owned_child, http_owned_device, http_rate, http_settings, live_publish,
+use crate::json_jcs::{canonical_vec, extract_bytes_like, JsonVal};
+use crate::security::{decrypt_aead, hmac_sha256_bytes, new_uuid_v4, sha256_hex};
+use crate::server_core::{current_revision, study_setting};
+use crate::server_db::{
+    compute_allowed_categories_json, make_api_error, native_quota_balances,
+    native_quota_cancel_pause, native_quota_claim_warning, native_quota_create_task,
+    native_quota_decide_task, native_quota_list_tasks, native_quota_offline_grant,
+    native_quota_online_lease, native_quota_outstanding, native_quota_pause,
+    native_quota_security_signal, native_quota_submit_task, native_quota_usage,
+    native_rep_live_snapshot, native_rep_read_report, native_rep_weekly_csv, sa_exec, sa_scalar,
+    sa_scalar_model, sa_scalars_model,
 };
-use crate::server_routes::{ac_authenticate, ac_child_context, dev_current_key, dev_key_bytes};
+use crate::server_http_auth::{err_missing, http_now};
+use crate::server_routes::{dev_current_key, dev_key_bytes};
 use crate::time_tz::{
     civil_from_days, days_from_civil, day_bounds, format_ymd, local_day, local_parts_for_ts,
     parse_ymd, weekday_from_days,
@@ -23,14 +28,7 @@ const ACTIVITY_AGE: i64 = 90 * 86400;
 const STUDY_POOL: &str = "study";
 
 fn api_error(py: Python<'_>, status: u16, code: &str, message: &str) -> PyErr {
-    if let Ok(m) = py.import("server.app.http") {
-        if let Ok(cls) = m.getattr("ApiError") {
-            if let Ok(inst) = cls.call1((status, code, message)) {
-                return PyErr::from_value(inst);
-            }
-        }
-    }
-    PyValueError::new_err(message.to_string())
+    make_api_error(py, status, code, message, None)
 }
 
 fn conflict_err(py: Python<'_>) -> PyErr {
@@ -115,70 +113,7 @@ pub fn quota_security_signal(
     body: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let auth_id = ac_authenticate(py, request, None)?;
-    http_rate(py, request, "agent-security", &auth_id, 20, 60)?;
-
-    let rec_cls = py.import("server.app.models")?.getattr("Receipt")?;
-    let op_str = body.getattr("operation_id")?.str()?.extract::<String>()?;
-    let code: String = body.getattr("code")?.extract()?;
-    let ts: i64 = body.getattr("ts")?.extract()?;
-    let dk = PyDict::new(py);
-    dk.set_item("mode", "json")?;
-    let dumped = body.call_method("model_dump", (), Some(&dk))?;
-    let hashed = sha256_hex(&canonical_vec(&dumped)?);
-
-    let mut tx = TransactionCtx::new(http_engine(request)?);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let db = db_obj.bind(py);
-        let pair = http_active_device(py, db, request)?;
-        let device = pair.bind(py).get_item(0)?;
-        let dev_id: String = device.getattr("id")?.extract()?;
-        let cid = device.getattr("child_id")?;
-        let key = sha256_hex(format!("security/{dev_id}/{op_str}").as_bytes());
-        let old = db.call_method1("get", (&rec_cls, &key))?;
-        if !old.is_none() && old.getattr("request_hash")?.extract::<String>()? != hashed {
-            return Err(conflict_err(py));
-        }
-        if old.is_none() {
-            let act = format!("agent.{code}");
-            let anew = PyDict::new(py);
-            anew.set_item("ts", ts)?;
-            http_audit(
-                py,
-                db,
-                request,
-                &device.getattr("id")?,
-                &act,
-                &device.getattr("id")?,
-                Some(&cid),
-                None,
-                Some(anew.as_any()),
-            )?;
-            let rkw = PyDict::new(py);
-            rkw.set_item("scope", &key)?;
-            rkw.set_item("request_hash", &hashed)?;
-            rkw.set_item("result_ref", &dev_id)?;
-            rkw.set_item("expires_at", http_now(request)? + 90 * 86400)?;
-            db.call_method1("add", (rec_cls.call((), Some(&rkw))?,))?;
-        }
-        let out = PyDict::new(py);
-        out.set_item("accepted", true)?;
-        Ok(out.unbind())
-    })();
-    let none = py.None().into_bound(py);
-    match res {
-        Ok(v) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            Ok(v)
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            Err(err)
-        }
-    }
+    native_quota_security_signal(py, body, request)
 }
 
 #[pyfunction]
@@ -298,25 +233,26 @@ pub fn quota_account(
         quota_entry(py, db, &r, &base_op, "base", stamp, amount, 0, 0)?;
 
         if pool == "common" {
-            let cmd_cls = py.import("server.app.agent_models")?.getattr("AgentCommand")?;
-            let select_fn = py.import("sqlalchemy")?.getattr("select")?;
             let tz: String = rev_payload.get_item("timezone")?.extract()?;
             let (start, end) = day_bounds(py, day, &tz)?;
-            let stmt = select_fn.call1((&cmd_cls,))?.call_method1(
-                "where",
-                (
-                    sa::eq(&cmd_cls.getattr("child_id")?, child_id)?,
-                    sa::eq(&cmd_cls.getattr("kind")?, "add_15_minutes")?,
-                    sa::eq(&cmd_cls.getattr("status")?, "applied")?,
-                    sa::ge(&cmd_cls.getattr("created_at")?, start)?,
-                    sa::lt(&cmd_cls.getattr("created_at")?, end)?,
-                ),
-            )?;
-            for cmd in db.call_method1("scalars", (stmt,))?.try_iter()? {
+            let cp = PyDict::new(py);
+            cp.set_item("cid", child_id)?;
+            cp.set_item("s", start)?;
+            cp.set_item("e", end)?;
+            for cmd in sa_exec(
+                py,
+                db,
+                "SELECT id FROM agent_commands \
+                 WHERE child_id = :cid AND kind = 'add_15_minutes' AND status = 'applied' \
+                   AND created_at >= :s AND created_at < :e",
+                &cp,
+            )?
+            .try_iter()?
+            {
                 let c = cmd?;
                 let cur_rew: i64 = r.getattr("reward_sec")?.extract()?;
                 r.setattr("reward_sec", cur_rew + 900)?;
-                let cid_s: String = c.getattr("id")?.extract()?;
+                let cid_s: String = c.get_item(0)?.extract()?;
                 quota_entry(
                     py,
                     db,
@@ -388,16 +324,16 @@ pub fn quota_reward(
     let row_obj = quota_account(py, db, child_id, day_obj.bind(py), "common", revision, stamp)?;
     let row = row_obj.bind(py);
 
-    let ql_cls = py.import("server.app.quota_models")?.getattr("QuotaLedger")?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
-    let stmt = select_fn.call1((ql_cls.getattr("id")?,))?.call_method1(
-        "where",
-        (
-            sa::eq(&ql_cls.getattr("operation")?, operation)?,
-            sa::eq(&ql_cls.getattr("pool")?, "common")?,
-        ),
-    )?;
-    if db.call_method1("scalar", (stmt,))?.is_none() {
+    let lp = PyDict::new(py);
+    lp.set_item("op", operation)?;
+    if sa_scalar(
+        py,
+        db,
+        "SELECT id FROM quota_ledger WHERE operation = :op AND pool = 'common'",
+        &lp,
+    )?
+    .is_none()
+    {
         let cur: i64 = row.getattr("reward_sec")?.extract()?;
         row.setattr("reward_sec", cur + seconds)?;
         quota_entry(py, db, row, operation, "reward", stamp, Some(seconds), 0, 0)?;
@@ -413,22 +349,21 @@ pub fn quota_notify(
     child_id: &str,
     stamp: i64,
 ) -> PyResult<()> {
-    let models = py.import("server.app.models")?;
-    let dev_cls = models.getattr("Device")?;
-    let ob_cls = models.getattr("Outbox")?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
-    let stmt = select_fn.call1((dev_cls.getattr("id")?,))?.call_method1(
-        "where",
-        (
-            sa::eq(&dev_cls.getattr("child_id")?, child_id)?,
-            sa::eq(&dev_cls.getattr("status")?, "active")?,
-        ),
-    )?;
-    for t in db.call_method1("scalars", (stmt,))?.try_iter()? {
+    let ob_cls = py.import("server.app.models")?.getattr("Outbox")?;
+    let dp = PyDict::new(py);
+    dp.set_item("cid", child_id)?;
+    for row in sa_exec(
+        py,
+        db,
+        "SELECT id FROM devices WHERE child_id = :cid AND status = 'active'",
+        &dp,
+    )?
+    .try_iter()?
+    {
         let okw = PyDict::new(py);
         okw.set_item("id", new_uuid_v4()?)?;
         okw.set_item("topic", "agent.command")?;
-        okw.set_item("target", t?)?;
+        okw.set_item("target", row?.get_item(0)?)?;
         okw.set_item("payload", PyDict::new(py))?;
         okw.set_item("created_at", stamp)?;
         db.call_method1("add", (ob_cls.call((), Some(&okw))?,))?;
@@ -470,9 +405,6 @@ pub fn quota_reserve(
     let qmodels = py.import("server.app.quota_models")?;
     let lease_cls = qmodels.getattr("QuotaLease")?;
     let alloc_cls = qmodels.getattr("LeaseAllocation")?;
-    let sa_mod = py.import("sqlalchemy")?;
-    let select_fn = sa_mod.getattr("select")?;
-    let func_mod = sa_mod.getattr("func")?;
 
     let dev_id: String = device.getattr("id")?.extract()?;
     let dev_cid: String = device.getattr("child_id")?.extract()?;
@@ -526,26 +458,18 @@ pub fn quota_reserve(
     let group_id: Option<String> = draft.getattr("group_id")?.extract()?;
     let pools = quota_lease_pools(&rev_payload, group_id.as_deref())?;
     if mode == "online" {
-        let u_stmt = select_fn
-            .call1((func_mod.call_method0("count")?,))?
-            .call_method1("select_from", (&lease_cls,))?
-            .call_method1(
-                "join",
-                (
-                    &alloc_cls,
-                    sa::eq(&alloc_cls.getattr("lease_id")?, lease_cls.getattr("id")?)?,
-                ),
-            )?
-            .call_method1(
-                "where",
-                (
-                    sa::eq(&lease_cls.getattr("device_id")?, &dev_id)?,
-                    sa::eq(&lease_cls.getattr("mode")?, "online")?,
-                    sa::eq(&lease_cls.getattr("state")?, "open")?,
-                    sa::eq(&alloc_cls.getattr("pool")?, pools[0].as_str())?,
-                ),
-            )?;
-        let unsettled: i64 = db.call_method1("scalar", (u_stmt,))?.extract()?;
+        let up = PyDict::new(py);
+        up.set_item("did", &dev_id)?;
+        up.set_item("pool", pools[0].as_str())?;
+        let unsettled: i64 = sa_scalar(
+            py,
+            db,
+            "SELECT COUNT(*) FROM quota_leases l \
+             JOIN lease_allocations a ON a.lease_id = l.id \
+             WHERE l.device_id = :did AND l.mode = 'online' AND l.state = 'open' AND a.pool = :pool",
+            &up,
+        )?
+        .extract()?;
         if unsettled >= 2 {
             return Err(api_error(
                 py,
@@ -586,24 +510,18 @@ pub fn quota_reserve(
     let key_id: String = sign_pair.get_item(0)?.extract()?;
     let key_any = sign_pair.get_item(1)?;
 
-    let dc_stmt = select_fn
-        .call1((func_mod.call_method1("sum", (alloc_cls.getattr("consumed")?,))?,))?
-        .call_method1(
-            "join",
-            (
-                &lease_cls,
-                sa::eq(&lease_cls.getattr("id")?, alloc_cls.getattr("lease_id")?)?,
-            ),
-        )?
-        .call_method1(
-            "where",
-            (
-                sa::eq(&lease_cls.getattr("device_id")?, &dev_id)?,
-                sa::eq(&lease_cls.getattr("day")?, &draft_day_iso)?,
-                sa::eq(&alloc_cls.getattr("pool")?, "common")?,
-            ),
-        )?;
-    let dc_opt: Option<i64> = db.call_method1("scalar", (dc_stmt,))?.extract()?;
+    let dcp = PyDict::new(py);
+    dcp.set_item("did", &dev_id)?;
+    dcp.set_item("day", &draft_day_iso)?;
+    let dc_opt: Option<i64> = sa_scalar(
+        py,
+        db,
+        "SELECT SUM(a.consumed) FROM lease_allocations a \
+         JOIN quota_leases l ON l.id = a.lease_id \
+         WHERE l.device_id = :did AND l.day = :day AND a.pool = 'common'",
+        &dcp,
+    )?
+    .extract()?;
     let device_consumed = dc_opt.unwrap_or(0);
 
     let remaining = PyDict::new(py);
@@ -686,9 +604,6 @@ pub fn quota_settle(
     let lr_cls = qmodels.getattr("LeaseReceipt")?;
     let alloc_cls = qmodels.getattr("LeaseAllocation")?;
     let qa_cls = qmodels.getattr("QuotaAccount")?;
-    let sa_mod = py.import("sqlalchemy")?;
-    let select_fn = sa_mod.getattr("select")?;
-    let func_mod = sa_mod.getattr("func")?;
 
     let lid_str = lease_id.str()?.extract::<String>()?;
     let lease = db.call_method1("get", (&lease_cls, &lid_str))?;
@@ -719,19 +634,26 @@ pub fn quota_settle(
         return Ok(out.unbind());
     }
 
-    let last_stmt = select_fn
-        .call1((func_mod.call_method1("max", (lr_cls.getattr("sequence")?,))?,))?
-        .call_method1("where", (sa::eq(&lr_cls.getattr("lease_id")?, &lid_str)?,))?;
-    let last_opt: Option<i64> = db.call_method1("scalar", (last_stmt,))?.extract()?;
+    let lp = PyDict::new(py);
+    lp.set_item("lid", &lid_str)?;
+    let last_opt: Option<i64> = sa_scalar(
+        py,
+        db,
+        "SELECT MAX(sequence) FROM lease_receipts WHERE lease_id = :lid",
+        &lp,
+    )?
+    .extract()?;
     let last = last_opt.unwrap_or(0);
 
-    let a_stmt = select_fn
-        .call1((&alloc_cls,))?
-        .call_method1("where", (sa::eq(&alloc_cls.getattr("lease_id")?, &lid_str)?,))?;
-    let allocations: Vec<Bound<'_, PyAny>> = db
-        .call_method1("scalars", (a_stmt,))?
-        .try_iter()?
-        .collect::<PyResult<_>>()?;
+    let allocations: Vec<Bound<'_, PyAny>> = sa_scalars_model(
+        py,
+        db,
+        &alloc_cls,
+        "SELECT * FROM lease_allocations WHERE lease_id = :lid",
+        &lp,
+    )?
+    .try_iter()?
+    .collect::<PyResult<_>>()?;
 
     let cumulative: i64 = body.getattr("cumulative")?.extract()?;
     let group_cum: Option<i64> = body.getattr("group_cumulative")?.extract()?;
@@ -830,27 +752,25 @@ pub fn quota_open_reservations(
     day_iso: &str,
     stamp: i64,
 ) -> PyResult<Py<PyList>> {
-    let lease_cls = py.import("server.app.quota_models")?.getattr("QuotaLease")?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
-    let stmt = select_fn.call1((&lease_cls,))?.call_method1(
-        "where",
-        (
-            sa::eq(&lease_cls.getattr("child_id")?, child_id)?,
-            sa::eq(&lease_cls.getattr("day")?, day_iso)?,
-            sa::eq(&lease_cls.getattr("state")?, "open")?,
-        ),
-    )?;
+    let p = PyDict::new(py);
+    p.set_item("cid", child_id)?;
+    p.set_item("day", day_iso)?;
     let out = PyList::empty(py);
-    for lease in db.call_method1("scalars", (stmt,))?.try_iter()? {
+    for lease in sa_exec(
+        py,
+        db,
+        "SELECT id, device_id, mode, expires_at FROM quota_leases \
+         WHERE child_id = :cid AND day = :day AND state = 'open'",
+        &p,
+    )?
+    .try_iter()?
+    {
         let l = lease?;
         let d = PyDict::new(py);
-        d.set_item("id", l.getattr("id")?)?;
-        d.set_item("device_id", l.getattr("device_id")?)?;
-        d.set_item("mode", l.getattr("mode")?)?;
-        d.set_item(
-            "expired_unsettled",
-            l.getattr("expires_at")?.extract::<i64>()? <= stamp,
-        )?;
+        d.set_item("id", l.get_item(0)?)?;
+        d.set_item("device_id", l.get_item(1)?)?;
+        d.set_item("mode", l.get_item(2)?)?;
+        d.set_item("expired_unsettled", l.get_item(3)?.extract::<i64>()? <= stamp)?;
         out.append(d)?;
     }
     Ok(out.unbind())
@@ -863,22 +783,17 @@ pub fn quota_pause_until(
     child_id: &str,
     stamp: i64,
 ) -> PyResult<i64> {
-    let pause_cls = py.import("server.app.quota_models")?.getattr("ParentPause")?;
-    let sa_mod = py.import("sqlalchemy")?;
-    let select_fn = sa_mod.getattr("select")?;
-    let func_mod = sa_mod.getattr("func")?;
-    let stmt = select_fn
-        .call1((func_mod.call_method1("max", (pause_cls.getattr("ends_at")?,))?,))?
-        .call_method1(
-            "where",
-            (
-                sa::eq(&pause_cls.getattr("child_id")?, child_id)?,
-                pause_cls.getattr("cancelled_at")?.call_method1("is_", (py.None(),))?,
-                sa::le(&pause_cls.getattr("starts_at")?, stamp)?,
-                sa::gt(&pause_cls.getattr("ends_at")?, stamp)?,
-            ),
-        )?;
-    let v: Option<i64> = db.call_method1("scalar", (stmt,))?.extract()?;
+    let p = PyDict::new(py);
+    p.set_item("cid", child_id)?;
+    p.set_item("ts", stamp)?;
+    let v: Option<i64> = sa_scalar(
+        py,
+        db,
+        "SELECT MAX(ends_at) FROM parental_pauses \
+         WHERE child_id = :cid AND cancelled_at IS NULL AND starts_at <= :ts AND ends_at > :ts",
+        &p,
+    )?
+    .extract()?;
     Ok(v.unwrap_or(0))
 }
 
@@ -920,35 +835,7 @@ pub fn quota_online_lease(
     body: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyAny>> {
-    let auth_id = ac_authenticate(py, request, None)?;
-    http_rate(py, request, "quota-lease", &auth_id, 30, 60)?;
-    let quota_mod = py.import("server.app.quota")?;
-    let mut tx = TransactionCtx::new(http_engine(request)?);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<(Py<PyAny>, Py<PyAny>)> {
-        let db = db_obj.bind(py);
-        let pair = http_active_device(py, db, request)?;
-        let device = pair.bind(py).get_item(0)?;
-        let cid = device.getattr("child_id")?;
-        let sign = quota_mod.getattr("signer")?.call1((db, request, &device))?;
-        let env = quota_reserve(py, db, &device, body, "online", http_now(request)?, &sign)?;
-        Ok((cid.unbind(), env))
-    })();
-    let none = py.None().into_bound(py);
-    let (cid, result) = match res {
-        Ok(p) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            p
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            return Err(err);
-        }
-    };
-    live_publish(request, Some(cid.bind(py)))?;
-    Ok(result)
+    native_quota_online_lease(py, body, request)
 }
 
 #[pyfunction]
@@ -957,117 +844,12 @@ pub fn quota_offline_grant(
     body: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyAny>> {
-    let roles = PySet::new(py, ["parent"])?;
-    let quota_mod = py.import("server.app.quota")?;
-    let body_did = body.getattr("device_id")?;
-    let op_str = body.getattr("operation_id")?.str()?.extract::<String>()?;
-
-    let mut tx = TransactionCtx::new(http_engine(request)?);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<(String, Py<PyAny>)> {
-        let db = db_obj.bind(py);
-        let actor_obj = http_browser(py, db, request, Some(&roles), true, true)?;
-        let actor = actor_obj.bind(py);
-        let dev_obj = http_owned_device(py, db, actor, &body_did)?;
-        let device = dev_obj.bind(py);
-        if device.getattr("status")?.extract::<String>()? != "active" {
-            return Err(err_missing(py));
-        }
-        let cid: String = device.getattr("child_id")?.extract()?;
-        let sign = quota_mod.getattr("signer")?.call1((db, request, device))?;
-        let ts = http_now(request)?;
-        let env = quota_reserve(py, db, device, body, "offline", ts, &sign)?;
-        let uid = actor.getattr("user")?.getattr("id")?;
-        http_audit(
-            py,
-            db,
-            request,
-            &uid,
-            "quota.offline_reserved",
-            &op_str.into_pyobject(py)?.as_any(),
-            Some(&cid.clone().into_pyobject(py)?.as_any()),
-            None,
-            None,
-        )?;
-        quota_notify(py, db, &cid, http_now(request)?)?;
-        Ok((cid, env))
-    })();
-    let none = py.None().into_bound(py);
-    let (cid, result) = match res {
-        Ok(p) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            p
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            return Err(err);
-        }
-    };
-    live_publish(request, Some(cid.into_pyobject(py)?.as_any()))?;
-    Ok(result)
+    native_quota_offline_grant(py, body, request)
 }
 
 #[pyfunction]
 pub fn quota_outstanding(py: Python<'_>, request: &Bound<'_, PyAny>) -> PyResult<Py<PyDict>> {
-    let qmodels = py.import("server.app.quota_models")?;
-    let lease_cls = qmodels.getattr("QuotaLease")?;
-    let alloc_cls = qmodels.getattr("LeaseAllocation")?;
-    let lr_cls = qmodels.getattr("LeaseReceipt")?;
-    let sa_mod = py.import("sqlalchemy")?;
-    let select_fn = sa_mod.getattr("select")?;
-    let func_mod = sa_mod.getattr("func")?;
-
-    let mut tx = TransactionCtx::new(http_engine(request)?);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let db = db_obj.bind(py);
-        let pair = http_active_device(py, db, request)?;
-        let device = pair.bind(py).get_item(0)?;
-        let stmt = select_fn.call1((&lease_cls,))?.call_method1(
-            "where",
-            (
-                sa::eq(&lease_cls.getattr("device_id")?, device.getattr("id")?)?,
-                sa::eq(&lease_cls.getattr("epoch")?, device.getattr("credential_epoch")?)?,
-                sa::eq(&lease_cls.getattr("state")?, "open")?,
-            ),
-        )?;
-        let items = PyList::empty(py);
-        for row_any in db.call_method1("scalars", (stmt,))?.try_iter()? {
-            let row = row_any?;
-            let rid = row.getattr("id")?;
-            let c_stmt = select_fn
-                .call1((func_mod.call_method1("max", (alloc_cls.getattr("consumed")?,))?,))?
-                .call_method1("where", (sa::eq(&alloc_cls.getattr("lease_id")?, &rid)?,))?;
-            let s_stmt = select_fn
-                .call1((func_mod.call_method1("max", (lr_cls.getattr("sequence")?,))?,))?
-                .call_method1("where", (sa::eq(&lr_cls.getattr("lease_id")?, &rid)?,))?;
-            let cons = db.call_method1("scalar", (c_stmt,))?;
-            let seq_opt: Option<i64> = db.call_method1("scalar", (s_stmt,))?.extract()?;
-            let d = PyDict::new(py);
-            d.set_item("envelope", row.getattr("envelope")?)?;
-            d.set_item("consumed", cons)?;
-            d.set_item("sequence", seq_opt.unwrap_or(0))?;
-            items.append(d)?;
-        }
-        let out = PyDict::new(py);
-        out.set_item("items", items)?;
-        Ok(out.unbind())
-    })();
-    let none = py.None().into_bound(py);
-    match res {
-        Ok(v) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            Ok(v)
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            Err(err)
-        }
-    }
+    native_quota_outstanding(py, request)
 }
 
 #[pyfunction]
@@ -1077,33 +859,7 @@ pub fn quota_usage(
     body: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let auth_id = ac_authenticate(py, request, None)?;
-    http_rate(py, request, "quota-usage", &auth_id, 90, 60)?;
-    let mut tx = TransactionCtx::new(http_engine(request)?);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<(Py<PyAny>, Py<PyDict>)> {
-        let db = db_obj.bind(py);
-        let pair = http_active_device(py, db, request)?;
-        let device = pair.bind(py).get_item(0)?;
-        let cid = device.getattr("child_id")?;
-        let r = quota_settle(py, db, &device, lease_id, body, http_now(request)?)?;
-        Ok((cid.unbind(), r))
-    })();
-    let none = py.None().into_bound(py);
-    let (cid, result) = match res {
-        Ok(p) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            p
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            return Err(err);
-        }
-    };
-    live_publish(request, Some(cid.bind(py)))?;
-    Ok(result)
+    native_quota_usage(py, lease_id, body, request)
 }
 
 #[pyfunction]
@@ -1121,7 +877,7 @@ pub fn quota_close(
             "Phải niêm phong lease trước khi hoàn phần chưa dùng.",
         ));
     }
-    quota_usage(py, lease_id, body, request)
+    native_quota_usage(py, lease_id, body, request)
 }
 
 #[pyfunction]
@@ -1132,88 +888,7 @@ pub fn quota_balances(
     request: &Bound<'_, PyAny>,
     day: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Py<PyDict>> {
-    let models = py.import("server.app.models")?;
-    let pol_cls = models.getattr("Policy")?;
-    let pv_cls = models.getattr("PolicyVersion")?;
-
-    let mut tx = TransactionCtx::new(http_engine(request)?);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let db = db_obj.bind(py);
-        let child_obj = ac_child_context(py, db, request, child_id)?;
-        let cid: String = child_obj.bind(py).getattr("id")?.extract()?;
-        let rev_obj = current_revision(py, db, &pol_cls, &pv_cls, &cid)?;
-        let revision = rev_obj.bind(py);
-        let rev_payload = revision.getattr("payload")?;
-        let stamp = http_now(request)?;
-        let today_obj = local_day(py, stamp.into_pyobject(py)?.as_any(), &rev_payload)?;
-        let (ty, tm, td, _) = extract_ymd(today_obj.bind(py))?;
-        let today_days = days_from_civil(ty, tm, td);
-
-        let (chosen_obj, chosen_iso, chosen_days) = match day {
-            Some(d) if !d.is_none() => {
-                let (cy, cm, cd, c_iso) = extract_ymd(d)?;
-                (d.clone().unbind(), c_iso, days_from_civil(cy, cm, cd))
-            }
-            _ => {
-                let (_, _, _, t_iso) = extract_ymd(today_obj.bind(py))?;
-                (today_obj, t_iso, today_days)
-            }
-        };
-        if chosen_days < today_days - 7 || chosen_days > today_days + 2 {
-            return Err(api_error(
-                py,
-                422,
-                "quota_day",
-                "Ngày nằm ngoài phạm vi ngân sách.",
-            ));
-        }
-
-        let mut pools = vec!["common".to_string()];
-        for gb in rev_payload.get_item("group_budgets")?.try_iter()? {
-            let gid: String = gb?.get_item("group_id")?.extract()?;
-            let lp = quota_lease_pools(&rev_payload, Some(gid.as_str()))?;
-            if let Some(last) = lp.last() {
-                pools.push(last.clone());
-            }
-        }
-        let pools_dict = PyDict::new(py);
-        for pool in pools {
-            let row_obj = quota_account(py, db, &cid, chosen_obj.bind(py), &pool, revision, stamp)?;
-            let row = row_obj.bind(py);
-            let ser = quota_serialize_pool(
-                py,
-                row.getattr("base_sec")?.extract()?,
-                row.getattr("reward_sec")?.extract()?,
-                row.getattr("consumed_sec")?.extract()?,
-                row.getattr("reserved_sec")?.extract()?,
-            )?;
-            pools_dict.set_item(pool, ser)?;
-        }
-
-        let out = PyDict::new(py);
-        out.set_item("day", &chosen_iso)?;
-        out.set_item("pause_until", quota_pause_until(py, db, &cid, stamp)?)?;
-        out.set_item("pools", pools_dict)?;
-        out.set_item(
-            "reservations",
-            quota_open_reservations(py, db, &cid, &chosen_iso, stamp)?,
-        )?;
-        Ok(out.unbind())
-    })();
-    let none = py.None().into_bound(py);
-    match res {
-        Ok(v) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            Ok(v)
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            Err(err)
-        }
-    }
+    native_quota_balances(py, child_id, request, day)
 }
 
 #[pyfunction]
@@ -1223,64 +898,7 @@ pub fn quota_pause(
     body: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let roles = PySet::new(py, ["parent"])?;
-    let pause_cls = py.import("server.app.quota_models")?.getattr("ParentPause")?;
-    let op_str = body.getattr("operation_id")?.str()?.extract::<String>()?;
-
-    let mut tx = TransactionCtx::new(http_engine(request)?);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let db = db_obj.bind(py);
-        let actor_obj = http_browser(py, db, request, Some(&roles), true, true)?;
-        let actor = actor_obj.bind(py);
-        let child_obj = http_owned_child(py, db, actor, child_id)?;
-        let cid: String = child_obj.bind(py).getattr("id")?.extract()?;
-        let mut row = db.call_method1("get", (&pause_cls, &op_str))?;
-        if !row.is_none() && row.getattr("child_id")?.extract::<String>()? != cid {
-            return Err(conflict_err(py));
-        }
-        if row.is_none() {
-            let stamp = http_now(request)?;
-            let pkw = PyDict::new(py);
-            pkw.set_item("id", &op_str)?;
-            pkw.set_item("child_id", &cid)?;
-            pkw.set_item("starts_at", stamp)?;
-            pkw.set_item("ends_at", stamp + 7200)?;
-            row = pause_cls.call((), Some(&pkw))?;
-            db.call_method1("add", (&row,))?;
-            http_audit(
-                py,
-                db,
-                request,
-                &actor.getattr("user")?.getattr("id")?,
-                "quota.pause",
-                &row.getattr("id")?,
-                Some(&cid.clone().into_pyobject(py)?.as_any()),
-                None,
-                None,
-            )?;
-            quota_notify(py, db, &cid, stamp)?;
-        }
-        let d = PyDict::new(py);
-        d.set_item("id", row.getattr("id")?)?;
-        d.set_item("ends_at", row.getattr("ends_at")?)?;
-        d.set_item("cancelled", !row.getattr("cancelled_at")?.is_none())?;
-        Ok(d.unbind())
-    })();
-    let none = py.None().into_bound(py);
-    match res {
-        Ok(v) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            live_publish(request, Some(child_id))?;
-            Ok(v)
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            Err(err)
-        }
-    }
+    native_quota_pause(py, child_id, body, request)
 }
 
 #[pyfunction]
@@ -1289,60 +907,7 @@ pub fn quota_cancel_pause(
     child_id: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let roles = PySet::new(py, ["parent"])?;
-    let pause_cls = py.import("server.app.quota_models")?.getattr("ParentPause")?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
-
-    let mut tx = TransactionCtx::new(http_engine(request)?);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<()> {
-        let db = db_obj.bind(py);
-        let actor_obj = http_browser(py, db, request, Some(&roles), true, true)?;
-        let actor = actor_obj.bind(py);
-        let child_obj = http_owned_child(py, db, actor, child_id)?;
-        let cid: String = child_obj.bind(py).getattr("id")?.extract()?;
-        let stmt = select_fn.call1((&pause_cls,))?.call_method1(
-            "where",
-            (
-                sa::eq(&pause_cls.getattr("child_id")?, &cid)?,
-                pause_cls.getattr("cancelled_at")?.call_method1("is_", (py.None(),))?,
-            ),
-        )?;
-        let stamp = http_now(request)?;
-        for r in db.call_method1("scalars", (stmt,))?.try_iter()? {
-            r?.setattr("cancelled_at", stamp)?;
-        }
-        let cid_py = cid.clone().into_pyobject(py)?;
-        http_audit(
-            py,
-            db,
-            request,
-            &actor.getattr("user")?.getattr("id")?,
-            "quota.pause_cancelled",
-            &cid_py.as_any(),
-            Some(&cid_py.as_any()),
-            None,
-            None,
-        )?;
-        quota_notify(py, db, &cid, stamp)?;
-        Ok(())
-    })();
-    let none = py.None().into_bound(py);
-    match res {
-        Ok(()) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            live_publish(request, Some(child_id))?;
-            let out = PyDict::new(py);
-            out.set_item("ends_at", 0i64)?;
-            Ok(out.unbind())
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            Err(err)
-        }
-    }
+    native_quota_cancel_pause(py, child_id, request)
 }
 
 #[pyfunction]
@@ -1352,83 +917,7 @@ pub fn quota_create_task(
     body: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let roles = PySet::new(py, ["parent"])?;
-    let task_cls = py.import("server.app.quota_models")?.getattr("ParentTask")?;
-    let op_str = body.getattr("operation_id")?.str()?.extract::<String>()?;
-    let dk = PyDict::new(py);
-    dk.set_item("mode", "json")?;
-    let hashed = sha256_hex(&canonical_vec(&body.call_method("model_dump", (), Some(&dk))?)?);
-
-    let mut tx = TransactionCtx::new(http_engine(request)?);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let db = db_obj.bind(py);
-        let actor_obj = http_browser(py, db, request, Some(&roles), true, true)?;
-        let actor = actor_obj.bind(py);
-        let child_obj = http_owned_child(py, db, actor, child_id)?;
-        let cid: String = child_obj.bind(py).getattr("id")?.extract()?;
-        let mut row = db.call_method1("get", (&task_cls, &op_str))?;
-        if !row.is_none()
-            && (row.getattr("child_id")?.extract::<String>()? != cid
-                || row.getattr("request_hash")?.extract::<String>()? != hashed)
-        {
-            return Err(conflict_err(py));
-        }
-        let mkey = http_settings(request)?.bind(py).getattr("master_key")?;
-        if row.is_none() {
-            let ts = http_now(request)?;
-            let deadline: i64 = body.getattr("deadline")?.extract()?;
-            if deadline <= ts {
-                return Err(api_error(
-                    py,
-                    422,
-                    "deadline",
-                    "Hạn nhiệm vụ phải ở tương lai.",
-                ));
-            }
-            let desc: String = body.getattr("description")?.extract()?;
-            let key_b = extract_bytes_like(&mkey)?;
-            let aad = format!("task/{op_str}");
-            let cipher = encrypt_aead(py, &key_b, aad.as_bytes(), desc.as_bytes())?;
-
-            let ex_kw = PyDict::new(py);
-            ex_kw.set_item("exclude", PySet::new(py, ["operation_id", "description"])?)?;
-            let extra = body.call_method("model_dump", (), Some(&ex_kw))?;
-            let tkw = extra.cast::<PyDict>()?.copy()?;
-            tkw.set_item("id", &op_str)?;
-            tkw.set_item("child_id", &cid)?;
-            tkw.set_item("state", "open")?;
-            tkw.set_item("request_hash", &hashed)?;
-            tkw.set_item("description_cipher", pyo3::types::PyBytes::new(py, &cipher))?;
-            row = task_cls.call((), Some(&tkw))?;
-            db.call_method1("add", (&row,))?;
-            http_audit(
-                py,
-                db,
-                request,
-                &actor.getattr("user")?.getattr("id")?,
-                "quota.task_created",
-                &row.getattr("id")?,
-                Some(&cid.clone().into_pyobject(py)?.as_any()),
-                None,
-                None,
-            )?;
-        }
-        quota_task_view(py, &row, http_now(request)?, &mkey)
-    })();
-    let none = py.None().into_bound(py);
-    match res {
-        Ok(v) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            Ok(v)
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            Err(err)
-        }
-    }
+    native_quota_create_task(py, child_id, body, request)
 }
 
 #[pyfunction]
@@ -1437,43 +926,7 @@ pub fn quota_list_tasks(
     child_id: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let task_cls = py.import("server.app.quota_models")?.getattr("ParentTask")?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
-
-    let mut tx = TransactionCtx::new(http_engine(request)?);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let db = db_obj.bind(py);
-        let child_obj = ac_child_context(py, db, request, child_id)?;
-        let cid = child_obj.bind(py).getattr("id")?;
-        let stmt = select_fn
-            .call1((&task_cls,))?
-            .call_method1("where", (sa::eq(&task_cls.getattr("child_id")?, cid)?,))?
-            .call_method1("order_by", (task_cls.getattr("deadline")?.call_method0("desc")?,))?
-            .call_method1("limit", (100i64,))?;
-        let mkey = http_settings(request)?.bind(py).getattr("master_key")?;
-        let stamp = http_now(request)?;
-        let items = PyList::empty(py);
-        for row in db.call_method1("scalars", (stmt,))?.try_iter()? {
-            items.append(quota_task_view(py, &row?, stamp, &mkey)?)?;
-        }
-        let out = PyDict::new(py);
-        out.set_item("items", items)?;
-        Ok(out.unbind())
-    })();
-    let none = py.None().into_bound(py);
-    match res {
-        Ok(v) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            Ok(v)
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            Err(err)
-        }
-    }
+    native_quota_list_tasks(py, child_id, request)
 }
 
 #[pyfunction]
@@ -1482,43 +935,7 @@ pub fn quota_submit_task(
     task_id: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let task_cls = py.import("server.app.quota_models")?.getattr("ParentTask")?;
-    let tid_str = task_id.str()?.extract::<String>()?;
-
-    let mut tx = TransactionCtx::new(http_engine(request)?);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let db = db_obj.bind(py);
-        let pair = http_active_device(py, db, request)?;
-        let device = pair.bind(py).get_item(0)?;
-        let row = db.call_method1("get", (&task_cls, &tid_str))?;
-        let dev_cid: String = device.getattr("child_id")?.extract()?;
-        if row.is_none() || row.getattr("child_id")?.extract::<String>()? != dev_cid {
-            return Err(err_missing(py));
-        }
-        let stamp = http_now(request)?;
-        let dl: i64 = row.getattr("deadline")?.extract()?;
-        let st: String = row.getattr("state")?.extract()?;
-        if dl <= stamp || (st != "open" && st != "submitted") {
-            return Err(conflict_err(py));
-        }
-        row.setattr("state", "submitted")?;
-        let mkey = http_settings(request)?.bind(py).getattr("master_key")?;
-        quota_task_view(py, &row, stamp, &mkey)
-    })();
-    let none = py.None().into_bound(py);
-    match res {
-        Ok(v) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            Ok(v)
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            Err(err)
-        }
-    }
+    native_quota_submit_task(py, task_id, request)
 }
 
 #[pyfunction]
@@ -1528,73 +945,7 @@ pub fn quota_decide_task(
     body: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let roles = PySet::new(py, ["parent"])?;
-    let task_cls = py.import("server.app.quota_models")?.getattr("ParentTask")?;
-    let tid_str = task_id.str()?.extract::<String>()?;
-    let approve: bool = body.getattr("approve")?.extract()?;
-
-    let mut tx = TransactionCtx::new(http_engine(request)?);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<(Option<Py<PyAny>>, Py<PyDict>)> {
-        let db = db_obj.bind(py);
-        let actor_obj = http_browser(py, db, request, Some(&roles), true, true)?;
-        let actor = actor_obj.bind(py);
-        let row = db.call_method1("get", (&task_cls, &tid_str))?;
-        if row.is_none() {
-            return Err(err_missing(py));
-        }
-        let r_cid = row.getattr("child_id")?;
-        http_owned_child(py, db, actor, &r_cid)?;
-        let new_state = if approve { "approved" } else { "rejected" };
-        let r_state: String = row.getattr("state")?.extract()?;
-        let mkey = http_settings(request)?.bind(py).getattr("master_key")?;
-        let stamp = http_now(request)?;
-        if r_state == new_state {
-            return Ok((None, quota_task_view(py, &row, stamp, &mkey)?));
-        }
-        let dl: i64 = row.getattr("deadline")?.extract()?;
-        if r_state != "submitted" || dl <= stamp {
-            return Err(conflict_err(py));
-        }
-        row.setattr("state", new_state)?;
-        let r_cid_str: String = r_cid.extract()?;
-        let rid_str: String = row.getattr("id")?.extract()?;
-        if approve {
-            let rew: i64 = row.getattr("reward_sec")?.extract()?;
-            let app_day = quota_reward(py, db, &r_cid_str, rew, &format!("task/{rid_str}"), stamp)?;
-            row.setattr("approved_day", app_day)?;
-        }
-        http_audit(
-            py,
-            db,
-            request,
-            &actor.getattr("user")?.getattr("id")?,
-            &format!("quota.task_{new_state}"),
-            &row.getattr("id")?,
-            Some(&r_cid),
-            None,
-            None,
-        )?;
-        quota_notify(py, db, &r_cid_str, stamp)?;
-        Ok((Some(r_cid.unbind()), quota_task_view(py, &row, stamp, &mkey)?))
-    })();
-    let none = py.None().into_bound(py);
-    let (pub_cid, result) = match res {
-        Ok(p) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            p
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            return Err(err);
-        }
-    };
-    if let Some(cid) = pub_cid {
-        live_publish(request, Some(cid.bind(py)))?;
-    }
-    Ok(result)
+    native_quota_decide_task(py, task_id, body, request)
 }
 
 #[pyfunction]
@@ -1603,66 +954,7 @@ pub fn quota_claim_warning(
     body: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let models = py.import("server.app.models")?;
-    let pol_cls = models.getattr("Policy")?;
-    let pv_cls = models.getattr("PolicyVersion")?;
-    let qw_cls = py.import("server.app.quota_models")?.getattr("QuotaWarning")?;
-
-    let mut tx = TransactionCtx::new(http_engine(request)?);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let db = db_obj.bind(py);
-        let pair = http_active_device(py, db, request)?;
-        let device = pair.bind(py).get_item(0)?;
-        let dev_id: String = device.getattr("id")?.extract()?;
-        let dev_cid: String = device.getattr("child_id")?.extract()?;
-        let rev_obj = current_revision(py, db, &pol_cls, &pv_cls, &dev_cid)?;
-        let revision = rev_obj.bind(py);
-        let rev_ver: i64 = revision.getattr("version")?.extract()?;
-        let today_obj = local_day(
-            py,
-            http_now(request)?.into_pyobject(py)?.as_any(),
-            &revision.getattr("payload")?,
-        )?;
-        let (_, _, _, today_iso) = extract_ymd(today_obj.bind(py))?;
-        let (_, _, _, body_iso) = extract_ymd(&body.getattr("day")?)?;
-        let body_ver: i64 = body.getattr("version")?.extract()?;
-        if body_iso != today_iso || body_ver != rev_ver {
-            return Err(conflict_err(py));
-        }
-        let thr: i64 = body.getattr("threshold")?.extract()?;
-        let mut row = db.call_method1(
-            "get",
-            (&qw_cls, (dev_cid.as_str(), body_iso.as_str(), body_ver, thr)),
-        )?;
-        if row.is_none() {
-            let kw = PyDict::new(py);
-            kw.set_item("child_id", &dev_cid)?;
-            kw.set_item("day", &body_iso)?;
-            kw.set_item("version", body_ver)?;
-            kw.set_item("threshold", thr)?;
-            kw.set_item("device_id", &dev_id)?;
-            row = qw_cls.call((), Some(&kw))?;
-            db.call_method1("add", (&row,))?;
-        }
-        let claimed = row.getattr("device_id")?.extract::<String>()? == dev_id;
-        let out = PyDict::new(py);
-        out.set_item("claimed", claimed)?;
-        Ok(out.unbind())
-    })();
-    let none = py.None().into_bound(py);
-    match res {
-        Ok(v) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            Ok(v)
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            Err(err)
-        }
-    }
+    native_quota_claim_warning(py, body, request)
 }
 
 // ---------------------------------------------------------------------------
@@ -1694,19 +986,17 @@ pub fn rep_applied_policy(
     start: i64,
 ) -> PyResult<Py<PyAny>> {
     let pv_cls = py.import("server.app.models")?.getattr("PolicyVersion")?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
-    let stmt = select_fn
-        .call1((&pv_cls,))?
-        .call_method1(
-            "where",
-            (
-                sa::eq(&pv_cls.getattr("child_id")?, child_id)?,
-                sa::lt(&pv_cls.getattr("effective_at")?, start)?,
-            ),
-        )?
-        .call_method1("order_by", (pv_cls.getattr("version")?.call_method0("desc")?,))?
-        .call_method1("limit", (1i64,))?;
-    Ok(db.call_method1("scalar", (stmt,))?.unbind())
+    let p = PyDict::new(py);
+    p.set_item("cid", child_id)?;
+    p.set_item("s", start)?;
+    Ok(sa_scalar_model(
+        py,
+        db,
+        &pv_cls,
+        "SELECT * FROM policy_versions WHERE child_id = :cid AND effective_at < :s ORDER BY version DESC LIMIT 1",
+        &p,
+    )?
+    .unbind())
 }
 
 fn next_slot_change_impl(
@@ -1808,61 +1098,32 @@ pub fn rep_device_presences(
     child_id: &str,
     stamp: i64,
 ) -> PyResult<Py<PyList>> {
-    let sa_mod = py.import("sqlalchemy")?;
-    let select_fn = sa_mod.getattr("select")?;
-    let dev_cls = py.import("server.app.models")?.getattr("Device")?;
-    let ap_cls = py.import("server.app.agent_models")?.getattr("AgentPresence")?;
-
-    let stmt = select_fn
-        .call1((&dev_cls, &ap_cls))?
-        .call_method1(
-            "outerjoin",
-            (
-                &ap_cls,
-                sa::eq(&ap_cls.getattr("device_id")?, dev_cls.getattr("id")?)?,
-            ),
-        )?
-        .call_method1("where", (sa::eq(&dev_cls.getattr("child_id")?, child_id)?,))?
-        .call_method1(
-            "order_by",
-            (dev_cls.getattr("enrolled_at")?, dev_cls.getattr("id")?),
-        )?;
-
+    let p = PyDict::new(py);
+    p.set_item("cid", child_id)?;
     let out = PyList::empty(py);
-    for pair in db.call_method1("execute", (stmt,))?.try_iter()? {
+    for pair in sa_exec(
+        py,
+        db,
+        "SELECT d.id, d.status, d.current_policy_version, p.last_heartbeat, p.agent_state, p.queued_events \
+         FROM devices d LEFT JOIN agent_presence p ON p.device_id = d.id \
+         WHERE d.child_id = :cid ORDER BY d.enrolled_at, d.id",
+        &p,
+    )?
+    .try_iter()?
+    {
         let row = pair?;
-        let device = row.get_item(0)?;
-        let presence = row.get_item(1)?;
-        let status: String = device.getattr("status")?.extract()?;
-        let has_p = !presence.is_none();
-        let last_hb: Option<i64> = if has_p {
-            Some(presence.getattr("last_heartbeat")?.extract()?)
-        } else {
-            None
-        };
+        let status: String = row.get_item(1)?.extract()?;
+        let last_hb: Option<i64> = row.get_item(3)?.extract()?;
         let online = status == "active" && last_hb.is_some_and(|hb| hb > stamp - 125);
+        let qe: Option<i64> = row.get_item(5)?.extract()?;
         let d = PyDict::new(py);
-        d.set_item("id", device.getattr("id")?)?;
+        d.set_item("id", row.get_item(0)?)?;
         d.set_item("status", status)?;
         d.set_item("online", online)?;
         d.set_item("last_heartbeat", last_hb)?;
-        d.set_item(
-            "agent_state",
-            if has_p {
-                presence.getattr("agent_state")?.unbind()
-            } else {
-                py.None()
-            },
-        )?;
-        d.set_item(
-            "queued_events",
-            if has_p {
-                presence.getattr("queued_events")?.extract::<i64>()?
-            } else {
-                0
-            },
-        )?;
-        d.set_item("applied_version", device.getattr("current_policy_version")?)?;
+        d.set_item("agent_state", row.get_item(4)?)?;
+        d.set_item("queued_events", qe.unwrap_or(0))?;
+        d.set_item("applied_version", row.get_item(2)?)?;
         out.append(d)?;
     }
     Ok(out.unbind())
@@ -1879,162 +1140,36 @@ pub fn rep_allowed_categories_today(
     reset_at: i64,
     paused: bool,
 ) -> PyResult<Py<PyList>> {
-    let fp_mod = py.import("agent.filter_policy")?;
-    let qa_cls = py.import("server.app.quota_models")?.getattr("QuotaAccount")?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
-
-    let mut groups: HashMap<String, Option<i64>> = HashMap::new();
-    let mut pools_to_fetch = vec![STUDY_POOL.to_string()];
-    for row in policy.get_item("group_budgets")?.try_iter()? {
-        let r = row?;
-        let gid: String = r.get_item("group_id")?.extract()?;
-        let lim: Option<i64> = r.get_item("daily_limit_sec")?.extract()?;
-        let pk = format!("group:{gid}");
-        pools_to_fetch.push(pk.clone());
-        groups.insert(pk, lim);
-    }
-
-    let separate_study = !study_setting(py, policy)?.is_none(py);
     let today_day: String = today.get_item("day")?.unwrap().extract()?;
     let today_rem: Option<i64> = today.get_item("remaining_sec")?.unwrap().extract()?;
+    let policy_json = JsonVal::from_py(policy)?;
 
-    let stmt = select_fn.call1((&qa_cls,))?.call_method1(
-        "where",
-        (
-            sa::eq(&qa_cls.getattr("child_id")?, child_id)?,
-            sa::eq(&qa_cls.getattr("day")?, &today_day)?,
-            qa_cls.getattr("pool")?.call_method1("in_", (pools_to_fetch,))?,
-        ),
-    )?;
-    let mut accounts: HashMap<String, Bound<'_, PyAny>> = HashMap::new();
-    for r in db.call_method1("scalars", (stmt,))?.try_iter()? {
+    let p = PyDict::new(py);
+    p.set_item("cid", child_id)?;
+    p.set_item("day", &today_day)?;
+    let mut accounts: HashMap<String, (i64, i64)> = HashMap::new();
+    for r in sa_exec(
+        py,
+        db,
+        "SELECT pool, reward_sec, consumed_sec FROM quota_accounts WHERE child_id = :cid AND day = :day",
+        &p,
+    )?
+    .try_iter()?
+    {
         let row = r?;
-        let p: String = row.getattr("pool")?.extract()?;
-        accounts.insert(p, row);
+        accounts.insert(
+            row.get_item(0)?.extract()?,
+            (row.get_item(1)?.extract()?, row.get_item(2)?.extract()?),
+        );
     }
 
-    let group_remaining = |group: &str, is_study: bool| -> PyResult<Option<i64>> {
-        let pk = format!("group:{group}");
-        let base = groups.get(&pk).copied().flatten();
-        let lookup = if is_study { STUDY_POOL } else { pk.as_str() };
-        if let (Some(b), Some(acc)) = (base, accounts.get(lookup)) {
-            let rew: i64 = acc.getattr("reward_sec")?.extract()?;
-            let cons: i64 = acc.getattr("consumed_sec")?.extract()?;
-            Ok(Some((b + rew - cons).max(0)))
-        } else {
-            Ok(base)
-        }
-    };
-
-    let remaining_budget = |group_opt: Option<&str>| -> PyResult<(Option<i64>, Option<&'static str>)> {
-        if group_opt == Some("education") && separate_study {
-            return Ok((group_remaining("education", true)?, Some("study")));
-        }
-        let mut candidates: Vec<(i64, &'static str)> = Vec::new();
-        if let Some(tr) = today_rem {
-            candidates.push((tr, "common"));
-        }
-        if let Some(g) = group_opt {
-            if let Some(gr) = group_remaining(g, false)? {
-                candidates.push((gr, "group"));
-            }
-        }
-        if candidates.is_empty() {
-            return Ok((None, None));
-        }
-        let best = candidates.into_iter().min_by_key(|x| x.0).unwrap();
-        Ok((Some(best.0), Some(best.1)))
-    };
-
-    let tz_name: String = policy.get_item("timezone")?.extract()?;
-    let (_, _, _, hh, mm, _, weekday) = local_parts_for_ts(py, stamp, &tz_name)?;
-    let slot = (hh * 2 + mm / 30) as usize;
-
-    let cat_names_dict = fp_mod.getattr("CATEGORY_NAMES")?;
-    let cat_action_fn = fp_mod.getattr("category_action")?;
-    let cat_bg_fn = fp_mod.getattr("category_budget_group")?;
-    let decide_cat_fn = fp_mod.getattr("decide_category")?;
-    let study_slot_fn = fp_mod.getattr("study_slot_open")?;
-
-    let rows = PyList::empty(py);
-    for cat_any in cat_names_dict.try_iter()? {
-        let category: String = cat_any?.extract()?;
-        let study = separate_study && category == "education";
-        let action: String = cat_action_fn.call1((policy, &category))?.extract()?;
-        let bg_opt: Option<String> = cat_bg_fn.call1((&category,))?.extract()?;
-        let (budget, budget_basis) = remaining_budget(bg_opt.as_deref())?;
-
-        let fn_avail = Py::new(py, BudgetAvailFn(budget != Some(0)))?;
-        let decision = decide_cat_fn.call1((policy, &category, stamp, fn_avail))?;
-        let d_action: String = decision.getattr("action")?.extract()?;
-        let d_reason: String = decision.getattr("reason")?.extract()?;
-        let study_open = if !study {
-            true
-        } else {
-            budget != Some(0) && study_slot_fn.call1((policy, weekday, slot))?.is_truthy()?
-        };
-        let allowed = paused || (d_action == "allow" && study_open);
-
-        let rdict = PyDict::new(py);
-        rdict.set_item("category", &category)?;
-        rdict.set_item("allowed", allowed)?;
-        rdict.set_item("state", if allowed { "allowed" } else { "blocked" })?;
-        if allowed {
-            rdict.set_item("remaining_sec", py.None())?;
-        } else {
-            rdict.set_item("remaining_sec", 0i64)?;
-        }
-        rdict.set_item("remaining_basis", py.None())?;
-        rdict.set_item("reset_at", py.None())?;
-        rdict.set_item("opens_at", py.None())?;
-        rdict.set_item("closes_at", py.None())?;
-        rdict.set_item("uses_study", study)?;
-        rdict.set_item(
-            "reason",
-            if paused {
-                "Đang tạm dừng giới hạn.".to_string()
-            } else {
-                d_reason
-            },
-        )?;
-
-        if paused {
-            rdict.set_item("state", "paused")?;
-        } else if action == "timed" || (study && action == "allow") {
-            rdict.set_item("reset_at", reset_at)?;
-            if allowed {
-                let closes_at = next_slot_change_impl(
-                    py, &fp_mod, policy, &category, stamp, reset_at, &tz_name, true, study,
-                )?
-                .unwrap_or(reset_at);
-                rdict.set_item("closes_at", closes_at)?;
-                let sched_rem = closes_at - stamp;
-                if budget.is_none() || sched_rem <= budget.unwrap() {
-                    rdict.set_item("remaining_sec", sched_rem)?;
-                    rdict.set_item("remaining_basis", "schedule")?;
-                } else {
-                    rdict.set_item("remaining_sec", budget)?;
-                    rdict.set_item("remaining_basis", budget_basis)?;
-                }
-            } else if budget == Some(0) {
-                rdict.set_item("state", "exhausted")?;
-            } else {
-                rdict.set_item("state", "outside_schedule")?;
-                let opens_at = next_slot_change_impl(
-                    py, &fp_mod, policy, &category, stamp, reset_at, &tz_name, false, study,
-                )?;
-                rdict.set_item("opens_at", opens_at)?;
-                if study {
-                    rdict.set_item(
-                        "reason",
-                        "Ngoài khung giờ học tập hoặc khung giờ website.",
-                    )?;
-                }
-            }
-        }
-        rows.append(rdict)?;
-    }
-    Ok(rows.unbind())
+    let val = py
+        .detach(move || {
+            compute_allowed_categories_json(&policy_json, &accounts, today_rem, stamp, reset_at, paused)
+        })
+        .map_err(|e| e.into_pyerr(py))?;
+    let py_obj = val.to_py(py)?;
+    Ok(py_obj.cast_bound::<PyList>(py)?.clone().unbind())
 }
 
 #[pyfunction]
@@ -2050,14 +1185,7 @@ pub fn rep_report(
     let models = py.import("server.app.models")?;
     let pol_cls = models.getattr("Policy")?;
     let pv_cls = models.getattr("PolicyVersion")?;
-    let events_tbl = models.getattr("events")?;
-    let qmodels = py.import("server.app.quota_models")?;
-    let qa_cls = qmodels.getattr("QuotaAccount")?;
-    let ql_cls = qmodels.getattr("QuotaLease")?;
-    let alloc_cls = qmodels.getattr("LeaseAllocation")?;
-    let sa_mod = py.import("sqlalchemy")?;
-    let select_fn = sa_mod.getattr("select")?;
-    let func_mod = sa_mod.getattr("func")?;
+    let qa_cls = py.import("server.app.quota_models")?.getattr("QuotaAccount")?;
     let rep_mod = py.import("server.app.reports")?;
     let fp_mod = py.import("agent.filter_policy")?;
 
@@ -2114,53 +1242,40 @@ pub fn rep_report(
     }
 
     let cutoff = stamp - ACTIVITY_AGE;
-    let acc_stmt = select_fn.call1((&qa_cls,))?.call_method1(
-        "where",
-        (
-            sa::eq(&qa_cls.getattr("child_id")?, &cid)?,
-            qa_cls.getattr("pool")?.call_method1("in_", (["common", STUDY_POOL],))?,
-            qa_cls
-                .getattr("day")?
-                .call_method1("between", (&first_iso, &last_iso))?,
-        ),
-    )?;
+    let rp = PyDict::new(py);
+    rp.set_item("cid", &cid)?;
+    rp.set_item("first_iso", &first_iso)?;
+    rp.set_item("last_iso", &last_iso)?;
+    rp.set_item("study", STUDY_POOL)?;
     let mut accounts: HashMap<(String, String), Bound<'_, PyAny>> = HashMap::new();
-    for r in db.call_method1("scalars", (acc_stmt,))?.try_iter()? {
+    for r in sa_scalars_model(
+        py,
+        db,
+        &qa_cls,
+        "SELECT * FROM quota_accounts \
+         WHERE child_id = :cid AND pool IN ('common', :study) AND day BETWEEN :first_iso AND :last_iso",
+        &rp,
+    )?
+    .try_iter()?
+    {
         let row = r?;
         let d_s: String = row.getattr("day")?.extract()?;
         let p_s: String = row.getattr("pool")?.extract()?;
         accounts.insert((d_s, p_s), row);
     }
 
-    let allow_stmt = select_fn
-        .call1((
-            ql_cls.getattr("device_id")?,
-            ql_cls.getattr("day")?,
-            func_mod.call_method1("sum", (alloc_cls.getattr("consumed")?,))?,
-        ))?
-        .call_method1(
-            "join",
-            (
-                &alloc_cls,
-                sa::eq(&alloc_cls.getattr("lease_id")?, ql_cls.getattr("id")?)?,
-            ),
-        )?
-        .call_method1(
-            "where",
-            (
-                sa::eq(&ql_cls.getattr("child_id")?, &cid)?,
-                alloc_cls
-                    .getattr("pool")?
-                    .call_method1("in_", (["common", STUDY_POOL],))?,
-                ql_cls
-                    .getattr("day")?
-                    .call_method1("between", (&first_iso, &last_iso))?,
-            ),
-        )?
-        .call_method1("group_by", (ql_cls.getattr("device_id")?, ql_cls.getattr("day")?))?;
-
     let mut allowance: HashMap<(String, String), i64> = HashMap::new();
-    for r in db.call_method1("execute", (allow_stmt,))?.try_iter()? {
+    for r in sa_exec(
+        py,
+        db,
+        "SELECT l.device_id, l.day, SUM(a.consumed) FROM quota_leases l \
+         JOIN lease_allocations a ON a.lease_id = l.id \
+         WHERE l.child_id = :cid AND a.pool IN ('common', :study) AND l.day BETWEEN :first_iso AND :last_iso \
+         GROUP BY l.device_id, l.day",
+        &rp,
+    )?
+    .try_iter()?
+    {
         let row = r?;
         let did: String = row.get_item(0)?.extract()?;
         let diso: String = row.get_item(1)?.extract()?;
@@ -2168,32 +1283,12 @@ pub fn rep_report(
         allowance.insert((did, diso), secs);
     }
 
-    let ev_c = events_tbl.getattr("c")?;
     let first_start = days_info[0].2 .0;
-    let ev_stmt = select_fn
-        .call1((&events_tbl,))?
-        .call_method1(
-            "where",
-            (
-                sa::eq(&ev_c.getattr("child_id")?, &cid)?,
-                sa::gt(&ev_c.getattr("ts")?, cutoff)?,
-                sa::ge(&ev_c.getattr("ts")?, first_start)?,
-                sa::le(&ev_c.getattr("ts")?, stamp)?,
-                ev_c.getattr("type")?.call_method1(
-                    "in_",
-                    (["app_stop", "domain_query", "blocked_app", "blocked_domain"],),
-                )?,
-            ),
-        )?
-        .call_method1(
-            "order_by",
-            (
-                ev_c.getattr("ts")?,
-                ev_c.getattr("device_id")?,
-                ev_c.getattr("subject")?,
-                ev_c.getattr("duration_sec")?.call_method0("desc")?,
-            ),
-        )?;
+    let evp = PyDict::new(py);
+    evp.set_item("cid", &cid)?;
+    evp.set_item("cutoff", cutoff)?;
+    evp.set_item("fs", first_start)?;
+    evp.set_item("ts", stamp)?;
 
     let mut apps: HashMap<i64, HashMap<String, i64>> = HashMap::new();
     let mut domains: HashMap<i64, HashMap<String, i64>> = HashMap::new();
@@ -2201,16 +1296,26 @@ pub fn rep_report(
     let mut ends: HashMap<(String, String), i64> = HashMap::new();
     let mut blocked_examples: Vec<(String, String, i64)> = Vec::new();
 
-    for ev_any in db.call_method1("execute", (ev_stmt,))?.try_iter()? {
+    for ev_any in sa_exec(
+        py,
+        db,
+        "SELECT ts, type, subject, device_id, duration_sec FROM events \
+         WHERE child_id = :cid AND ts > :cutoff AND ts >= :fs AND ts <= :ts \
+           AND type IN ('app_stop', 'domain_query', 'blocked_app', 'blocked_domain') \
+         ORDER BY ts, device_id, subject, duration_sec DESC",
+        &evp,
+    )?
+    .try_iter()?
+    {
         let ev = ev_any?;
-        let ts: i64 = ev.getattr("ts")?.extract()?;
-        let etype: String = ev.getattr("type")?.extract()?;
-        let subj: String = ev.getattr("subject")?.extract()?;
+        let ts: i64 = ev.get_item(0)?.extract()?;
+        let etype: String = ev.get_item(1)?.extract()?;
+        let subj: String = ev.get_item(2)?.extract()?;
         let (ey, em, ed, _, _, _, _) = local_parts_for_ts(py, ts, &tz)?;
         let e_days = days_from_civil(ey, em, ed);
         if etype == "app_stop" {
-            let did: String = ev.getattr("device_id")?.extract()?;
-            let dur: i64 = ev.getattr("duration_sec")?.extract()?;
+            let did: String = ev.get_item(3)?.extract()?;
+            let dur: i64 = ev.get_item(4)?.extract()?;
             let day_end_bound = bounds_map
                 .get(&e_days)
                 .map(|x| x.1)
@@ -2443,12 +1548,6 @@ pub fn rep_live_report(
     let models = py.import("server.app.models")?;
     let pol_cls = models.getattr("Policy")?;
     let pv_cls = models.getattr("PolicyVersion")?;
-    let events_tbl = models.getattr("events")?;
-    let qa_cls = py.import("server.app.quota_models")?.getattr("QuotaAccount")?;
-    let acr_cls = py.import("server.app.agent_models")?.getattr("AgentChildRequest")?;
-    let sa_mod = py.import("sqlalchemy")?;
-    let select_fn = sa_mod.getattr("select")?;
-    let func_mod = sa_mod.getattr("func")?;
 
     let cid: String = child.getattr("id")?.extract()?;
     let tz: String = child.getattr("timezone")?.extract()?;
@@ -2479,23 +1578,35 @@ pub fn rep_live_report(
         fetch_pools.push(STUDY_POOL.to_string());
     }
 
-    let a_stmt = select_fn.call1((&qa_cls,))?.call_method1(
-        "where",
-        (
-            sa::eq(&qa_cls.getattr("child_id")?, &cid)?,
-            sa::eq(&qa_cls.getattr("day")?, &today_iso)?,
-            qa_cls.getattr("pool")?.call_method1("in_", (fetch_pools,))?,
-        ),
-    )?;
+    let ap = PyDict::new(py);
+    ap.set_item("cid", &cid)?;
+    ap.set_item("day", &today_iso)?;
+    let mut phs = Vec::with_capacity(fetch_pools.len());
+    for (i, pl) in fetch_pools.iter().enumerate() {
+        let k = format!("p{i}");
+        ap.set_item(&k, pl)?;
+        phs.push(format!(":{k}"));
+    }
     let mut accounts: HashMap<String, (i64, i64, i64)> = HashMap::new();
-    for r in db.call_method1("scalars", (a_stmt,))?.try_iter()? {
+    for r in sa_exec(
+        py,
+        db,
+        &format!(
+            "SELECT pool, reward_sec, consumed_sec, reserved_sec FROM quota_accounts \
+             WHERE child_id = :cid AND day = :day AND pool IN ({})",
+            phs.join(",")
+        ),
+        &ap,
+    )?
+    .try_iter()?
+    {
         let row = r?;
         accounts.insert(
-            row.getattr("pool")?.extract()?,
+            row.get_item(0)?.extract()?,
             (
-                row.getattr("reward_sec")?.extract()?,
-                row.getattr("consumed_sec")?.extract()?,
-                row.getattr("reserved_sec")?.extract()?,
+                row.get_item(1)?.extract()?,
+                row.get_item(2)?.extract()?,
+                row.get_item(3)?.extract()?,
             ),
         );
     }
@@ -2512,22 +1623,22 @@ pub fn rep_live_report(
     }
     let study_used = accounts.get(STUDY_POOL).map(|x| x.1).unwrap_or(0);
 
-    let ev_c = events_tbl.getattr("c")?;
-    let b_stmt = select_fn
-        .call1((ev_c.getattr("type")?, func_mod.call_method0("count")?))?
-        .call_method1(
-            "where",
-            (
-                sa::eq(&ev_c.getattr("child_id")?, &cid)?,
-                sa::ge(&ev_c.getattr("ts")?, start)?,
-                sa::le(&ev_c.getattr("ts")?, stamp)?,
-                ev_c.getattr("type")?
-                    .call_method1("in_", (["blocked_app", "blocked_domain"],))?,
-            ),
-        )?
-        .call_method1("group_by", (ev_c.getattr("type")?,))?;
+    let bp = PyDict::new(py);
+    bp.set_item("cid", &cid)?;
+    bp.set_item("s", start)?;
+    bp.set_item("ts", stamp)?;
     let mut block_counts: HashMap<String, i64> = HashMap::new();
-    for row_any in db.call_method1("execute", (b_stmt,))?.call_method0("all")?.try_iter()? {
+    for row_any in sa_exec(
+        py,
+        db,
+        "SELECT type, COUNT(*) FROM events \
+         WHERE child_id = :cid AND ts >= :s AND ts <= :ts AND type IN ('blocked_app', 'blocked_domain') \
+         GROUP BY type",
+        &bp,
+    )?
+    .call_method0("all")?
+    .try_iter()?
+    {
         let r = row_any?;
         block_counts.insert(r.get_item(0)?.extract()?, r.get_item(1)?.extract()?);
     }
@@ -2574,17 +1685,15 @@ pub fn rep_live_report(
             quota_open_reservations(py, db, &cid, &today_iso, stamp)?,
         )?;
         out.set_item("devices", rep_device_presences(py, db, &cid, stamp)?)?;
-        let pr_stmt = select_fn
-            .call1((func_mod.call_method0("count")?,))?
-            .call_method1("select_from", (&acr_cls,))?
-            .call_method1(
-                "where",
-                (
-                    sa::eq(&acr_cls.getattr("child_id")?, &cid)?,
-                    sa::eq(&acr_cls.getattr("status")?, "pending")?,
-                ),
-            )?;
-        let pr_opt: Option<i64> = db.call_method1("scalar", (pr_stmt,))?.extract()?;
+        let prp = PyDict::new(py);
+        prp.set_item("cid", &cid)?;
+        let pr_opt: Option<i64> = sa_scalar(
+            py,
+            db,
+            "SELECT COUNT(*) FROM agent_child_requests WHERE child_id = :cid AND status = 'pending'",
+            &prp,
+        )?
+        .extract()?;
         out.set_item("pending_requests", pr_opt.unwrap_or(0))?;
     }
     Ok(out.unbind())
@@ -2596,22 +1705,7 @@ pub fn rep_read_live_snapshot(
     request: &Bound<'_, PyAny>,
     child_id: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let eng = http_engine(request)?;
-    let sess = py.import("sqlalchemy.orm")?.getattr("Session")?.call1((&eng,))?;
-    let db = sess.call_method0("__enter__")?;
-    let text_fn = py.import("sqlalchemy")?.getattr("text")?;
-    let roles = PySet::new(py, ["parent", "child-view"])?;
-    let res = (|| -> PyResult<Py<PyDict>> {
-        db.call_method1("execute", (text_fn.call1(("BEGIN",))?,))?;
-        let actor_obj = http_browser(py, &db, request, Some(&roles), false, true)?;
-        let actor = actor_obj.bind(py);
-        let inc_dev = actor.getattr("session")?.getattr("role")?.extract::<String>()? == "parent";
-        let child_obj = http_owned_child(py, &db, actor, child_id)?;
-        rep_live_report(py, &db, child_obj.bind(py), http_now(request)?, inc_dev)
-    })();
-    let none = py.None().into_bound(py);
-    let _ = sess.call_method1("__exit__", (&none, &none, &none));
-    res
+    native_rep_live_snapshot(py, request, child_id)
 }
 
 #[pyfunction]
@@ -2622,29 +1716,7 @@ pub fn rep_read_report(
     request: &Bound<'_, PyAny>,
     week: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Py<PyDict>> {
-    let eng = http_engine(request)?;
-    let sess = py.import("sqlalchemy.orm")?.getattr("Session")?.call1((&eng,))?;
-    let db = sess.call_method0("__enter__")?;
-    let text_fn = py.import("sqlalchemy")?.getattr("text")?;
-    let roles = PySet::new(py, ["parent", "child-view"])?;
-    let res = (|| -> PyResult<Py<PyDict>> {
-        db.call_method1("execute", (text_fn.call1(("BEGIN",))?,))?;
-        let actor_obj = http_browser(py, &db, request, Some(&roles), false, true)?;
-        let actor = actor_obj.bind(py);
-        let inc_dev = actor.getattr("session")?.getattr("role")?.extract::<String>()? == "parent";
-        let child_obj = http_owned_child(py, &db, actor, child_id)?;
-        rep_report(
-            py,
-            &db,
-            child_obj.bind(py),
-            http_now(request)?,
-            week,
-            inc_dev,
-        )
-    })();
-    let none = py.None().into_bound(py);
-    let _ = sess.call_method1("__exit__", (&none, &none, &none));
-    res
+    native_rep_read_report(py, child_id, request, week)
 }
 
 pub fn sanitize_csv_cell_str(value: &str) -> String {
@@ -2669,33 +1741,6 @@ pub fn rep_csv_cell(py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<Py<PyA
     Ok(value.clone().unbind())
 }
 
-fn push_csv_field(out: &mut String, field: &str) {
-    let needs_quotes = field.contains([',', '"', '\r', '\n']);
-    if !needs_quotes {
-        out.push_str(field);
-        return;
-    }
-    out.push('"');
-    for ch in field.chars() {
-        if ch == '"' {
-            out.push_str("\"\"");
-        } else {
-            out.push(ch);
-        }
-    }
-    out.push('"');
-}
-
-fn push_csv_row(out: &mut String, fields: &[&str]) {
-    for (i, f) in fields.iter().enumerate() {
-        if i > 0 {
-            out.push(',');
-        }
-        push_csv_field(out, f);
-    }
-    out.push_str("\r\n");
-}
-
 #[pyfunction]
 pub fn rep_weekly_csv(
     py: Python<'_>,
@@ -2703,118 +1748,7 @@ pub fn rep_weekly_csv(
     request: &Bound<'_, PyAny>,
     week: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyAny>> {
-    let eng = http_engine(request)?;
-    let sess = py.import("sqlalchemy.orm")?.getattr("Session")?.call1((&eng,))?;
-    let db = sess.call_method0("__enter__")?;
-    let text_fn = py.import("sqlalchemy")?.getattr("text")?;
-    let roles = PySet::new(py, ["parent"])?;
-    let data_obj = (|| -> PyResult<Py<PyDict>> {
-        db.call_method1("execute", (text_fn.call1(("BEGIN",))?,))?;
-        let actor_obj = http_browser(py, &db, request, Some(&roles), false, true)?;
-        let child_obj = http_owned_child(py, &db, actor_obj.bind(py), child_id)?;
-        rep_report(
-            py,
-            &db,
-            child_obj.bind(py),
-            http_now(request)?,
-            Some(week),
-            false,
-        )
-    })();
-    let none = py.None().into_bound(py);
-    let _ = sess.call_method1("__exit__", (&none, &none, &none));
-    let data = data_obj?.into_bound(py);
-
-    let mut csv_buf = String::with_capacity(2048);
-    csv_buf.push('\u{feff}');
-    push_csv_row(
-        &mut csv_buf,
-        &[
-            "section",
-            "timezone",
-            "week",
-            "day",
-            "subject",
-            "used_sec",
-            "quota_sec",
-            "reward_sec",
-            "reserved_sec",
-            "remaining_sec",
-            "available_sec",
-            "dns_queries",
-            "blocked_apps",
-            "blocked_domains",
-        ],
-    );
-    let tz: String = data.get_item("timezone")?.unwrap().extract()?;
-    let wk: String = data.get_item("week")?.unwrap().extract()?;
-
-    let opt_i64_str = |d: &Bound<'_, PyAny>, k: &str| -> PyResult<String> {
-        let val = d.get_item(k)?;
-        if val.is_none() {
-            Ok(String::new())
-        } else {
-            Ok(val.extract::<i64>()?.to_string())
-        }
-    };
-
-    for row_any in data.get_item("days")?.unwrap().try_iter()? {
-        let row = row_any?;
-        let d_s: String = row.get_item("day")?.extract()?;
-        let used_s: String = row.get_item("used_sec")?.extract::<i64>()?.to_string();
-        let q_val = row.get_item("quota_sec")?;
-        let quota_s = if q_val.is_none() {
-            "unlimited".to_string()
-        } else {
-            q_val.extract::<i64>()?.to_string()
-        };
-        let rew_s = opt_i64_str(&row, "reward_sec")?;
-        let res_s = opt_i64_str(&row, "reserved_sec")?;
-        let rem_s = opt_i64_str(&row, "remaining_sec")?;
-        let av_s = opt_i64_str(&row, "available_sec")?;
-        let ba_s = opt_i64_str(&row, "blocked_apps")?;
-        let bd_s = opt_i64_str(&row, "blocked_domains")?;
-        push_csv_row(
-            &mut csv_buf,
-            &[
-                "day", &tz, &wk, &d_s, "", &used_s, &quota_s, &rew_s, &res_s, &rem_s, &av_s, "",
-                &ba_s, &bd_s,
-            ],
-        );
-    }
-    for row_any in data.get_item("top_apps")?.unwrap().try_iter()? {
-        let row = row_any?;
-        let name: String = row.get_item("name")?.extract()?;
-        let safe_name = sanitize_csv_cell_str(&name);
-        let secs: String = row.get_item("seconds")?.extract::<i64>()?.to_string();
-        push_csv_row(
-            &mut csv_buf,
-            &["app", &tz, &wk, "", &safe_name, &secs, "", "", "", "", "", "", "", ""],
-        );
-    }
-    for row_any in data.get_item("top_domains")?.unwrap().try_iter()? {
-        let row = row_any?;
-        let name: String = row.get_item("name")?.extract()?;
-        let safe_name = sanitize_csv_cell_str(&name);
-        let q: String = row.get_item("queries")?.extract::<i64>()?.to_string();
-        push_csv_row(
-            &mut csv_buf,
-            &["domain", &tz, &wk, "", &safe_name, "", "", "", "", "", "", &q, "", ""],
-        );
-    }
-
-    let resp_cls = py.import("fastapi")?.getattr("Response")?;
-    let hdrs = PyDict::new(py);
-    hdrs.set_item(
-        "Content-Disposition",
-        format!("attachment; filename=\"openguard-{wk}.csv\""),
-    )?;
-    let kw = PyDict::new(py);
-    kw.set_item("media_type", "text/csv")?;
-    kw.set_item("headers", hdrs)?;
-    Ok(resp_cls
-        .call((pyo3::types::PyBytes::new(py, csv_buf.as_bytes()),), Some(&kw))?
-        .unbind())
+    native_rep_weekly_csv(py, child_id, request, week)
 }
 
 #[cfg(test)]

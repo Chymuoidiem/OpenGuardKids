@@ -4,13 +4,36 @@ use pyo3::exceptions::{PyKeyError, PyOSError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyBytes, PyDict, PyList, PySet, PyTuple};
 use std::collections::HashSet;
+use std::sync::OnceLock;
 
 use crate::agent_core::{
     fp_app_group, fp_approved_study_app, fp_approved_study_rule, fp_decide_app, fp_study_access_open,
     fp_study_slot_open,
 };
 use crate::domain::psl_privatesuffix;
-use crate::json_jcs::parse_json_bytes;
+use crate::json_jcs::{parse_json_bytes, JsonVal};
+
+static AE_WS_EXC: OnceLock<Py<PyAny>> = OnceLock::new();
+static AE_MONO_FN: OnceLock<Py<PyAny>> = OnceLock::new();
+static AE_DECISION_CLS: OnceLock<Py<PyAny>> = OnceLock::new();
+
+fn ae_mono_fn<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(f) = AE_MONO_FN.get() {
+        return Ok(f.bind(py).clone());
+    }
+    let f = py.import("time")?.getattr("monotonic")?;
+    let _ = AE_MONO_FN.set(f.clone().unbind());
+    Ok(f)
+}
+
+fn ae_decision_cls<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = AE_DECISION_CLS.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let c = py.import("agent.filter_policy")?.getattr("Decision")?;
+    let _ = AE_DECISION_CLS.set(c.clone().unbind());
+    Ok(c)
+}
 use crate::security::{bytes_to_hex, ct_eq_bytes, new_uuid_v4, random_bytes, sha256_hex};
 use crate::server_core::{normalize_domain_uts46, policy_digest, study_setting, verify_envelope};
 use crate::server_quota_reports::{quota_grant_mac, quota_lease_pools};
@@ -64,12 +87,26 @@ fn iso_day_from_parts(y: i64, m: u32, d: u32) -> String {
     format!("{y:04}-{m:02}-{d:02}")
 }
 
+#[inline]
 fn py_dict_get_bool(d: &Bound<'_, PyAny>, key: &str, default: bool) -> PyResult<bool> {
+    if let Ok(dict) = d.cast::<PyDict>() {
+        return match dict.get_item(key)? {
+            Some(v) => v.is_truthy(),
+            None => Ok(default),
+        };
+    }
     let v = d.call_method1("get", (key, default))?;
     v.is_truthy()
 }
 
+#[inline]
 pub(crate) fn py_dict_get_i64(d: &Bound<'_, PyAny>, key: &str, default: i64) -> PyResult<i64> {
+    if let Ok(dict) = d.cast::<PyDict>() {
+        return match dict.get_item(key)? {
+            Some(v) if !v.is_none() => v.extract(),
+            _ => Ok(default),
+        };
+    }
     let v = d.call_method1("get", (key, default))?;
     if v.is_none() {
         Ok(default)
@@ -116,7 +153,14 @@ fn is_work_error(py: Python<'_>, err: &PyErr) -> PyResult<bool> {
     {
         return Ok(true);
     }
-    let ws_exc = py.import("websockets.exceptions")?.getattr("WebSocketException")?;
+    let ws_exc = match AE_WS_EXC.get() {
+        Some(c) => c.bind(py).clone(),
+        None => {
+            let c = py.import("websockets.exceptions")?.getattr("WebSocketException")?;
+            let _ = AE_WS_EXC.set(c.clone().unbind());
+            c
+        }
+    };
     Ok(err.is_instance(py, &ws_exc))
 }
 
@@ -1146,12 +1190,12 @@ pub fn cnt_step(
             let seg_after = slf.getattr("segment")?;
             if reason.is_none() && seg_after.is_none() {
                 cnt_event(py, slf, pol, stamp_v, "app_start", &app_name, 0)?;
-                let deepcopy = py.import("copy")?.getattr("deepcopy")?;
-                let pol_copy = deepcopy.call1((pol,))?;
+                let pol_snap = PyDict::new(py);
+                pol_snap.set_item("policy_id", pol.get_item("policy_id")?)?;
                 let new_seg = PyList::new(
                     py,
                     [
-                        pol_copy.unbind(),
+                        pol_snap.into_any().unbind(),
                         stamp_v.into_pyobject(py)?.into_any().unbind(),
                         app_name.clone().into_pyobject(py)?.into_any().unbind(),
                         0.0f64.into_pyobject(py)?.into_any().unbind(),
@@ -2288,8 +2332,8 @@ pub fn bs_handler_do_post(py: Python<'_>, slf: &Bound<'_, PyAny>) -> PyResult<()
         .getattr("server")?
         .getattr("update")?
         .call1((slf.getattr("client_address")?, sockname, host))?;
-    let dumped: String = py.import("json")?.getattr("dumps")?.call1((state,))?.extract()?;
-    bs_handler_reply_bytes(py, slf, 200, dumped.as_bytes())
+    let dumped = JsonVal::from_py(&state)?.to_json_bytes();
+    bs_handler_reply_bytes(py, slf, 200, &dumped)
 }
 
 #[pyfunction]
@@ -4452,7 +4496,7 @@ pub fn ag_enforce_app_quota(
         _ => return Err(PyKeyError::new_err(reason.to_string())),
     };
     let name: String = sample.get_item("app")?.extract()?;
-    let mono_fn = py.import("time")?.getattr("monotonic")?;
+    let mono_fn = ae_mono_fn(py)?;
     let mut checking_study_app = false;
     let hash_state: Option<String> = sample.call_method1("get", ("hash_state",))?.extract()?;
     let pol = slf.getattr("policy")?;
@@ -4505,7 +4549,7 @@ pub fn ag_enforce_app_quota(
         && slf.getattr("activity_adapter")?.call_method1("block_group", (sample, session))?.is_truthy()?
     {
         if !context.is_none() && context.is_truthy()? {
-            let dec = py.import("agent.filter_policy")?.getattr("Decision")?.call1((
+            let dec = ae_decision_cls(py)?.call1((
                 "block",
                 message,
                 "Lịch và hạn mức ứng dụng",

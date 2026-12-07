@@ -1,15 +1,237 @@
 use hmac_sha256::Hash;
-use pyo3::exceptions::{PyOSError, PyValueError};
+use pyo3::exceptions::{PyFileNotFoundError, PyOSError, PyPermissionError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyBytes, PyDict, PyList, PyTuple};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::io::Read;
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
+use crate::dns_wire::normalize_domain_fast_ascii;
 use crate::domain::{normalize_domain, psl_privatesuffix};
-use crate::json_jcs::{extract_bytes_like, parse_json_bytes};
+use crate::json_jcs::{extract_bytes_like, parse_json_bytes, parse_json_val_relaxed, JsonVal};
 use crate::security::{bytes_to_hex, new_uuid_v4};
 use crate::server_core::{normalize_domain_uts46, study_setting};
+use crate::sqlite_native::{ensure_sqlite_loaded, SqlConn, SqlErr, SqlParam};
 use crate::time_tz::local_parts_for_ts;
+
+static DECISION_CLS: OnceLock<Py<PyAny>> = OnceLock::new();
+static CACHED_EXEC_MOD: OnceLock<Py<PyAny>> = OnceLock::new();
+static CACHED_PATH_CLS: OnceLock<Py<PyAny>> = OnceLock::new();
+static CACHED_STORAGE_MOD: OnceLock<Py<PyAny>> = OnceLock::new();
+static CACHED_EVENT_CLS: OnceLock<Py<PyAny>> = OnceLock::new();
+
+pub type FileId = (u64, u64, u64, i64);
+
+struct FileHashCache {
+    map: HashMap<(String, FileId), String>,
+    order: VecDeque<(String, FileId)>,
+}
+
+impl FileHashCache {
+    fn new() -> Self {
+        Self {
+            map: HashMap::with_capacity(256),
+            order: VecDeque::with_capacity(256),
+        }
+    }
+
+    fn get(&self, key: &(String, FileId)) -> Option<String> {
+        self.map.get(key).cloned()
+    }
+
+    fn insert(&mut self, key: (String, FileId), digest: String) {
+        if !self.map.contains_key(&key) {
+            self.order.push_back(key.clone());
+        }
+        self.map.insert(key, digest);
+        while self.map.len() > 512 {
+            if let Some(old) = self.order.pop_front() {
+                self.map.remove(&old);
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+static FILE_HASH_CACHE: OnceLock<Mutex<FileHashCache>> = OnceLock::new();
+
+#[cfg(windows)]
+pub fn file_identity_from_handle(handle: windows_sys::Win32::Foundation::HANDLE) -> Result<FileId, i32> {
+    use windows_sys::Win32::Foundation::GetLastError;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileIdInfo, GetFileInformationByHandle, GetFileInformationByHandleEx,
+        BY_HANDLE_FILE_INFORMATION, FILE_ID_INFO,
+    };
+
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(handle, &mut info) } == 0 {
+        return Err(unsafe { GetLastError() } as i32);
+    }
+    let mut id_info: FILE_ID_INFO = unsafe { std::mem::zeroed() };
+    let dev: u64 = if unsafe {
+        GetFileInformationByHandleEx(
+            handle,
+            FileIdInfo,
+            &mut id_info as *mut _ as *mut _,
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    } != 0
+    {
+        id_info.VolumeSerialNumber
+    } else {
+        info.dwVolumeSerialNumber as u64
+    };
+    let ino: u64 = ((info.nFileIndexHigh as u64) << 32) | (info.nFileIndexLow as u64);
+    let size: u64 = ((info.nFileSizeHigh as u64) << 32) | (info.nFileSizeLow as u64);
+    let ft: u64 = ((info.ftLastWriteTime.dwHighDateTime as u64) << 32)
+        | (info.ftLastWriteTime.dwLowDateTime as u64);
+    let mtime_ns: i64 = ((ft as i128 - 116_444_736_000_000_000i128) * 100i128) as i64;
+    Ok((dev, ino, size, mtime_ns))
+}
+
+#[cfg(windows)]
+pub fn file_identity_from_path(path: &str) -> Result<FileId, std::io::Error> {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Storage::FileSystem::{
+        CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    };
+    let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+    let h = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS,
+            std::ptr::null_mut(),
+        )
+    };
+    if h == INVALID_HANDLE_VALUE || h.is_null() {
+        return Err(std::io::Error::from_raw_os_error(unsafe { GetLastError() } as i32));
+    }
+    let res = file_identity_from_handle(h).map_err(std::io::Error::from_raw_os_error);
+    unsafe {
+        CloseHandle(h);
+    }
+    res
+}
+
+/// Pure-Rust GIL-free streaming SHA-256 with TOCTOU identity checks + verified LRU cache.
+#[cfg(windows)]
+pub fn hash_file_native(path: &str, expected: FileId) -> Result<Option<String>, std::io::Error> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    };
+
+    // Fast metadata-only check (FILE_READ_ATTRIBUTES) to serve verified cache hits
+    // without triggering AV content scans via GENERIC_READ.
+    let id0 = file_identity_from_path(path)?;
+    if id0 != expected {
+        return Ok(None);
+    }
+    let cache_key = (path.to_ascii_lowercase(), expected);
+    let cache = FILE_HASH_CACHE.get_or_init(|| Mutex::new(FileHashCache::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(cached_hex) = guard.get(&cache_key) {
+            return Ok(Some(cached_hex));
+        }
+    }
+
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+        .open(path)?;
+    let raw_h = file.as_raw_handle() as windows_sys::Win32::Foundation::HANDLE;
+    let id1 = file_identity_from_handle(raw_h).map_err(std::io::Error::from_raw_os_error)?;
+    if id1 != expected {
+        return Ok(None);
+    }
+
+    let mut hasher = Hash::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = bytes_to_hex(&hasher.finalize());
+    let id2 = file_identity_from_handle(raw_h).map_err(std::io::Error::from_raw_os_error)?;
+    drop(file);
+    if id2 != expected {
+        return Ok(None);
+    }
+    let id3 = file_identity_from_path(path)?;
+    if id3 != expected {
+        return Ok(None);
+    }
+    if let Ok(mut guard) = cache.lock() {
+        guard.insert(cache_key, digest.clone());
+    }
+    Ok(Some(digest))
+}
+
+#[pyclass(frozen)]
+pub struct NativeDomainFilter {
+    pub catalog: HashMap<String, String>,
+    pub service_domain: Option<String>,
+}
+
+#[inline]
+fn dict_get<'py>(obj: &Bound<'py, PyAny>, key: &str) -> PyResult<Option<Bound<'py, PyAny>>> {
+    if let Ok(d) = obj.cast::<PyDict>() {
+        d.get_item(key)
+    } else {
+        let v = obj.call_method1("get", (key,))?;
+        if v.is_none() {
+            Ok(None)
+        } else {
+            Ok(Some(v))
+        }
+    }
+}
+
+#[inline]
+fn dict_get_bool(obj: &Bound<'_, PyAny>, key: &str, default: bool) -> PyResult<bool> {
+    match dict_get(obj, key)? {
+        Some(v) => v.is_truthy(),
+        None => Ok(default),
+    }
+}
+
+#[inline]
+fn dict_get_opt_str(obj: &Bound<'_, PyAny>, key: &str) -> PyResult<Option<String>> {
+    match dict_get(obj, key)? {
+        Some(v) if !v.is_none() => Ok(Some(v.extract()?)),
+        _ => Ok(None),
+    }
+}
+
+#[inline]
+fn suffix_slices(domain: &str) -> Vec<&str> {
+    let mut out = Vec::with_capacity(6);
+    if !domain.contains('.') {
+        return out;
+    }
+    out.push(domain);
+    let bytes = domain.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'.' {
+            let rest = &domain[i + 1..];
+            if rest.contains('.') {
+                out.push(rest);
+            }
+        }
+    }
+    out
+}
 
 const DEFAULT_CATALOG_CSV: &str = include_str!("../../agent/domain_catalog.csv");
 const AGENT_APP_NAME: &str = "OpenGuard Kids";
@@ -39,6 +261,50 @@ pub fn exec_hash_file(
     path: &Bound<'_, PyAny>,
     expected: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyAny>> {
+    #[cfg(windows)]
+    {
+        // Fast pure-Rust zero-GIL path unless `Path.open` was monkeypatched by a unit test
+        let path_cls = match CACHED_PATH_CLS.get() {
+            Some(c) => c.bind(py).clone(),
+            None => {
+                let c = py.import("pathlib")?.getattr("Path")?;
+                let _ = CACHED_PATH_CLS.set(c.clone().unbind());
+                c
+            }
+        };
+        let exec_mod = match CACHED_EXEC_MOD.get() {
+            Some(m) => m.bind(py).clone(),
+            None => {
+                let m = py.import("agent.executable")?.into_any();
+                let _ = CACHED_EXEC_MOD.set(m.clone().unbind());
+                m
+            }
+        };
+        let unpatched = exec_mod
+            .getattr("_ORIG_PATH_OPEN")
+            .ok()
+            .and_then(|orig| path_cls.getattr("open").ok().map(|cur| cur.is(&orig)))
+            .unwrap_or(false);
+
+        if unpatched {
+            if let Ok(exp_id) = expected.extract::<FileId>() {
+                let path_str: String = path.str()?.extract()?;
+                let res = py.detach(|| hash_file_native(&path_str, exp_id));
+                return match res {
+                    Ok(Some(hex)) => Ok(hex.into_pyobject(py)?.into_any().unbind()),
+                    Ok(None) => Ok(py.None()),
+                    Err(e) => match e.kind() {
+                        std::io::ErrorKind::NotFound => Err(PyFileNotFoundError::new_err(e.to_string())),
+                        std::io::ErrorKind::PermissionDenied => {
+                            Err(PyPermissionError::new_err(e.to_string()))
+                        }
+                        _ => Err(PyOSError::new_err(e.to_string())),
+                    },
+                };
+            }
+        }
+    }
+
     let os_mod = py.import("os")?;
     let fstat_fn = os_mod.getattr("fstat")?;
     let stream_ctx = path.call_method1("open", ("rb",))?;
@@ -353,7 +619,14 @@ fn make_decision(
     target: Option<&str>,
     timed: bool,
 ) -> PyResult<Py<PyAny>> {
-    let cls = py.import("agent.filter_policy")?.getattr("Decision")?;
+    let cls = match DECISION_CLS.get() {
+        Some(c) => c.bind(py).clone(),
+        None => {
+            let c = py.import("agent.filter_policy")?.getattr("Decision")?;
+            let _ = DECISION_CLS.set(c.clone().unbind());
+            c
+        }
+    };
     let tgt = match target {
         Some(t) => t.into_pyobject(py)?.into_any().unbind(),
         None => py.None(),
@@ -855,10 +1128,9 @@ pub fn fp_match_domain_rule(
 
 #[pyfunction]
 pub fn fp_category_action(policy: &Bound<'_, PyAny>, category: &str) -> PyResult<String> {
-    let acc_opt = policy.call_method1("get", ("access",))?;
-    if !acc_opt.is_none() && acc_opt.is_truthy()? {
-        let enabled = acc_opt.call_method1("get", ("category_filter_enabled", true))?;
-        if !enabled.is_truthy()? {
+    let acc_opt = dict_get(policy, "access")?;
+    if let Some(ref acc) = acc_opt {
+        if acc.is_truthy()? && !dict_get_bool(acc, "category_filter_enabled", true)? {
             return Ok("allow".to_string());
         }
     }
@@ -875,11 +1147,14 @@ pub fn fp_category_action(policy: &Bound<'_, PyAny>, category: &str) -> PyResult
         "entertainment" | "games" => "timed",
         _ => "block",
     };
-    if !acc_opt.is_none() && acc_opt.is_truthy()? {
-        let cat_acts = acc_opt.call_method1("get", ("category_actions",))?;
-        if !cat_acts.is_none() {
-            if let Ok(Some(act)) = cat_acts.call_method1("get", (category,))?.extract::<Option<String>>() {
-                return Ok(act);
+    if let Some(ref acc) = acc_opt {
+        if acc.is_truthy()? {
+            if let Some(cat_acts) = dict_get(acc, "category_actions")? {
+                if !cat_acts.is_none() {
+                    if let Some(act) = dict_get_opt_str(&cat_acts, category)? {
+                        return Ok(act);
+                    }
+                }
             }
         }
     }
@@ -902,20 +1177,23 @@ pub fn fp_category_slot_open(
     weekday: usize,
     slot: usize,
 ) -> PyResult<bool> {
-    let acc_opt = policy.call_method1("get", ("access",))?;
-    if !acc_opt.is_none() && acc_opt.is_truthy()? {
-        let preset: Option<String> = acc_opt.call_method1("get", ("preset",))?.extract()?;
-        if category == "games" && preset.as_deref() == Some("balanced") && weekday < 5 {
-            return Ok(false);
-        }
-        let cws = acc_opt.call_method1("get", ("category_windows",))?;
-        if !cws.is_none() {
-            let win = cws.call_method1("get", (category,))?;
-            if !win.is_none() {
-                let s_slot: usize = win.get_item("start_slot")?.extract()?;
-                let e_slot: usize = win.get_item("end_slot")?.extract()?;
-                if !(slot >= s_slot && slot < e_slot) {
-                    return Ok(false);
+    if let Some(acc) = dict_get(policy, "access")? {
+        if acc.is_truthy()? {
+            let preset = dict_get_opt_str(&acc, "preset")?;
+            if category == "games" && preset.as_deref() == Some("balanced") && weekday < 5 {
+                return Ok(false);
+            }
+            if let Some(cws) = dict_get(&acc, "category_windows")? {
+                if !cws.is_none() {
+                    if let Some(win) = dict_get(&cws, category)? {
+                        if !win.is_none() {
+                            let s_slot: usize = win.get_item("start_slot")?.extract()?;
+                            let e_slot: usize = win.get_item("end_slot")?.extract()?;
+                            if !(slot >= s_slot && slot < e_slot) {
+                                return Ok(false);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -936,10 +1214,9 @@ pub fn fp_decide_category(
     stamp: i64,
     quota: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyAny>> {
-    let acc_opt = policy.call_method1("get", ("access",))?;
-    if !acc_opt.is_none() && acc_opt.is_truthy()? {
-        let enabled = acc_opt.call_method1("get", ("category_filter_enabled", true))?;
-        if !enabled.is_truthy()? {
+    let acc_opt = dict_get(policy, "access")?;
+    if let Some(ref acc) = acc_opt {
+        if acc.is_truthy()? && !dict_get_bool(acc, "category_filter_enabled", true)? {
             return make_decision(
                 py,
                 "allow",
@@ -969,19 +1246,21 @@ pub fn fp_decide_category(
     if action == "timed" {
         let tz: String = policy.get_item("timezone")?.extract()?;
         let (_, _, _, hh, mm, _, wd) = local_parts_for_ts(py, stamp, &tz)?;
-        if !acc_opt.is_none() && acc_opt.is_truthy()? {
-            let preset: Option<String> = acc_opt.call_method1("get", ("preset",))?.extract()?;
-            if category == "games" && preset.as_deref() == Some("balanced") && wd < 5 {
-                return make_decision(
-                    py,
-                    "block",
-                    "Trò chơi chỉ được mở vào cuối tuần.",
-                    "Chế độ hồ sơ",
-                    "Phụ huynh",
-                    category,
-                    None,
-                    false,
-                );
+        if let Some(ref acc) = acc_opt {
+            if acc.is_truthy()? {
+                let preset = dict_get_opt_str(acc, "preset")?;
+                if category == "games" && preset.as_deref() == Some("balanced") && wd < 5 {
+                    return make_decision(
+                        py,
+                        "block",
+                        "Trò chơi chỉ được mở vào cuối tuần.",
+                        "Chế độ hồ sơ",
+                        "Phụ huynh",
+                        category,
+                        None,
+                        false,
+                    );
+                }
             }
         }
         let slot = (hh * 2 + mm / 30) as usize;
@@ -1034,6 +1313,42 @@ impl AlwaysTrueQuota {
     }
 }
 
+fn check_school_or_safety_slices(policy: &Bound<'_, PyAny>, parents: &[&str]) -> PyResult<bool> {
+    for &cand in parents {
+        if is_safety_domain(cand) {
+            return Ok(true);
+        }
+    }
+    if let Some(f2) = dict_get(policy, "f2")? {
+        if !f2.is_none() {
+            if let Some(vs) = dict_get(&f2, "verified_schools")? {
+                if !vs.is_none() {
+                    for s in vs.try_iter()? {
+                        let s_str: String = s?.extract()?;
+                        if parents.iter().any(|&p| p == s_str) {
+                            return Ok(true);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if let Some(pe) = dict_get(policy, "permanent_exceptions")? {
+        if !pe.is_none() {
+            for entry in pe.try_iter()? {
+                let e = entry?;
+                if e.get_item("kind")?.extract::<String>()? == "domain" {
+                    let subj: String = e.get_item("subject")?.extract()?;
+                    if parents.iter().any(|&p| p == subj) {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
 #[pyfunction]
 pub fn fp_domain_filter_decide(
     py: Python<'_>,
@@ -1043,12 +1358,19 @@ pub fn fp_domain_filter_decide(
     stamp: i64,
     quota: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyAny>> {
-    let parent_strs = fp_suffixes(domain);
-    let parents_tuple = PyTuple::new(py, &parent_strs)?;
-    let svc_dom: Option<String> = slf.getattr("service_domain")?.extract()?;
-    if svc_dom.as_deref() == Some(domain)
-        || fp_school_or_safety(policy, parents_tuple.as_any())?
-    {
+    let parents = suffix_slices(domain);
+    let nat_opt = slf
+        .getattr("_native")
+        .ok()
+        .and_then(|v| v.cast::<NativeDomainFilter>().ok().map(|c| c.clone()));
+
+    let svc_match = if let Some(ref nat) = nat_opt {
+        nat.get().service_domain.as_deref() == Some(domain)
+    } else {
+        let svc_dom: Option<String> = slf.getattr("service_domain")?.extract()?;
+        svc_dom.as_deref() == Some(domain)
+    };
+    if svc_match || check_school_or_safety_slices(policy, &parents)? {
         return make_decision(
             py,
             "allow",
@@ -1061,29 +1383,33 @@ pub fn fp_domain_filter_decide(
         );
     }
 
-    let f2_any = policy.call_method1("get", ("f2",))?;
-    let f2 = if f2_any.is_none() { None } else { Some(&f2_any) };
-    let block_doh = match f2 {
-        Some(f) => f.call_method1("get", ("block_doh", true))?.is_truthy()?,
-        None => true,
+    let f2_opt = dict_get(policy, "f2")?;
+    let block_doh = match f2_opt.as_ref() {
+        Some(f) if !f.is_none() => dict_get_bool(f, "block_doh", true)?,
+        _ => true,
     };
     if block_doh {
-        let mut custom_doh = HashSet::new();
-        if let Some(f) = f2 {
-            let de = f.call_method1("get", ("doh_endpoints",))?;
-            if !de.is_none() {
-                for item in de.try_iter()? {
-                    custom_doh.insert(item?.extract::<String>()?);
+        let mut custom_hit = false;
+        if let Some(ref f) = f2_opt {
+            if !f.is_none() {
+                if let Some(de) = dict_get(f, "doh_endpoints")? {
+                    if !de.is_none() {
+                        for item in de.try_iter()? {
+                            let s: String = item?.extract()?;
+                            if parents.iter().any(|&p| p == s) {
+                                custom_hit = true;
+                                break;
+                            }
+                        }
+                    }
                 }
             }
         }
-        let is_doh = domain == "use-application-dns.net"
-            || parent_strs
-                .iter()
-                .any(|c| is_doh_endpoint(c) || custom_doh.contains(c));
+        let is_doh = custom_hit
+            || domain == "use-application-dns.net"
+            || parents.iter().any(|&c| is_doh_endpoint(c));
         if is_doh {
-            let parent_custom = parent_strs.iter().any(|c| custom_doh.contains(c));
-            let actor = if !custom_doh.is_empty() && parent_custom {
+            let actor = if custom_hit {
                 "Phụ huynh"
             } else {
                 "Mặc định hệ thống"
@@ -1101,38 +1427,65 @@ pub fn fp_domain_filter_decide(
         }
     }
 
-    let rules_dict = PyDict::new(py);
-    for r in policy.get_item("domain_rules")?.try_iter()? {
-        let rule = r?;
-        rules_dict.set_item(rule.get_item("domain")?, &rule)?;
+    // Lookup category directly in Rust HashMap (0 Python dict lookups!)
+    let mut category = String::from("uncategorized");
+    if let Some(ref nat) = nat_opt {
+        let cat_map = &nat.get().catalog;
+        for &p in &parents {
+            if let Some(c) = cat_map.get(p) {
+                category = c.clone();
+                break;
+            }
+        }
+    } else {
+        let catalog_any = slf.getattr("catalog")?;
+        let catalog = catalog_any.cast::<PyDict>()?;
+        for &p in &parents {
+            if let Some(v) = catalog.get_item(p)? {
+                category = v.extract()?;
+                break;
+            }
+        }
     }
-    let catalog_any = slf.getattr("catalog")?;
-    let catalog = catalog_any.cast::<PyDict>()?;
-    let mut category = fp_catalog_category(catalog, parents_tuple.as_any())?;
-    let mut explicit: Option<Py<PyAny>> = None;
 
-    let rule_obj = fp_match_domain_rule(py, &rules_dict, parents_tuple.as_any())?;
-    let rule = rule_obj.bind(py);
-    if !rule.is_none() {
+    // Match most-specific domain rule directly without allocating a temporary PyDict!
+    let mut best_rule: Option<(usize, Bound<'_, PyAny>)> = None;
+    let dr_any = policy.get_item("domain_rules")?;
+    for r in dr_any.try_iter()? {
+        let rule = r?;
+        let r_dom: String = rule.get_item("domain")?.extract()?;
+        for (idx, &p) in parents.iter().enumerate() {
+            if p == r_dom {
+                if idx == 0 || rule.get_item("include_subdomains")?.is_truthy()? {
+                    if best_rule.as_ref().is_none_or(|(best_i, _)| idx <= *best_i) {
+                        best_rule = Some((idx, rule));
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    let mut explicit: Option<Py<PyAny>> = None;
+    if let Some((_, rule)) = best_rule {
         let r_act: String = rule.get_item("action")?.extract()?;
         if r_act == "category" {
             category = rule.get_item("category")?.extract()?;
         } else {
             let r_dom: String = rule.get_item("domain")?.extract()?;
             let r_cat: String = rule.get_item("category")?.extract()?;
-            let exp = fp_parent_rule(py, rule, &format!("Quy tắc tên miền {r_dom}"), &r_cat)?;
-            if exp.bind(py).getattr("action")?.extract::<String>()? == "block" {
+            let exp = fp_parent_rule(py, &rule, &format!("Quy tắc tên miền {r_dom}"), &r_cat)?;
+            if r_act == "block" {
                 return Ok(exp);
             }
             explicit = Some(exp);
         }
     }
 
-    let acc_any = policy.call_method1("get", ("access",))?;
-    let preset: Option<String> = if !acc_any.is_none() && acc_any.is_truthy()? {
-        acc_any.call_method1("get", ("preset",))?.extract()?
-    } else {
-        None
+    let acc_opt = dict_get(policy, "access")?;
+    let preset: Option<String> = match acc_opt.as_ref() {
+        Some(a) if a.is_truthy()? => dict_get_opt_str(a, "preset")?,
+        _ => None,
     };
     let search = policy.get_item("safesearch")?;
     if search.get_item("enabled")?.is_truthy()? {
@@ -1362,9 +1715,11 @@ pub fn dpapi_protect<'py>(
     let ent = extract_bytes_like(entropy)?;
     #[cfg(windows)]
     {
-        let res = win32_dpapi::protect(&raw, Some(&ent), 1).map_err(|code| {
-            PyOSError::new_err(format!("CryptProtectData failed with Win32 error {code}"))
-        })?;
+        let res = py
+            .detach(|| win32_dpapi::protect(&raw, Some(&ent), 1))
+            .map_err(|code| {
+                PyOSError::new_err(format!("CryptProtectData failed with Win32 error {code}"))
+            })?;
         return Ok(PyBytes::new(py, &res));
     }
     #[cfg(not(windows))]
@@ -1384,9 +1739,11 @@ pub fn dpapi_unprotect<'py>(
     let ent = extract_bytes_like(entropy)?;
     #[cfg(windows)]
     {
-        let res = win32_dpapi::unprotect(&raw, Some(&ent), 1).map_err(|code| {
-            PyOSError::new_err(format!("CryptUnprotectData failed with Win32 error {code}"))
-        })?;
+        let res = py
+            .detach(|| win32_dpapi::unprotect(&raw, Some(&ent), 1))
+            .map_err(|code| {
+                PyOSError::new_err(format!("CryptUnprotectData failed with Win32 error {code}"))
+            })?;
         return Ok(PyBytes::new(py, &res));
     }
     #[cfg(not(windows))]
@@ -1396,37 +1753,181 @@ pub fn dpapi_unprotect<'py>(
     }
 }
 
-fn with_store_db<F, R>(py: Python<'_>, slf: &Bound<'_, PyAny>, f: F) -> PyResult<R>
-where
-    F: FnOnce(&Bound<'_, PyAny>) -> PyResult<R>,
-{
-    let db = slf.call_method0("connection")?;
-    let ctx = db.clone();
-    let entered = ctx.call_method0("__enter__")?;
-    let _ = entered;
-    let res = f(&db);
-    let none = py.None().into_bound(py);
-    let exit_res = match &res {
-        Ok(_) => ctx.call_method1("__exit__", (&none, &none, &none)),
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            ctx.call_method1("__exit__", (&ty, &val, &none))
-        }
-    };
-    let _ = db.call_method0("close");
-    let _ = exit_res;
-    res
+#[pyclass(frozen)]
+pub struct NativeStore {
+    pub dir_path: PathBuf,
+    pub conn: Mutex<SqlConn>,
+    pub use_native_dpapi: bool,
+    pub dpapi_entropy: Vec<u8>,
+    pub publish_removal_proof: bool,
 }
 
-fn with_store_db_readonly<F, R>(_py: Python<'_>, slf: &Bound<'_, PyAny>, f: F) -> PyResult<R>
-where
-    F: FnOnce(&Bound<'_, PyAny>) -> PyResult<R>,
-{
-    let db = slf.call_method0("connection")?;
-    let res = f(&db);
-    let _ = db.call_method0("close");
-    res
+impl NativeStore {
+    fn open_conn(db_path: &str) -> Result<SqlConn, SqlErr> {
+        let conn = SqlConn::open(db_path)?;
+        conn.exec_batch(
+            "PRAGMA busy_timeout=3000;
+             PRAGMA secure_delete=ON;
+             PRAGMA synchronous=NORMAL;
+             PRAGMA cache_size=-16384;
+             CREATE TABLE IF NOT EXISTS agent_state (
+                 singleton INTEGER PRIMARY KEY CHECK (singleton = 1), blob BLOB NOT NULL
+             );
+             CREATE TABLE IF NOT EXISTS queued (
+                 id INTEGER PRIMARY KEY, ts INTEGER NOT NULL,
+                 batch_id TEXT, blob BLOB NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS ix_queued_ts ON queued(ts);
+             CREATE TABLE IF NOT EXISTS quota_state (
+                 singleton INTEGER PRIMARY KEY CHECK(singleton=1), blob BLOB NOT NULL
+             );",
+        )?;
+        Ok(conn)
+    }
+
+    #[cfg(windows)]
+    fn seal_bytes_native(&self, json_bytes: &[u8]) -> Result<Vec<u8>, String> {
+        win32_dpapi::protect(json_bytes, Some(&self.dpapi_entropy), 1)
+            .map_err(|code| format!("CryptProtectData failed with Win32 error {code}"))
+    }
+
+    #[cfg(windows)]
+    fn unseal_bytes_native(&self, blob: &[u8]) -> Result<Vec<u8>, String> {
+        win32_dpapi::unprotect(blob, Some(&self.dpapi_entropy), 1)
+            .map_err(|code| format!("CryptUnprotectData failed with Win32 error {code}"))
+    }
+}
+
+fn get_native_store<'py>(slf: &Bound<'py, PyAny>) -> Option<Bound<'py, NativeStore>> {
+    slf.getattr("_native_store")
+        .ok()
+        .and_then(|v| v.cast::<NativeStore>().ok().map(|c| c.clone()))
+}
+
+fn cached_storage_mod<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(m) = CACHED_STORAGE_MOD.get() {
+        return Ok(m.bind(py).clone());
+    }
+    let m = py.import("agent.storage")?.into_any();
+    let _ = CACHED_STORAGE_MOD.set(m.clone().unbind());
+    Ok(m)
+}
+
+fn cached_event_cls<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = CACHED_EVENT_CLS.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let c = py.import("agent.protocol")?.getattr("Event")?;
+    let _ = CACHED_EVENT_CLS.set(c.clone().unbind());
+    Ok(c)
+}
+
+pub fn is_canonical_uuid(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 36 {
+        return false;
+    }
+    for (i, &c) in b.iter().enumerate() {
+        match i {
+            8 | 13 | 18 | 23 => {
+                if c != b'-' {
+                    return false;
+                }
+            }
+            _ => {
+                if !matches!(c, b'0'..=b'9' | b'a'..=b'f') {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+fn is_allowed_event_type(s: &str) -> bool {
+    matches!(
+        s,
+        "app_start"
+            | "app_stop"
+            | "domain_query"
+            | "blocked_app"
+            | "blocked_domain"
+            | "quota_warning"
+            | "locked"
+            | "unlock_request"
+            | "override_granted"
+    )
+}
+
+/// Fast pure-Rust 7-field F3 Event validation + compact JSON serialization (zero Pydantic overhead).
+/// Returns `Ok(Some((etype, ts, json_bytes)))` for valid dict events, or `Ok(None)` to defer to Pydantic.
+fn fast_validate_event_dict(
+    py: Python<'_>,
+    value: &Bound<'_, PyAny>,
+) -> PyResult<Option<(String, i64, Vec<u8>)>> {
+    let Ok(d) = value.cast::<PyDict>() else {
+        return Ok(None);
+    };
+    if d.len() != 7 {
+        return Ok(None);
+    }
+    let Some(ts_o) = d.get_item("ts")? else { return Ok(None); };
+    let Some(dev_o) = d.get_item("device_id")? else { return Ok(None); };
+    let Some(cid_o) = d.get_item("child_id")? else { return Ok(None); };
+    let Some(ty_o) = d.get_item("type")? else { return Ok(None); };
+    let Some(subj_o) = d.get_item("subject")? else { return Ok(None); };
+    let Some(dur_o) = d.get_item("duration_sec")? else { return Ok(None); };
+    let Some(pid_o) = d.get_item("policy_id")? else { return Ok(None); };
+
+    if ts_o.is_instance_of::<pyo3::types::PyBool>() || dur_o.is_instance_of::<pyo3::types::PyBool>() {
+        return Ok(None);
+    }
+    let Ok(ts) = ts_o.extract::<i64>() else { return Ok(None); };
+    let Ok(dur) = dur_o.extract::<i64>() else { return Ok(None); };
+    if ts < 0 || dur < 0 || dur > 86400 {
+        return Ok(None);
+    }
+    let Ok(dev) = dev_o.extract::<String>() else { return Ok(None); };
+    let Ok(cid) = cid_o.extract::<String>() else { return Ok(None); };
+    let Ok(pid) = pid_o.extract::<String>() else { return Ok(None); };
+    let Ok(etype) = ty_o.extract::<String>() else { return Ok(None); };
+    let Ok(subj) = subj_o.extract::<String>() else { return Ok(None); };
+
+    if !is_canonical_uuid(&dev) || !is_canonical_uuid(&cid) || !is_canonical_uuid(&pid) {
+        return Ok(None);
+    }
+    if !is_allowed_event_type(&etype) || subj.is_empty() || subj.len() > 253 {
+        return Ok(None);
+    }
+    if etype != "app_stop" && dur != 0 {
+        return Ok(None);
+    }
+    if etype == "domain_query" || etype == "blocked_domain" {
+        let norm_ok = match normalize_domain_fast_ascii(&subj) {
+            Ok(Some(n)) => n == subj,
+            Ok(None) => normalize_domain_uts46(py, &subj).ok().as_deref() == Some(subj.as_str()),
+            Err(()) => false,
+        };
+        if !norm_ok || psl_privatesuffix(&subj).as_deref() != Some(subj.as_str()) {
+            return Ok(None);
+        }
+    } else if etype == "app_start" || etype == "app_stop" || etype == "blocked_app" {
+        if !is_valid_app_name(&subj) {
+            return Ok(None);
+        }
+    } else if subj != AGENT_APP_NAME {
+        return Ok(None);
+    }
+
+    let mut m = BTreeMap::new();
+    m.insert("ts".to_string(), JsonVal::Int(ts));
+    m.insert("device_id".to_string(), JsonVal::Str(dev));
+    m.insert("child_id".to_string(), JsonVal::Str(cid));
+    m.insert("type".to_string(), JsonVal::Str(etype.clone()));
+    m.insert("subject".to_string(), JsonVal::Str(subj));
+    m.insert("duration_sec".to_string(), JsonVal::Int(dur));
+    m.insert("policy_id".to_string(), JsonVal::Str(pid));
+    Ok(Some((etype, ts, JsonVal::Object(m).to_json_bytes())))
 }
 
 #[pyfunction]
@@ -1438,25 +1939,55 @@ pub fn store_init(
     protector: &Bound<'_, PyAny>,
     publish_removal_proof: bool,
 ) -> PyResult<()> {
+    ensure_sqlite_loaded(py);
     slf.setattr("path", directory)?;
     slf.setattr("protector", protector)?;
     slf.setattr("publish_removal_proof", publish_removal_proof)?;
-    with_store_db(py, slf, |db| {
-        db.call_method1("execute", ("PRAGMA journal_mode=WAL",))?;
-        db.call_method1(
-            "execute",
-            ("CREATE TABLE IF NOT EXISTS agent_state (\n                singleton INTEGER PRIMARY KEY CHECK (singleton = 1), blob BLOB NOT NULL)",),
-        )?;
-        db.call_method1(
-            "execute",
-            ("CREATE TABLE IF NOT EXISTS queued (\n                id INTEGER PRIMARY KEY, ts INTEGER NOT NULL,\n                batch_id TEXT, blob BLOB NOT NULL)",),
-        )?;
-        db.call_method1(
-            "execute",
-            ("CREATE TABLE IF NOT EXISTS quota_state (singleton INTEGER PRIMARY KEY CHECK(singleton=1), blob BLOB NOT NULL)",),
-        )?;
-        Ok(())
-    })
+
+    let dir_str: String = directory.str()?.extract()?;
+    let dir_pb = PathBuf::from(&dir_str);
+    let db_path = dir_pb.join("agent.sqlite3").to_string_lossy().into_owned();
+
+    let st_mod = cached_storage_mod(py)?;
+    let dpapi_cls = st_mod.getattr("DPAPI")?;
+    let is_native_dpapi = cfg!(windows)
+        && protector.is_instance(&dpapi_cls).unwrap_or(false)
+        && st_mod
+            .getattr("_ORIG_DPAPI_PROTECT")
+            .ok()
+            .and_then(|o| dpapi_cls.getattr("protect").ok().map(|c| c.is(&o)))
+            .unwrap_or(false)
+        && st_mod
+            .getattr("_ORIG_DPAPI_UNPROTECT")
+            .ok()
+            .and_then(|o| dpapi_cls.getattr("unprotect").ok().map(|c| c.is(&o)))
+            .unwrap_or(false);
+
+    let entropy = if is_native_dpapi {
+        protector
+            .getattr("entropy")
+            .and_then(|e| extract_bytes_like(&e))
+            .unwrap_or_else(|_| b"OpenGuard Kids agent state v1".to_vec())
+    } else {
+        Vec::new()
+    };
+
+    let conn = py
+        .detach(|| NativeStore::open_conn(&db_path))
+        .map_err(|e| PyOSError::new_err(e.to_string()))?;
+
+    let native = Py::new(
+        py,
+        NativeStore {
+            dir_path: dir_pb,
+            conn: Mutex::new(conn),
+            use_native_dpapi: is_native_dpapi,
+            dpapi_entropy: entropy,
+            publish_removal_proof,
+        },
+    )?;
+    slf.setattr("_native_store", native)?;
+    Ok(())
 }
 
 #[pyfunction]
@@ -1476,12 +2007,22 @@ pub fn store_seal(
     slf: &Bound<'_, PyAny>,
     data: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyAny>> {
-    let json_mod = py.import("json")?;
-    let kw = PyDict::new(py);
-    kw.set_item("ensure_ascii", false)?;
-    kw.set_item("allow_nan", false)?;
-    let dumped: String = json_mod.getattr("dumps")?.call((data,), Some(&kw))?.extract()?;
-    let raw = PyBytes::new(py, dumped.as_bytes());
+    let jval = JsonVal::from_py(data)?;
+    #[cfg(windows)]
+    if let Some(nat) = get_native_store(slf) {
+        if nat.get().use_native_dpapi {
+            let nat_py = nat.unbind();
+            let blob = py
+                .detach(|| {
+                    let raw = jval.to_json_bytes();
+                    nat_py.get().seal_bytes_native(&raw)
+                })
+                .map_err(PyOSError::new_err)?;
+            return Ok(PyBytes::new(py, &blob).into_any().unbind());
+        }
+    }
+    let raw_bytes = py.detach(|| jval.to_json_bytes());
+    let raw = PyBytes::new(py, &raw_bytes);
     Ok(slf.getattr("protector")?.call_method1("protect", (raw,))?.unbind())
 }
 
@@ -1491,6 +2032,20 @@ pub fn store_unseal(
     slf: &Bound<'_, PyAny>,
     raw: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyAny>> {
+    #[cfg(windows)]
+    if let Some(nat) = get_native_store(slf) {
+        if nat.get().use_native_dpapi {
+            let blob = extract_bytes_like(raw)?;
+            let nat_py = nat.unbind();
+            let jval = py
+                .detach(|| {
+                    let plain = nat_py.get().unseal_bytes_native(&blob)?;
+                    parse_json_val_relaxed(&plain)
+                })
+                .map_err(PyOSError::new_err)?;
+            return jval.to_py(py);
+        }
+    }
     let plain_obj = slf.getattr("protector")?.call_method1("unprotect", (raw,))?;
     let bytes = extract_bytes_like(&plain_obj)?;
     parse_json_bytes(py, &bytes, 16 * 1024 * 1024)
@@ -1498,17 +2053,32 @@ pub fn store_unseal(
 
 #[pyfunction]
 pub fn store_read(py: Python<'_>, slf: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
-    with_store_db_readonly(py, slf, |db| {
-        let row = db
-            .call_method1("execute", ("SELECT blob FROM agent_state WHERE singleton=1",))?
-            .call_method0("fetchone")?;
-        if row.is_none() {
-            Ok(PyDict::new(py).into_any().unbind())
-        } else {
-            let blob = row.get_item(0)?;
-            store_unseal(py, slf, &blob)
+    if let Some(nat) = get_native_store(slf) {
+        let nat_py = nat.unbind();
+        let blob_opt: Option<Vec<u8>> = py
+            .detach(|| -> Result<Option<Vec<u8>>, SqlErr> {
+                let mut conn = nat_py.get().conn.lock().unwrap_or_else(|e| e.into_inner());
+                Ok(conn
+                    .query_one("SELECT blob FROM agent_state WHERE singleton=1", &[])?
+                    .map(|r| r.blob(0).to_vec()))
+            })
+            .map_err(|e| PyOSError::new_err(e.to_string()))?;
+        let Some(blob) = blob_opt else {
+            return Ok(PyDict::new(py).into_any().unbind());
+        };
+        #[cfg(windows)]
+        if nat_py.get().use_native_dpapi {
+            let jval = py
+                .detach(|| {
+                    let plain = nat_py.get().unseal_bytes_native(&blob)?;
+                    parse_json_val_relaxed(&plain)
+                })
+                .map_err(PyOSError::new_err)?;
+            return jval.to_py(py);
         }
-    })
+        return store_unseal(py, slf, PyBytes::new(py, &blob).as_any());
+    }
+    Ok(PyDict::new(py).into_any().unbind())
 }
 
 #[pyfunction]
@@ -1518,26 +2088,25 @@ pub fn store_installation_proof(
 ) -> PyResult<Option<String>> {
     let dir_str = directory.str()?.extract::<String>()?;
     let path = PathBuf::from(dir_str).join("removal-proof.dpapi");
-    if !path.is_file() {
-        return Ok(None);
-    }
-    let raw = std::fs::read(&path)
-        .map_err(|e| PyOSError::new_err(format!("Cannot read removal proof: {e}")))?;
-    #[cfg(windows)]
-    {
-        let _ = py;
-        let plain = win32_dpapi::unprotect(&raw, None, 1)
-            .map_err(|code| PyOSError::new_err(format!("CryptUnprotectData failed: {code}")))?;
-        let s = String::from_utf8(plain)
-            .map_err(|_| PyValueError::new_err("Invalid UTF-8 proof"))?;
-        Ok(Some(s))
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = raw;
-        let _ = py;
-        Err(PyOSError::new_err("DPAPI is only supported on Windows"))
-    }
+    py.detach(|| -> Result<Option<String>, String> {
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let raw = std::fs::read(&path).map_err(|e| format!("Cannot read removal proof: {e}"))?;
+        #[cfg(windows)]
+        {
+            let plain = win32_dpapi::unprotect(&raw, None, 1)
+                .map_err(|code| format!("CryptUnprotectData failed: {code}"))?;
+            let s = String::from_utf8(plain).map_err(|_| "Invalid UTF-8 proof".to_string())?;
+            Ok(Some(s))
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = raw;
+            Err("DPAPI is only supported on Windows".to_string())
+        }
+    })
+    .map_err(PyOSError::new_err)
 }
 
 #[pyfunction]
@@ -1555,33 +2124,39 @@ pub fn store_write_removal_proof(
     if p.is_empty() {
         return Ok(());
     }
-    let dir = slf.getattr("path")?;
-    let dir_str = dir.str()?.extract::<String>()?;
-    let dir_pb = PathBuf::from(dir_str);
-    let path = dir_pb.join("removal-proof.dpapi");
-    if path.exists() {
-        if let Some(existing) = store_installation_proof(py, &dir)? {
-            if existing == p {
-                return Ok(());
+    let dir_pb = if let Some(nat) = get_native_store(slf) {
+        nat.get().dir_path.clone()
+    } else {
+        PathBuf::from(slf.getattr("path")?.str()?.extract::<String>()?)
+    };
+    let p_owned = p.to_string();
+    py.detach(move || -> Result<(), String> {
+        let path = dir_pb.join("removal-proof.dpapi");
+        if path.exists() {
+            if let Ok(raw) = std::fs::read(&path) {
+                #[cfg(windows)]
+                if let Ok(plain) = win32_dpapi::unprotect(&raw, None, 1) {
+                    if plain == p_owned.as_bytes() {
+                        return Ok(());
+                    }
+                }
             }
         }
-    }
-    #[cfg(windows)]
-    {
-        let protected = win32_dpapi::protect(p.as_bytes(), None, 5)
-            .map_err(|code| PyOSError::new_err(format!("CryptProtectData failed: {code}")))?;
-        let pending = dir_pb.join("removal-proof.pending");
-        std::fs::write(&pending, &protected)
-            .map_err(|e| PyOSError::new_err(format!("Write proof failed: {e}")))?;
-        std::fs::rename(&pending, &path)
-            .map_err(|e| PyOSError::new_err(format!("Replace proof failed: {e}")))?;
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = p;
-        Err(PyOSError::new_err("DPAPI is only supported on Windows"))
-    }
+        #[cfg(windows)]
+        {
+            let protected = win32_dpapi::protect(p_owned.as_bytes(), None, 5)
+                .map_err(|code| format!("CryptProtectData failed: {code}"))?;
+            let pending = dir_pb.join("removal-proof.pending");
+            std::fs::write(&pending, &protected).map_err(|e| format!("Write proof failed: {e}"))?;
+            std::fs::rename(&pending, &path).map_err(|e| format!("Replace proof failed: {e}"))?;
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        {
+            Err("DPAPI is only supported on Windows".to_string())
+        }
+    })
+    .map_err(PyOSError::new_err)
 }
 
 #[pyfunction]
@@ -1590,19 +2165,49 @@ pub fn store_write(
     slf: &Bound<'_, PyAny>,
     data: &Bound<'_, PyAny>,
 ) -> PyResult<()> {
-    let proof: Option<String> = data.call_method1("get", ("proof",))?.extract()?;
+    let proof: Option<String> = dict_get_opt_str(data, "proof")?;
     store_write_removal_proof(py, slf, proof.as_deref())?;
-    let sealed = store_seal(py, slf, data)?;
-    with_store_db(py, slf, |db| {
-        db.call_method1(
-            "execute",
-            (
-                "INSERT INTO agent_state(singleton, blob) VALUES(1, ?)\n                          ON CONFLICT(singleton) DO UPDATE SET blob=excluded.blob",
-                (sealed.bind(py),),
-            ),
-        )?;
-        Ok(())
-    })
+    let jval = JsonVal::from_py(data)?;
+    if let Some(nat) = get_native_store(slf) {
+        let nat_py = nat.unbind();
+        let sealed_vec: Vec<u8> = {
+            #[cfg(windows)]
+            if nat_py.get().use_native_dpapi {
+                py.detach(|| {
+                    let raw = jval.to_json_bytes();
+                    nat_py.get().seal_bytes_native(&raw)
+                })
+                .map_err(PyOSError::new_err)?
+            } else {
+                let raw = py.detach(|| jval.to_json_bytes());
+                let protected = slf
+                    .getattr("protector")?
+                    .call_method1("protect", (PyBytes::new(py, &raw),))?;
+                extract_bytes_like(&protected)?
+            }
+            #[cfg(not(windows))]
+            {
+                let raw = py.detach(|| jval.to_json_bytes());
+                let protected = slf
+                    .getattr("protector")?
+                    .call_method1("protect", (PyBytes::new(py, &raw),))?;
+                extract_bytes_like(&protected)?
+            }
+        };
+        return py
+            .detach(|| -> Result<(), SqlErr> {
+                let mut conn = nat_py.get().conn.lock().unwrap_or_else(|e| e.into_inner());
+                conn.immediate_tx::<_, SqlErr, _>(|tx| {
+                    tx.execute(
+                        "INSERT INTO agent_state(singleton, blob) VALUES(1, ?1) ON CONFLICT(singleton) DO UPDATE SET blob=excluded.blob",
+                        &[SqlParam::Blob(&sealed_vec)],
+                    )?;
+                    Ok(())
+                })
+            })
+            .map_err(|e| PyOSError::new_err(e.to_string()));
+    }
+    Err(PyOSError::new_err("Store not initialized"))
 }
 
 #[pyfunction]
@@ -1611,50 +2216,90 @@ pub fn store_add_event(
     slf: &Bound<'_, PyAny>,
     value: &Bound<'_, PyAny>,
 ) -> PyResult<bool> {
-    let proto = py.import("agent.protocol")?;
-    let ev_cls = proto.getattr("Event")?;
-    let st_mod = py.import("agent.storage")?;
+    let st_mod = cached_storage_mod(py)?;
     let max_events: i64 = st_mod.getattr("MAX_EVENTS")?.extract()?;
     let dns_limit: i64 = st_mod.getattr("DNS_QUERY_LIMIT")?.extract()?;
 
-    let event = ev_cls.call_method1("model_validate", (value,))?;
-    let etype: String = event.getattr("type")?.extract()?;
-    let ets: i64 = event.getattr("ts")?.extract()?;
+    let (etype, ets, json_bytes) = if let Some(fast) = fast_validate_event_dict(py, value)? {
+        fast
+    } else {
+        let ev_cls = cached_event_cls(py)?;
+        let event = ev_cls.call_method1("model_validate", (value,))?;
+        let et: String = event.getattr("type")?.extract()?;
+        let ts: i64 = event.getattr("ts")?.extract()?;
+        let dk = PyDict::new(py);
+        dk.set_item("mode", "json")?;
+        let dumped = event.call_method("model_dump", (), Some(&dk))?;
+        let jval = JsonVal::from_py(&dumped)?;
+        (et, ts, py.detach(|| jval.to_json_bytes()))
+    };
     let limit = if etype == "domain_query" { dns_limit } else { max_events };
 
-    let dk = PyDict::new(py);
-    dk.set_item("mode", "json")?;
-    let dumped = event.call_method("model_dump", (), Some(&dk))?;
-    let sealed = store_seal(py, slf, &dumped)?;
-
-    with_store_db(py, slf, |db| {
-        let cnt: i64 = db
-            .call_method1("execute", ("SELECT count(*) FROM queued",))?
-            .call_method0("fetchone")?
-            .get_item(0)?
-            .extract()?;
-        if cnt >= limit {
-            return Ok(false);
+    if let Some(nat) = get_native_store(slf) {
+        let nat_py = nat.unbind();
+        #[cfg(windows)]
+        if nat_py.get().use_native_dpapi {
+            return py
+                .detach(|| -> Result<bool, String> {
+                    let blob = nat_py.get().seal_bytes_native(&json_bytes)?;
+                    let mut conn = nat_py.get().conn.lock().unwrap_or_else(|e| e.into_inner());
+                    conn.immediate_tx::<bool, SqlErr, _>(|tx| {
+                        let cnt = tx
+                            .query_scalar_i64("SELECT count(*) FROM queued", &[])?
+                            .unwrap_or(0);
+                        if cnt >= limit {
+                            return Ok(false);
+                        }
+                        tx.execute(
+                            "INSERT INTO queued(ts, blob) VALUES (?1, ?2)",
+                            &[SqlParam::Int(ets), SqlParam::Blob(&blob)],
+                        )?;
+                        Ok(true)
+                    })
+                    .map_err(|e| e.to_string())
+                })
+                .map_err(PyOSError::new_err);
         }
-        db.call_method1(
-            "execute",
-            (
-                "INSERT INTO queued(ts, blob) VALUES (?, ?)",
-                (ets, sealed.bind(py)),
-            ),
-        )?;
-        Ok(true)
-    })
+        let protected = slf
+            .getattr("protector")?
+            .call_method1("protect", (PyBytes::new(py, &json_bytes),))?;
+        let blob = extract_bytes_like(&protected)?;
+        return py
+            .detach(|| -> Result<bool, SqlErr> {
+                let mut conn = nat_py.get().conn.lock().unwrap_or_else(|e| e.into_inner());
+                conn.immediate_tx::<bool, SqlErr, _>(|tx| {
+                    let cnt = tx
+                        .query_scalar_i64("SELECT count(*) FROM queued", &[])?
+                        .unwrap_or(0);
+                    if cnt >= limit {
+                        return Ok(false);
+                    }
+                    tx.execute(
+                        "INSERT INTO queued(ts, blob) VALUES (?1, ?2)",
+                        &[SqlParam::Int(ets), SqlParam::Blob(&blob)],
+                    )?;
+                    Ok(true)
+                })
+            })
+            .map_err(|e| PyOSError::new_err(e.to_string()));
+    }
+    Err(PyOSError::new_err("Store not initialized"))
 }
 
 #[pyfunction]
 pub fn store_count(py: Python<'_>, slf: &Bound<'_, PyAny>) -> PyResult<i64> {
-    with_store_db_readonly(py, slf, |db| {
-        db.call_method1("execute", ("SELECT count(*) FROM queued",))?
-            .call_method0("fetchone")?
-            .get_item(0)?
-            .extract()
-    })
+    if let Some(nat) = get_native_store(slf) {
+        let nat_py = nat.unbind();
+        return py
+            .detach(|| -> Result<i64, SqlErr> {
+                let mut conn = nat_py.get().conn.lock().unwrap_or_else(|e| e.into_inner());
+                Ok(conn
+                    .query_scalar_i64("SELECT count(*) FROM queued", &[])?
+                    .unwrap_or(0))
+            })
+            .map_err(|e| PyOSError::new_err(e.to_string()));
+    }
+    Err(PyOSError::new_err("Store not initialized"))
 }
 
 #[pyfunction]
@@ -1672,7 +2317,23 @@ pub fn store_prune_sql(db: &Bound<'_, PyAny>, stamp: i64) -> PyResult<()> {
 
 #[pyfunction]
 pub fn store_prune(py: Python<'_>, slf: &Bound<'_, PyAny>, stamp: i64) -> PyResult<()> {
-    with_store_db(py, slf, |db| store_prune_sql(db, stamp))
+    let cutoff = stamp - MAX_AGE;
+    if let Some(nat) = get_native_store(slf) {
+        let nat_py = nat.unbind();
+        return py
+            .detach(|| -> Result<(), SqlErr> {
+                let mut conn = nat_py.get().conn.lock().unwrap_or_else(|e| e.into_inner());
+                conn.immediate_tx::<_, SqlErr, _>(|tx| {
+                    tx.execute(
+                        "DELETE FROM queued WHERE ts <= ?1 OR batch_id IN (SELECT batch_id FROM queued WHERE ts <= ?2)",
+                        &[SqlParam::Int(cutoff), SqlParam::Int(cutoff)],
+                    )?;
+                    Ok(())
+                })
+            })
+            .map_err(|e| PyOSError::new_err(e.to_string()));
+    }
+    Err(PyOSError::new_err("Store not initialized"))
 }
 
 #[pyfunction]
@@ -1681,85 +2342,204 @@ pub fn store_batch(
     slf: &Bound<'_, PyAny>,
     trusted_now: i64,
 ) -> PyResult<Py<PyAny>> {
-    let proto = py.import("agent.protocol")?;
-    let ev_cls = proto.getattr("Event")?;
-    with_store_db(py, slf, |db| {
-        store_prune_sql(db, trusted_now)?;
-        let head = db
-            .call_method1("execute", ("SELECT batch_id FROM queued ORDER BY id LIMIT 1",))?
-            .call_method0("fetchone")?;
-        if head.is_none() {
-            return Ok(py.None());
-        }
-        let bid_any = head.get_item(0)?;
-        if bid_any.is_none() {
-            let batch_id = new_uuid_v4()?;
-            let rows = db
-                .call_method1(
-                    "execute",
-                    ("SELECT id, blob FROM queued WHERE batch_id IS NULL ORDER BY id LIMIT 100",),
-                )?
-                .call_method0("fetchall")?;
-            let events_py = PyList::empty(py);
-            for r in rows.try_iter()? {
-                let row = r?;
-                let ident: i64 = row.get_item(0)?.extract()?;
-                let blob = row.get_item(1)?;
-                let val_obj = store_unseal(py, slf, &blob)?;
-                let val = val_obj.bind(py);
-                let subj: String = val.get_item("subject")?.extract()?;
-                if is_legacy_subject(&subj) {
-                    val.set_item("subject", AGENT_APP_NAME)?;
-                    let validated = ev_cls.call_method1("model_validate", (val,))?;
-                    let dk = PyDict::new(py);
-                    dk.set_item("mode", "json")?;
-                    let dumped = validated.call_method("model_dump", (), Some(&dk))?;
-                    let new_blob = store_seal(py, slf, &dumped)?;
-                    db.call_method1(
-                        "execute",
-                        ("UPDATE queued SET blob=? WHERE id=?", (new_blob.bind(py), ident)),
-                    )?;
+    let cutoff = trusted_now - MAX_AGE;
+    if let Some(nat) = get_native_store(slf) {
+        let nat_py = nat.unbind();
+        // Fast pure-Rust path when using native DPAPI
+        #[cfg(windows)]
+        if nat_py.get().use_native_dpapi {
+            let batch_res = py
+                .detach(|| -> Result<Option<(String, Vec<JsonVal>)>, String> {
+                    let mut conn = nat_py.get().conn.lock().unwrap_or_else(|e| e.into_inner());
+                    conn.immediate_tx::<Option<(String, Vec<JsonVal>)>, SqlErr, _>(|tx| {
+                        tx.execute(
+                            "DELETE FROM queued WHERE ts <= ?1 OR batch_id IN (SELECT batch_id FROM queued WHERE ts <= ?2)",
+                            &[SqlParam::Int(cutoff), SqlParam::Int(cutoff)],
+                        )?;
+                        let head = tx.query_one("SELECT batch_id FROM queued ORDER BY id LIMIT 1", &[])?;
+                        let Some(head_row) = head else {
+                            return Ok(None);
+                        };
+                        if let Some(bid) = head_row.opt_string(0) {
+                            let rows = tx.query_all(
+                                "SELECT blob FROM queued WHERE batch_id=?1 ORDER BY id",
+                                &[SqlParam::Str(&bid)],
+                            )?;
+                            let mut events_out = Vec::with_capacity(rows.len());
+                            for r in rows {
+                                let plain = nat_py
+                                    .get()
+                                    .unseal_bytes_native(r.blob(0))
+                                    .map_err(|m| SqlErr { code: -1, extended_code: -1, message: m })?;
+                                let jv = parse_json_val_relaxed(&plain)
+                                    .map_err(|m| SqlErr { code: -1, extended_code: -1, message: m })?;
+                                events_out.push(jv);
+                            }
+                            return Ok(Some((bid, events_out)));
+                        }
+                        let batch_id = new_uuid_v4()
+                            .map_err(|e| SqlErr { code: -1, extended_code: -1, message: e.to_string() })?;
+                        let rows = tx.query_all(
+                            "SELECT id, blob FROM queued WHERE batch_id IS NULL ORDER BY id LIMIT 100",
+                            &[],
+                        )?;
+                        let mut events_out = Vec::with_capacity(rows.len());
+                        for r in rows {
+                            let ident = r.i64(0);
+                            let plain = nat_py
+                                .get()
+                                .unseal_bytes_native(r.blob(1))
+                                .map_err(|m| SqlErr { code: -1, extended_code: -1, message: m })?;
+                            let mut jv = parse_json_val_relaxed(&plain)
+                                .map_err(|m| SqlErr { code: -1, extended_code: -1, message: m })?;
+                            let needs_norm = jv
+                                .get("subject")
+                                .and_then(|s| s.as_str())
+                                .is_some_and(is_legacy_subject);
+                            if needs_norm {
+                                if let Some(obj) = jv.as_object_mut() {
+                                    obj.insert("subject".to_string(), JsonVal::Str(AGENT_APP_NAME.to_string()));
+                                }
+                                let new_blob = nat_py
+                                    .get()
+                                    .seal_bytes_native(&jv.to_json_bytes())
+                                    .map_err(|m| SqlErr { code: -1, extended_code: -1, message: m })?;
+                                tx.execute(
+                                    "UPDATE queued SET blob=?1 WHERE id=?2",
+                                    &[SqlParam::Blob(&new_blob), SqlParam::Int(ident)],
+                                )?;
+                            }
+                            events_out.push(jv);
+                        }
+                        tx.execute(
+                            "UPDATE queued SET batch_id=?1 WHERE id IN (SELECT id FROM queued WHERE batch_id IS NULL ORDER BY id LIMIT 100)",
+                            &[SqlParam::Str(&batch_id)],
+                        )?;
+                        Ok(Some((batch_id, events_out)))
+                    })
+                    .map_err(|e| e.to_string())
+                })
+                .map_err(PyOSError::new_err)?;
+            return match batch_res {
+                None => Ok(py.None()),
+                Some((bid, evs)) => {
+                    let list = PyList::empty(py);
+                    for ev in evs {
+                        list.append(ev.to_py(py)?)?;
+                    }
+                    let out = PyDict::new(py);
+                    out.set_item("batch_id", bid)?;
+                    out.set_item("events", list)?;
+                    Ok(out.into_any().unbind())
                 }
-                events_py.append(val)?;
-            }
-            db.call_method1(
-                "execute",
-                (
-                    "UPDATE queued SET batch_id=? WHERE id IN\n                              (SELECT id FROM queued WHERE batch_id IS NULL ORDER BY id LIMIT 100)",
-                    (&batch_id,),
-                ),
-            )?;
-            let out = PyDict::new(py);
-            out.set_item("batch_id", batch_id)?;
-            out.set_item("events", events_py)?;
-            Ok(out.into_any().unbind())
-        } else {
-            let bid: String = bid_any.extract()?;
-            let rows = db
-                .call_method1(
-                    "execute",
-                    ("SELECT blob FROM queued WHERE batch_id=? ORDER BY id", (&bid,)),
-                )?
-                .call_method0("fetchall")?;
-            let events_py = PyList::empty(py);
-            for r in rows.try_iter()? {
-                let row = r?;
-                events_py.append(store_unseal(py, slf, &row.get_item(0)?)?)?;
+            };
+        }
+
+        // Custom protector path (still uses persistent SqlConn!)
+        let fetched = py
+            .detach(|| -> Result<Option<(Option<String>, Vec<(i64, Vec<u8>)>)>, SqlErr> {
+                let mut conn = nat_py.get().conn.lock().unwrap_or_else(|e| e.into_inner());
+                conn.immediate_tx::<Option<(Option<String>, Vec<(i64, Vec<u8>)>)>, SqlErr, _>(|tx| {
+                    tx.execute(
+                        "DELETE FROM queued WHERE ts <= ?1 OR batch_id IN (SELECT batch_id FROM queued WHERE ts <= ?2)",
+                        &[SqlParam::Int(cutoff), SqlParam::Int(cutoff)],
+                    )?;
+                    let head = tx.query_one("SELECT batch_id FROM queued ORDER BY id LIMIT 1", &[])?;
+                    let Some(head_row) = head else {
+                        return Ok(None);
+                    };
+                    if let Some(bid) = head_row.opt_string(0) {
+                        let rows = tx.query_all(
+                            "SELECT id, blob FROM queued WHERE batch_id=?1 ORDER BY id",
+                            &[SqlParam::Str(&bid)],
+                        )?;
+                        let items = rows.into_iter().map(|r| (r.i64(0), r.blob(1).to_vec())).collect();
+                        Ok(Some((Some(bid), items)))
+                    } else {
+                        let rows = tx.query_all(
+                            "SELECT id, blob FROM queued WHERE batch_id IS NULL ORDER BY id LIMIT 100",
+                            &[],
+                        )?;
+                        let items = rows.into_iter().map(|r| (r.i64(0), r.blob(1).to_vec())).collect();
+                        Ok(Some((None, items)))
+                    }
+                })
+            })
+            .map_err(|e| PyOSError::new_err(e.to_string()))?;
+
+        let Some((existing_bid, rows)) = fetched else {
+            return Ok(py.None());
+        };
+        let events_py = PyList::empty(py);
+        if let Some(bid) = existing_bid {
+            for (_, blob) in rows {
+                events_py.append(store_unseal(py, slf, PyBytes::new(py, &blob).as_any())?)?;
             }
             let out = PyDict::new(py);
             out.set_item("batch_id", bid)?;
             out.set_item("events", events_py)?;
-            Ok(out.into_any().unbind())
+            return Ok(out.into_any().unbind());
         }
-    })
+        let batch_id = new_uuid_v4()?;
+        let mut updates: Vec<(i64, Vec<u8>)> = Vec::new();
+        for (ident, blob) in rows {
+            let val_obj = store_unseal(py, slf, PyBytes::new(py, &blob).as_any())?;
+            let val = val_obj.bind(py);
+            let subj: String = val.get_item("subject")?.extract()?;
+            if is_legacy_subject(&subj) {
+                val.set_item("subject", AGENT_APP_NAME)?;
+                let ev_cls = cached_event_cls(py)?;
+                let validated = ev_cls.call_method1("model_validate", (val,))?;
+                let dk = PyDict::new(py);
+                dk.set_item("mode", "json")?;
+                let dumped = validated.call_method("model_dump", (), Some(&dk))?;
+                let new_blob = store_seal(py, slf, &dumped)?;
+                updates.push((ident, extract_bytes_like(new_blob.bind(py))?));
+            }
+            events_py.append(val)?;
+        }
+        let bid_clone = batch_id.clone();
+        py.detach(|| -> Result<(), SqlErr> {
+            let mut conn = nat_py.get().conn.lock().unwrap_or_else(|e| e.into_inner());
+            conn.immediate_tx::<_, SqlErr, _>(|tx| {
+                for (ident, nb) in &updates {
+                    tx.execute(
+                        "UPDATE queued SET blob=?1 WHERE id=?2",
+                        &[SqlParam::Blob(nb), SqlParam::Int(*ident)],
+                    )?;
+                }
+                tx.execute(
+                    "UPDATE queued SET batch_id=?1 WHERE id IN (SELECT id FROM queued WHERE batch_id IS NULL ORDER BY id LIMIT 100)",
+                    &[SqlParam::Str(&bid_clone)],
+                )?;
+                Ok(())
+            })
+        })
+        .map_err(|e| PyOSError::new_err(e.to_string()))?;
+        let out = PyDict::new(py);
+        out.set_item("batch_id", batch_id)?;
+        out.set_item("events", events_py)?;
+        return Ok(out.into_any().unbind());
+    }
+    Err(PyOSError::new_err("Store not initialized"))
 }
 
 #[pyfunction]
 pub fn store_ack(py: Python<'_>, slf: &Bound<'_, PyAny>, batch_id: &str) -> PyResult<()> {
-    with_store_db(py, slf, |db| {
-        db.call_method1("execute", ("DELETE FROM queued WHERE batch_id=?", (batch_id,)))?;
-        Ok(())
-    })
+    if let Some(nat) = get_native_store(slf) {
+        let nat_py = nat.unbind();
+        let bid = batch_id.to_string();
+        return py
+            .detach(|| -> Result<(), SqlErr> {
+                let mut conn = nat_py.get().conn.lock().unwrap_or_else(|e| e.into_inner());
+                conn.immediate_tx::<_, SqlErr, _>(|tx| {
+                    tx.execute("DELETE FROM queued WHERE batch_id=?1", &[SqlParam::Str(&bid)])?;
+                    Ok(())
+                })
+            })
+            .map_err(|e| PyOSError::new_err(e.to_string()));
+    }
+    Err(PyOSError::new_err("Store not initialized"))
 }
 
 #[pyfunction]
@@ -1770,53 +2550,77 @@ pub fn store_clear(
     pending: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<()> {
     let pend_opt = pending.filter(|p| !p.is_none() && p.is_truthy().unwrap_or(false));
-    with_store_db(py, slf, |db| {
-        db.call_method1("execute", ("DELETE FROM queued",))?;
-        db.call_method1("execute", ("DELETE FROM agent_state",))?;
-        db.call_method1("execute", ("DELETE FROM quota_state",))?;
-        if let Some(p) = pend_opt {
-            let sealed = store_seal(py, slf, p)?;
-            db.call_method1(
-                "execute",
-                ("INSERT INTO agent_state VALUES (1, ?)", (sealed.bind(py),)),
-            )?;
-        }
-        Ok(())
-    })?;
-    if slf.getattr("publish_removal_proof")?.is_truthy()? {
-        let keep_proof = match pend_opt {
-            Some(p) => p
-                .call_method1("get", ("retired_proof",))?
-                .is_truthy()
-                .unwrap_or(false),
-            None => false,
-        };
-        if !keep_proof {
-            let dir_str = slf.getattr("path")?.str()?.extract::<String>()?;
-            let dir_pb = PathBuf::from(dir_str);
-            for name in ["removal-proof.dpapi", "removal-proof.pending"] {
-                let _ = std::fs::remove_file(dir_pb.join(name));
+    let keep_proof = match pend_opt {
+        Some(p) => dict_get_bool(p, "retired_proof", false)?,
+        None => false,
+    };
+    if let Some(nat) = get_native_store(slf) {
+        let nat_py = nat.unbind();
+        let sealed_pending: Option<Vec<u8>> = match pend_opt {
+            Some(p) => {
+                let s = store_seal(py, slf, p)?;
+                Some(extract_bytes_like(s.bind(py))?)
             }
-        }
+            None => None,
+        };
+        let pub_proof = nat_py.get().publish_removal_proof;
+        let dir_pb = nat_py.get().dir_path.clone();
+        return py
+            .detach(|| -> Result<(), SqlErr> {
+                let mut conn = nat_py.get().conn.lock().unwrap_or_else(|e| e.into_inner());
+                conn.immediate_tx::<_, SqlErr, _>(|tx| {
+                    tx.execute("DELETE FROM queued", &[])?;
+                    tx.execute("DELETE FROM agent_state", &[])?;
+                    tx.execute("DELETE FROM quota_state", &[])?;
+                    if let Some(ref blob) = sealed_pending {
+                        tx.execute(
+                            "INSERT INTO agent_state VALUES (1, ?1)",
+                            &[SqlParam::Blob(blob)],
+                        )?;
+                    }
+                    Ok(())
+                })?;
+                if pub_proof && !keep_proof {
+                    for name in ["removal-proof.dpapi", "removal-proof.pending"] {
+                        let _ = std::fs::remove_file(dir_pb.join(name));
+                    }
+                }
+                let _ = conn.exec_batch("PRAGMA wal_checkpoint(TRUNCATE)");
+                Ok(())
+            })
+            .map_err(|e| PyOSError::new_err(e.to_string()));
     }
-    with_store_db_readonly(py, slf, |db| {
-        db.call_method1("execute", ("PRAGMA wal_checkpoint(TRUNCATE)",))?;
-        Ok(())
-    })
+    Err(PyOSError::new_err("Store not initialized"))
 }
 
 #[pyfunction]
 pub fn store_read_quota(py: Python<'_>, slf: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
-    with_store_db_readonly(py, slf, |db| {
-        let row = db
-            .call_method1("execute", ("SELECT blob FROM quota_state WHERE singleton=1",))?
-            .call_method0("fetchone")?;
-        if row.is_none() {
-            Ok(PyDict::new(py).into_any().unbind())
-        } else {
-            store_unseal(py, slf, &row.get_item(0)?)
+    if let Some(nat) = get_native_store(slf) {
+        let nat_py = nat.unbind();
+        let blob_opt: Option<Vec<u8>> = py
+            .detach(|| -> Result<Option<Vec<u8>>, SqlErr> {
+                let mut conn = nat_py.get().conn.lock().unwrap_or_else(|e| e.into_inner());
+                Ok(conn
+                    .query_one("SELECT blob FROM quota_state WHERE singleton=1", &[])?
+                    .map(|r| r.blob(0).to_vec()))
+            })
+            .map_err(|e| PyOSError::new_err(e.to_string()))?;
+        let Some(blob) = blob_opt else {
+            return Ok(PyDict::new(py).into_any().unbind());
+        };
+        #[cfg(windows)]
+        if nat_py.get().use_native_dpapi {
+            let jval = py
+                .detach(|| {
+                    let plain = nat_py.get().unseal_bytes_native(&blob)?;
+                    parse_json_val_relaxed(&plain)
+                })
+                .map_err(PyOSError::new_err)?;
+            return jval.to_py(py);
         }
-    })
+        return store_unseal(py, slf, PyBytes::new(py, &blob).as_any());
+    }
+    Ok(PyDict::new(py).into_any().unbind())
 }
 
 #[pyfunction]
@@ -1825,17 +2629,47 @@ pub fn store_write_quota(
     slf: &Bound<'_, PyAny>,
     value: &Bound<'_, PyAny>,
 ) -> PyResult<()> {
-    let sealed = store_seal(py, slf, value)?;
-    with_store_db(py, slf, |db| {
-        db.call_method1(
-            "execute",
-            (
-                "INSERT INTO quota_state VALUES (1, ?) ON CONFLICT(singleton) DO UPDATE SET blob=excluded.blob",
-                (sealed.bind(py),),
-            ),
-        )?;
-        Ok(())
-    })
+    let jval = JsonVal::from_py(value)?;
+    if let Some(nat) = get_native_store(slf) {
+        let nat_py = nat.unbind();
+        let sealed_vec: Vec<u8> = {
+            #[cfg(windows)]
+            if nat_py.get().use_native_dpapi {
+                py.detach(|| {
+                    let raw = jval.to_json_bytes();
+                    nat_py.get().seal_bytes_native(&raw)
+                })
+                .map_err(PyOSError::new_err)?
+            } else {
+                let raw = py.detach(|| jval.to_json_bytes());
+                let protected = slf
+                    .getattr("protector")?
+                    .call_method1("protect", (PyBytes::new(py, &raw),))?;
+                extract_bytes_like(&protected)?
+            }
+            #[cfg(not(windows))]
+            {
+                let raw = py.detach(|| jval.to_json_bytes());
+                let protected = slf
+                    .getattr("protector")?
+                    .call_method1("protect", (PyBytes::new(py, &raw),))?;
+                extract_bytes_like(&protected)?
+            }
+        };
+        return py
+            .detach(|| -> Result<(), SqlErr> {
+                let mut conn = nat_py.get().conn.lock().unwrap_or_else(|e| e.into_inner());
+                conn.immediate_tx::<_, SqlErr, _>(|tx| {
+                    tx.execute(
+                        "INSERT INTO quota_state VALUES (1, ?1) ON CONFLICT(singleton) DO UPDATE SET blob=excluded.blob",
+                        &[SqlParam::Blob(&sealed_vec)],
+                    )?;
+                    Ok(())
+                })
+            })
+            .map_err(|e| PyOSError::new_err(e.to_string()));
+    }
+    Err(PyOSError::new_err("Store not initialized"))
 }
 
 #[pyfunction]
@@ -1857,6 +2691,7 @@ pub fn dns_proxy_init(
     slf.setattr("decide", decide)?;
     slf.setattr("blocked", blocked)?;
     slf.setattr("queried", queried.map(|q| q.clone().unbind()).unwrap_or_else(|| py.None()))?;
+    slf.setattr("_ogk_native_dns_proxy", true)?;
     Ok(())
 }
 
@@ -1869,7 +2704,35 @@ pub fn fp_domain_filter_init(
     service_domain: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<()> {
     slf.setattr("catalog", catalog)?;
-    slf.setattr("service_domain", service_domain.map(|s| s.clone().unbind()).unwrap_or_else(|| py.None()))?;
+    let svc_opt: Option<String> = match service_domain {
+        Some(s) if !s.is_none() => Some(s.extract()?),
+        _ => None,
+    };
+    slf.setattr(
+        "service_domain",
+        service_domain
+            .map(|s| s.clone().unbind())
+            .unwrap_or_else(|| py.None()),
+    )?;
+    let mut cat_map = HashMap::new();
+    if let Ok(d) = catalog.cast::<PyDict>() {
+        cat_map.reserve(d.len());
+        for (k, v) in d.iter() {
+            if let (Ok(ks), Ok(vs)) = (k.extract::<String>(), v.extract::<String>()) {
+                cat_map.insert(ks, vs);
+            }
+        }
+    }
+    slf.setattr(
+        "_native",
+        Py::new(
+            py,
+            NativeDomainFilter {
+                catalog: cat_map,
+                service_domain: svc_opt,
+            },
+        )?,
+    )?;
     Ok(())
 }
 

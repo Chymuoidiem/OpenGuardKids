@@ -9,7 +9,7 @@ use std::net::IpAddr;
 use std::path::PathBuf;
 
 use crate::cli_launchers::{encode_ps16, nowin_flags, py_print, utf8_env};
-use crate::json_jcs::extract_bytes_like;
+use crate::json_jcs::{extract_bytes_like, parse_json_val_relaxed, JsonVal};
 use crate::security::{ct_eq_bytes, sha256_bytes};
 
 const VIRTUAL_ADAPTER_TAGS: [&str; 17] = [
@@ -1008,9 +1008,9 @@ pub fn cli_inst_detect_web_filter_defaults(
     let Some(last) = out.trim().lines().last() else {
         return Ok(py.None());
     };
-    let json_mod = py.import("json")?;
-    let mut rows = match json_mod.call_method1("loads", (last,)) {
-        Ok(v) => v,
+    let last_s = last.to_string();
+    let mut rows = match py.detach(move || parse_json_val_relaxed(last_s.as_bytes())) {
+        Ok(v) => v.to_py(py)?.into_bound(py),
         Err(_) => return Ok(py.None()),
     };
     if rows.is_instance_of::<PyDict>() {
@@ -1060,33 +1060,26 @@ pub fn cli_inst_read_web_filter_status(
     status.set_item("interface", "")?;
     status.set_item("upstream", "")?;
 
-    let rkw = PyDict::new(py);
-    rkw.set_item("encoding", "utf-8-sig")?;
-    let raw = match dd
-        .call_method1("joinpath", ("config.json",))?
-        .getattr("read_text")?
-        .call((), Some(&rkw))
-    {
-        Ok(r) => r,
-        Err(_) => return Ok(status.unbind()),
-    };
-    let active = dd
-        .call_method1("joinpath", ("f2-network-backup.json",))?
-        .call_method0("is_file")?
-        .is_truthy()?;
-    let settings = match py.import("json")?.call_method1("loads", (raw,)) {
-        Ok(s) => s,
-        Err(_) => return Ok(status.unbind()),
+    let dd_str: String = dd.str()?.extract()?;
+    let read_res: Option<(bool, JsonVal)> = py.detach(move || {
+        let base = PathBuf::from(dd_str);
+        let raw = std::fs::read(base.join("config.json")).ok()?;
+        let stripped = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
+        let parsed = parse_json_val_relaxed(stripped).ok()?;
+        let active = base.join("f2-network-backup.json").is_file();
+        Some((active, parsed))
+    });
+    let Some((active, settings_jv)) = read_res else {
+        return Ok(status.unbind());
     };
     status.set_item("known", true)?;
     status.set_item("active", active)?;
-    if settings.is_instance_of::<PyDict>() {
-        let auto = settings.call_method1("get", ("dns_auto",))?;
-        if auto.is_instance_of::<PyDict>() {
-            status.set_item("configured", true)?;
-            status.set_item("interface", auto.call_method1("get", ("interface", ""))?.str()?)?;
-            status.set_item("upstream", auto.call_method1("get", ("upstream", ""))?.str()?)?;
-        }
+    if let Some(JsonVal::Object(auto)) = settings_jv.get("dns_auto") {
+        status.set_item("configured", true)?;
+        let iface = auto.get("interface").and_then(|v| v.as_str()).unwrap_or("");
+        let up = auto.get("upstream").and_then(|v| v.as_str()).unwrap_or("");
+        status.set_item("interface", iface)?;
+        status.set_item("upstream", up)?;
     }
     Ok(status.unbind())
 }
@@ -1424,12 +1417,23 @@ pub fn cli_inst_probe_python_executable(
         return Ok(py.None());
     }
     let out_s: String = proc.getattr("stdout")?.extract()?;
-    let info = match py.import("json")?.call_method1("loads", (out_s.trim(),)) {
+    let trimmed = out_s.trim().to_string();
+    let info_jv = match py.detach(move || parse_json_val_relaxed(trimmed.as_bytes())) {
         Ok(v) => v,
         Err(_) => return Ok(py.None()),
     };
-    let ver_list: Vec<u32> = info.call_method1("get", ("ver", (0u32, 0u32, 0u32)))?.extract()?;
-    let bits: i32 = info.call_method1("get", ("bits", 0i32))?.extract()?;
+    let ver_list: Vec<u32> = info_jv
+        .get("ver")
+        .and_then(|v| match v {
+            JsonVal::Array(a) => Some(
+                a.iter()
+                    .map(|x| x.as_i64().unwrap_or(0).max(0) as u32)
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .unwrap_or_else(|| vec![0, 0, 0]);
+    let bits: i32 = info_jv.get("bits").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
     let vt = (
         *ver_list.first().unwrap_or(&0),
         *ver_list.get(1).unwrap_or(&0),
@@ -1695,10 +1699,15 @@ pub fn cli_inst_detect_local_defaults(
 
     let setup_file = root_p.call_method1("joinpath", (setup_name,))?;
     if setup_file.call_method0("is_file")?.is_truthy()? {
-        let rkw = PyDict::new(py);
-        rkw.set_item("encoding", "utf-8")?;
-        if let Ok(raw) = setup_file.getattr("read_text")?.call((), Some(&rkw)) {
-            if let Ok(loaded) = py.import("json")?.call_method1("loads", (raw,)) {
+        let sf_str: String = setup_file.str()?.extract()?;
+        let loaded_opt: Option<JsonVal> = py.detach(move || {
+            let raw = std::fs::read(&sf_str).ok()?;
+            let stripped = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
+            parse_json_val_relaxed(stripped).ok()
+        });
+        if let Some(jv) = loaded_opt {
+            if let Ok(py_obj) = jv.to_py(py) {
+                let loaded = py_obj.bind(py);
                 if loaded.is_instance_of::<PyDict>() {
                     let orig = loaded.call_method1("get", ("origin",))?;
                     if orig.is_instance_of::<pyo3::types::PyString>() {
@@ -2226,10 +2235,8 @@ pub fn cli_inst_export_child_bundle(
             Some(c) => setup_p.set_item("ca_pem", c)?,
             None => setup_p.set_item("ca_pem", py.None())?,
         }
-        let jkw = PyDict::new(py);
-        jkw.set_item("indent", 2)?;
-        jkw.set_item("ensure_ascii", false)?;
-        let jtxt: String = py.import("json")?.getattr("dumps")?.call((setup_p,), Some(&jkw))?.extract()?;
+        let jv = JsonVal::from_py(setup_p.as_any())?;
+        let jtxt = py.detach(|| jv.to_json_pretty_string(2));
         let w2 = PyDict::new(py);
         w2.set_item("encoding", "utf-8")?;
         let setup_name: String = mod_obj.getattr("SETUP_CONFIG_NAME")?.extract()?;
@@ -4322,8 +4329,9 @@ pub fn cli_inst_main(
             ekw.set_item("cert_pem", if cert_a.is_none() { py.None() } else { path_cls.call1((cert_a,))?.unbind() })?;
             ekw.set_item("overwrite", args.getattr("overwrite")?)?;
             let res = mod_obj.getattr("export_child_bundle")?.call((path_cls.call1((args.getattr("dest")?,))?,), Some(&ekw))?;
-            let jkw = PyDict::new(py); jkw.set_item("ensure_ascii", false)?; jkw.set_item("indent", 2)?;
-            py_print(py, py.import("json")?.getattr("dumps")?.call((res,), Some(&jkw))?.str()?.extract::<String>()?)?;
+            let jv = JsonVal::from_py(&res)?;
+            let txt = py.detach(|| jv.to_json_pretty_string(2));
+            py_print(py, txt)?;
             Ok(0)
         }
         Some("export-zip") => {
@@ -4345,8 +4353,9 @@ pub fn cli_inst_main(
                     summary.set_item(kv.get_item(0)?, kv.get_item(1)?)?;
                 }
             }
-            let jkw = PyDict::new(py); jkw.set_item("ensure_ascii", false)?; jkw.set_item("indent", 2)?;
-            py_print(py, py.import("json")?.getattr("dumps")?.call((summary,), Some(&jkw))?.str()?.extract::<String>()?)?;
+            let jv = JsonVal::from_py(summary.as_any())?;
+            let txt = py.detach(|| jv.to_json_pretty_string(2));
+            py_print(py, txt)?;
             Ok(0)
         }
         _ => {

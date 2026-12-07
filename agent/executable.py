@@ -1,5 +1,8 @@
 """Read-only executable fingerprints; an unstable file never supplies a digest."""
+from pathlib import Path
 import _ogk_rust
+
+_ORIG_PATH_OPEN = Path.open
 
 
 def file_identity(stat):

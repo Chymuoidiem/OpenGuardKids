@@ -6,9 +6,23 @@ use pyo3::types::{PyDict, PyList, PyTuple};
 use std::collections::HashSet;
 use std::net::IpAddr;
 use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use crate::json_jcs::{parse_json_val_relaxed, JsonVal};
+use crate::security::new_uuid_v4;
+
+static CACHED_PRINT: OnceLock<Py<PyAny>> = OnceLock::new();
 
 pub(crate) fn py_print(py: Python<'_>, text: impl AsRef<str>) -> PyResult<()> {
-    py.import("builtins")?.getattr("print")?.call1((text.as_ref(),))?;
+    let f = if let Some(c) = CACHED_PRINT.get() {
+        c.bind(py).clone()
+    } else {
+        let obj = py.import("builtins")?.getattr("print")?;
+        let _ = CACHED_PRINT.set(obj.clone().unbind());
+        obj
+    };
+    f.call1((text.as_ref(),))?;
     Ok(())
 }
 
@@ -595,7 +609,9 @@ pub fn cli_lan_detect_local_ipv4_candidates(
         let rc: i32 = proc.getattr("returncode")?.extract()?;
         let stdout: String = proc.getattr("stdout")?.extract()?;
         if rc == 0 && !stdout.trim().is_empty() {
-            if let Ok(parsed) = py.import("json")?.call_method1("loads", (stdout.trim(),)) {
+            let trimmed = stdout.trim().to_string();
+            if let Ok(jv) = py.detach(move || parse_json_val_relaxed(trimmed.as_bytes())) {
+                let parsed = jv.to_py(py)?.into_bound(py);
                 let items: Vec<Bound<'_, PyAny>> = if parsed.is_instance_of::<PyList>() {
                     parsed.try_iter()?.collect::<PyResult<Vec<_>>>()?
                 } else {
@@ -1135,10 +1151,8 @@ pub fn cli_lan_main(
     let info = mod_obj.getattr("prepare_lan_environment")?.call((public_host,), Some(&p_kw))?;
 
     if args.getattr("prepare_only")?.is_truthy()? {
-        let j_kw = PyDict::new(py);
-        j_kw.set_item("ensure_ascii", false)?;
-        j_kw.set_item("indent", 2)?;
-        let txt: String = py.import("json")?.getattr("dumps")?.call((&info,), Some(&j_kw))?.extract()?;
+        let jv = JsonVal::from_py(&info)?;
+        let txt = py.detach(|| jv.to_json_pretty_string(2));
         py_print(py, txt)?;
         return Ok(0);
     }
@@ -1242,9 +1256,8 @@ pub fn cli_bm_write(
     let result = cli_bm_summary(py, vlist.as_any())?.into_bound(py);
     result.set_item("unit", unit)?;
     result.set_item("raw", path.str()?)?;
-    let j_kw = PyDict::new(py);
-    j_kw.set_item("ensure_ascii", true)?;
-    let line: String = py.import("json")?.getattr("dumps")?.call((&result,), Some(&j_kw))?.extract()?;
+    let jv = JsonVal::from_py(result.as_any())?;
+    let line = py.detach(|| jv.to_json_string());
     py_print(py, line)?;
     if vlen < 30 {
         let stderr = py.import("sys")?.getattr("stderr")?;
@@ -1307,15 +1320,16 @@ pub fn cli_bm_process_samples(
 ) -> PyResult<Py<PyList>> {
     let psutil = py.import("psutil")?;
     let time_mod = py.import("time")?;
-    let slp = match sleep {
-        Some(s) if !s.is_none() => s.clone(),
-        _ => time_mod.getattr("sleep")?,
-    };
+    let custom_slp = sleep.filter(|s| !s.is_none());
     let proc_obj = psutil.call_method1("Process", (pid,))?;
     proc_obj.call_method1("cpu_percent", (py.None(),))?;
     let mut rows: Vec<Py<PyAny>> = Vec::with_capacity(samples);
     for idx in 0..samples {
-        slp.call1((interval,))?;
+        if let Some(s) = custom_slp {
+            s.call1((interval,))?;
+        } else if interval > 0.0 {
+            py.detach(|| std::thread::sleep(Duration::from_secs_f64(interval)));
+        }
         let cm = proc_obj.call_method0("oneshot")?;
         cm.call_method0("__enter__")?;
         let row_res = (|| -> PyResult<Py<PyAny>> {
@@ -1484,16 +1498,17 @@ pub fn cli_bm_wait_for(
         Some(c) if !c.is_none() => c.clone(),
         _ => time_mod.getattr("monotonic")?,
     };
-    let slp = match sleep {
-        Some(s) if !s.is_none() => s.clone(),
-        _ => time_mod.getattr("sleep")?,
-    };
+    let custom_slp = sleep.filter(|s| !s.is_none());
     let deadline: f64 = clk.call0()?.extract::<f64>()? + timeout;
     while clk.call0()?.extract::<f64>()? < deadline {
         if predicate.call0()?.is_truthy()? {
             return Ok(true);
         }
-        slp.call1((poll,))?;
+        if let Some(s) = custom_slp {
+            s.call1((poll,))?;
+        } else if poll > 0.0 {
+            py.detach(|| std::thread::sleep(Duration::from_secs_f64(poll)));
+        }
     }
     Ok(false)
 }
@@ -1643,12 +1658,11 @@ pub fn cli_bm_command_samples(
         Some(s) if !s.is_none() => s.clone(),
         _ => time_mod.getattr("sleep")?,
     };
-    let uuid4 = py.import("uuid")?.getattr("uuid4")?;
     let mut rows: Vec<Py<PyAny>> = Vec::with_capacity(samples);
     for idx in 0..samples {
         let started: f64 = clk.call0()?.extract()?;
         let body = PyDict::new(py);
-        body.set_item("operation_id", uuid4.call0()?.str()?)?;
+        body.set_item("operation_id", new_uuid_v4()?)?;
         body.set_item("device_id", device)?;
         body.set_item("kind", kind)?;
         body.set_item("ttl_seconds", 60)?;
@@ -1892,7 +1906,11 @@ pub fn cli_mf1_main(py: Python<'_>, mod_obj: &Bound<'_, PyAny>) -> PyResult<i32>
     let rkw = PyDict::new(py);
     rkw.set_item("encoding", "utf-8-sig")?;
     let raw_tok: String = args.getattr("credentials")?.getattr("read_text")?.call((), Some(&rkw))?.extract()?;
-    let token = py.import("json")?.call_method1("loads", (raw_tok,))?;
+    let token = py
+        .detach(move || parse_json_val_relaxed(raw_tok.as_bytes()))
+        .map_err(PyValueError::new_err)?
+        .to_py(py)?
+        .into_bound(py);
 
     let threading = py.import("threading")?;
     let stop = threading.call_method0("Event")?;
@@ -2041,17 +2059,11 @@ pub fn cli_mf1_main(py: Python<'_>, mod_obj: &Bound<'_, PyAny>) -> PyResult<i32>
     pkw.set_item("parents", true)?;
     pkw.set_item("exist_ok", true)?;
     out_path.getattr("parent")?.getattr("mkdir")?.call((), Some(&pkw))?;
-    let json = py.import("json")?;
-    let j1 = PyDict::new(py);
-    j1.set_item("ensure_ascii", false)?;
-    j1.set_item("indent", 2)?;
-    let pretty = json.getattr("dumps")?.call((&res,), Some(&j1))?;
+    let jv = JsonVal::from_py(res.as_any())?;
+    let (pretty, compact) = py.detach(|| (jv.to_json_pretty_string(2), jv.to_json_string()));
     let wkw = PyDict::new(py);
     wkw.set_item("encoding", "utf-8")?;
     out_path.getattr("write_text")?.call((pretty,), Some(&wkw))?;
-    let j2 = PyDict::new(py);
-    j2.set_item("ensure_ascii", true)?;
-    let compact: String = json.getattr("dumps")?.call((&res,), Some(&j2))?.extract()?;
     py_print(py, compact)?;
     let consumed: i64 = balances.get_item("consumed")?.extract()?;
     Ok(if dispatch.is_some() && consumed == seconds { 0 } else { 1 })
@@ -2144,7 +2156,8 @@ fn obs_record(
         let s_val: i64 = started.extract()?;
         row.set_item("since_start_sec", ((qpc_val - s_val) as f64) / 1_000_000_000.0)?;
     }
-    let line: String = py.import("json")?.call_method1("dumps", (&row,))?.extract()?;
+    let jv = JsonVal::from_py(row.as_any())?;
+    let line = py.detach(|| jv.to_json_string());
     let out = slf.getattr("output")?;
     out.call_method1("write", (format!("{line}\n"),))?;
     out.call_method0("flush")?;
@@ -2532,14 +2545,13 @@ pub fn cli_vm_main(py: Python<'_>, mod_obj: &Bound<'_, PyAny>) -> PyResult<()> {
         let status_path = format!("/devices/{device}/agent-status");
         let time_mod = py.import("time")?;
         let mono = time_mod.getattr("monotonic")?;
-        let sleep = time_mod.getattr("sleep")?;
         if mode == "status" || mode == "expect-no-tray" {
             let report = api_call("GET", &status_path, None)?;
             py_print(py, report.str()?.extract::<String>()?)?;
             if mode == "expect-no-tray" {
                 let deadline = mono.call0()?.extract::<f64>()? + 75.0;
                 while mono.call0()?.extract::<f64>()? < deadline {
-                    sleep.call1((5,))?;
+                    py.detach(|| std::thread::sleep(Duration::from_secs(5)));
                     let cur = api_call("GET", &status_path, None)?;
                     for f in ["boot_id", "sequence", "last_heartbeat"] {
                         if !cur.get_item(f)?.eq(&report.get_item(f)?)? {
@@ -2566,7 +2578,7 @@ pub fn cli_vm_main(py: Python<'_>, mod_obj: &Bound<'_, PyAny>) -> PyResult<()> {
                     mod_obj.call_method1("check", (!rep.get_item("quota_used_sec")?.is_none(), "Heartbeat reports this device's used quota"))?;
                     return Ok(());
                 }
-                sleep.call1((1,))?;
+                py.detach(|| std::thread::sleep(Duration::from_secs(1)));
             }
             return Err(PySystemExit::new_err("FAIL: no consecutive heartbeat in 75 s"));
         }
@@ -2597,7 +2609,7 @@ pub fn cli_vm_main(py: Python<'_>, mod_obj: &Bound<'_, PyAny>) -> PyResult<()> {
                 py_print(py, "MANUAL: observe the Windows console and record the result.")?;
                 return Ok(());
             }
-            sleep.call1((0.2f64,))?;
+            py.detach(|| std::thread::sleep(Duration::from_millis(200)));
         }
         Err(PySystemExit::new_err("FAIL: command did not reach a terminal state"))
     })();

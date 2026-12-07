@@ -1,46 +1,33 @@
 use base64::Engine;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use pyo3::types::{PyAny, PyDict, PyList, PySet};
-use std::collections::HashSet;
+use pyo3::types::{PyAny, PyDict, PySet};
 
-use crate::json_jcs::{canonical_vec, extract_bytes_like};
-use crate::sa;
+use crate::json_jcs::extract_bytes_like;
 use crate::security::{ct_eq_bytes, decrypt_aead, encrypt_aead, new_uuid_v4, random_bytes, sha256_hex};
-use crate::server_core::{apply_preset, current_revision, default_draft, draft_from_payload, policy_digest, policy_document, privacy_proof_hash, save_revision, signed_envelope, TransactionCtx};
+use crate::server_core::{apply_preset, current_revision, default_draft, draft_from_payload, policy_digest, policy_document, privacy_proof_hash, save_revision, TransactionCtx};
+use crate::server_db::{
+    make_api_error, native_ac_acknowledge_command, native_ac_agent_status, native_ac_authenticate,
+    native_ac_batch_events, native_ac_control, native_ac_get_command, native_ac_hint,
+    native_ac_issue_command, native_ac_request_history, native_ac_review_request,
+    native_ac_submit_child_view, native_ac_submit_request, native_ac_transparency,
+    native_dev_get_device, native_dev_list_devices, native_res_acknowledge_policy,
+    native_res_audit_history, native_res_children, native_res_get_child, native_res_policy_history,
+    native_res_read_policy, sa_exec, sa_scalar, sa_scalar_model,
+};
 use crate::server_http_auth::{
     auth_use_capability, auth_verify_login, err_missing, err_unauthorized, http_active_device,
-    http_audit, http_browser, http_child_query, http_device_query, http_engine, http_now,
-    http_owned_child, http_owned_device, http_page, http_peer, http_rate, http_settings,
-    live_publish,
+    http_audit, http_browser, http_engine, http_now, http_owned_child, http_owned_device,
+    http_peer, http_rate, http_settings, live_publish,
 };
 use crate::time_tz::{day_bounds, local_day, utc_text_from_ts};
 
 const ACCESS_SECONDS: i64 = 900;
 const REFRESH_SECONDS: i64 = 30 * 86400;
 const ENROLL_ALPHABET: &[u8; 32] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
-const CHILD_AUDIT_ACTIONS: &[&str] = &[
-    "policy.updated",
-    "policy.applied",
-    "quota.pause",
-    "quota.pause_cancelled",
-    "quota.task_created",
-    "quota.task_approved",
-    "quota.task_rejected",
-    "quota.offline_reserved",
-    "agent.command_created",
-    "agent.request_reviewed",
-];
 
 fn api_error(py: Python<'_>, status: u16, code: &str, message: &str) -> PyErr {
-    if let Ok(m) = py.import("server.app.http") {
-        if let Ok(cls) = m.getattr("ApiError") {
-            if let Ok(inst) = cls.call1((status, code, message)) {
-                return PyErr::from_value(inst);
-            }
-        }
-    }
-    PyValueError::new_err(message.to_string())
+    make_api_error(py, status, code, message, None)
 }
 
 fn hex_decode(s: &str) -> Result<Vec<u8>, String> {
@@ -164,17 +151,17 @@ pub fn dev_current_key(
     timestamp: i64,
 ) -> PyResult<Py<PyAny>> {
     let dpk_cls = py.import("server.app.models")?.getattr("DevicePolicyKey")?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
-    let did = device.getattr("id")?;
-    let stmt = select_fn.call1((&dpk_cls,))?.call_method1(
-        "where",
-        (
-            sa::eq(&dpk_cls.getattr("device_id")?, did)?,
-            sa::le(&dpk_cls.getattr("activate_at")?, timestamp)?,
-            dpk_cls.getattr("retire_at")?.call_method1("is_", (py.None(),))?,
-        ),
-    )?;
-    Ok(db.call_method1("scalar", (stmt,))?.unbind())
+    let p = PyDict::new(py);
+    p.set_item("did", device.getattr("id")?)?;
+    p.set_item("ts", timestamp)?;
+    Ok(sa_scalar_model(
+        py,
+        db,
+        &dpk_cls,
+        "SELECT * FROM device_policy_keys WHERE device_id = :did AND activate_at <= :ts AND retire_at IS NULL",
+        &p,
+    )?
+    .unbind())
 }
 
 #[pyfunction]
@@ -186,46 +173,7 @@ pub fn dev_list_devices(
     cursor: Option<&Bound<'_, PyAny>>,
     limit: usize,
 ) -> PyResult<Py<PyDict>> {
-    let eng = http_engine(request)?;
-    let sess = py.import("sqlalchemy.orm")?.getattr("Session")?.call1((&eng,))?;
-    let db = sess.call_method0("__enter__")?;
-    let dev_cls = py.import("server.app.models")?.getattr("Device")?;
-    let dev_mod = py.import("server.app.devices")?;
-    let serializer = dev_mod.getattr("serialize_device")?;
-    let roles = PySet::new(py, ["parent", "child-view"])?;
-
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let actor_obj = http_browser(py, &db, request, Some(&roles), false, true)?;
-        let actor = actor_obj.bind(py);
-        let mut query = http_device_query(py, actor)?;
-        if let Some(cid) = child_id {
-            if !cid.is_none() {
-                let child_obj = http_owned_child(py, &db, actor, cid)?;
-                let q_bound = query.bind(py).call_method1(
-                    "where",
-                    (sa::eq(&dev_cls.getattr("child_id")?, child_obj.bind(py).getattr("id")?)?,),
-                )?;
-                query = q_bound.unbind();
-            }
-        }
-        let cursor_str = match cursor {
-            Some(c) if !c.is_none() => c.str()?.extract::<String>()?.into_pyobject(py)?.into_any().unbind(),
-            _ => py.None(),
-        };
-        http_page(
-            py,
-            &db,
-            query.bind(py),
-            &dev_cls.getattr("id")?,
-            cursor_str.bind(py),
-            limit,
-            &serializer,
-            false,
-        )
-    })();
-    let none = py.None().into_bound(py);
-    let _ = sess.call_method1("__exit__", (&none, &none, &none));
-    res
+    native_dev_list_devices(py, request, child_id, cursor, limit)
 }
 
 #[pyfunction]
@@ -234,18 +182,7 @@ pub fn dev_get_device(
     device_id: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let eng = http_engine(request)?;
-    let sess = py.import("sqlalchemy.orm")?.getattr("Session")?.call1((&eng,))?;
-    let db = sess.call_method0("__enter__")?;
-    let roles = PySet::new(py, ["parent", "child-view"])?;
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let actor_obj = http_browser(py, &db, request, Some(&roles), false, true)?;
-        let dev_obj = http_owned_device(py, &db, actor_obj.bind(py), device_id)?;
-        dev_serialize_device(py, dev_obj.bind(py))
-    })();
-    let none = py.None().into_bound(py);
-    let _ = sess.call_method1("__exit__", (&none, &none, &none));
-    res
+    native_dev_get_device(py, device_id, request)
 }
 
 #[pyfunction]
@@ -266,37 +203,23 @@ pub fn dev_revoke_device(
         device.setattr("status", "revoked")?;
         let ep: i64 = device.getattr("credential_epoch")?.extract()?;
         device.setattr("credential_epoch", ep + 1)?;
-        let update_fn = py.import("sqlalchemy")?.getattr("update")?;
-        let models = py.import("server.app.models")?;
-        let dc_cls = models.getattr("DeviceCredential")?;
-        let dpk_cls = models.getattr("DevicePolicyKey")?;
-        let ob_cls = models.getattr("Outbox")?;
+        let ob_cls = py.import("server.app.models")?.getattr("Outbox")?;
 
-        let ukw = PyDict::new(py);
-        ukw.set_item("revoked_at", timestamp)?;
-        let q1 = update_fn
-            .call1((&dc_cls,))?
-            .call_method1(
-                "where",
-                (
-                    sa::eq(&dc_cls.getattr("device_id")?, &did)?,
-                    dc_cls.getattr("revoked_at")?.call_method1("is_", (py.None(),))?,
-                ),
-            )?
-            .call_method("values", (), Some(&ukw))?;
-        db.call_method1("execute", (q1,))?;
-
-        let ukw2 = PyDict::new(py);
-        ukw2.set_item("retire_at", timestamp)?;
-        let ret_cond = sa::or_(
-            &dpk_cls.getattr("retire_at")?.call_method1("is_", (py.None(),))?,
-            sa::gt(&dpk_cls.getattr("retire_at")?, timestamp)?,
+        let rp = PyDict::new(py);
+        rp.set_item("did", &did)?;
+        rp.set_item("ts", timestamp)?;
+        sa_exec(
+            py,
+            db,
+            "UPDATE device_credentials SET revoked_at = :ts WHERE device_id = :did AND revoked_at IS NULL",
+            &rp,
         )?;
-        let q2 = update_fn
-            .call1((&dpk_cls,))?
-            .call_method1("where", (sa::eq(&dpk_cls.getattr("device_id")?, &did)?, ret_cond))?
-            .call_method("values", (), Some(&ukw2))?;
-        db.call_method1("execute", (q2,))?;
+        sa_exec(
+            py,
+            db,
+            "UPDATE device_policy_keys SET retire_at = :ts WHERE device_id = :did AND (retire_at IS NULL OR retire_at > :ts)",
+            &rp,
+        )?;
 
         let ob_kw = PyDict::new(py);
         ob_kw.set_item("id", new_uuid_v4()?)?;
@@ -388,30 +311,20 @@ pub fn dev_authorize_local_removal(
     }
     let raw_proof = hex_decode(proof).map_err(PyValueError::new_err)?;
     let fp_hash = sha256_hex(&raw_proof);
-    let models = py.import("server.app.models")?;
-    let dev_cls = models.getattr("Device")?;
-    let child_cls = models.getattr("Child")?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
+    let dev_cls = py.import("server.app.models")?.getattr("Device")?;
     let uid = user.getattr("id")?;
 
-    let stmt = select_fn
-        .call1((&dev_cls,))?
-        .call_method1(
-            "join",
-            (
-                &child_cls,
-                sa::eq(&child_cls.getattr("id")?, dev_cls.getattr("child_id")?)?,
-            ),
-        )?
-        .call_method1(
-            "where",
-            (
-                sa::eq(&dev_cls.getattr("installation_fingerprint_hash")?, fp_hash)?,
-                sa::eq(&child_cls.getattr("parent_id")?, &uid)?,
-                sa::eq(&child_cls.getattr("lifecycle")?, "active")?,
-            ),
-        )?;
-    let device = db.call_method1("scalar", (stmt,))?;
+    let p = PyDict::new(py);
+    p.set_item("fp", fp_hash)?;
+    p.set_item("uid", &uid)?;
+    let device = sa_scalar_model(
+        py,
+        db,
+        &dev_cls,
+        "SELECT d.* FROM devices d JOIN children c ON c.id = d.child_id \
+         WHERE d.installation_fingerprint_hash = :fp AND c.parent_id = :uid AND c.lifecycle = 'active'",
+        &p,
+    )?;
     if !device.is_none() {
         dev_revoke_device(
             py,
@@ -452,7 +365,6 @@ pub fn dev_enroll_create(
     let eng = http_engine(request)?;
     let roles = PySet::new(py, ["parent"])?;
     let enroll_cls = py.import("server.app.models")?.getattr("Enrollment")?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
     let consent_ver: String = body.getattr("consent_version")?.extract()?;
     let body_cid = body.getattr("child_id")?;
 
@@ -474,10 +386,9 @@ pub fn dev_enroll_create(
                 candidate.push(ENROLL_ALPHABET[(b & 31) as usize] as char);
             }
             let lk = crate::security::keyed_hash(&mkey, "enrollment", &candidate)?;
-            let stmt = select_fn
-                .call1((enroll_cls.getattr("id")?,))?
-                .call_method1("where", (sa::eq(&enroll_cls.getattr("code_hash")?, &lk)?,))?;
-            if db.call_method1("scalar", (stmt,))?.is_none() {
+            let ep = PyDict::new(py);
+            ep.set_item("ch", &lk)?;
+            if sa_scalar(py, db, "SELECT id FROM enrollments WHERE code_hash = :ch", &ep)?.is_none() {
                 break (candidate, lk);
             }
         };
@@ -549,11 +460,8 @@ pub fn dev_enroll_complete(
         Err(_) => false,
     };
 
-    let sa_mod = py.import("sqlalchemy")?;
-    let select_fn = sa_mod.getattr("select")?;
     let models = py.import("server.app.models")?;
     let enroll_cls = models.getattr("Enrollment")?;
-    let child_cls = models.getattr("Child")?;
     let dev_cls = models.getattr("Device")?;
     let dt_cls = py.import("server.app.privacy_models")?.getattr("DeletionTarget")?;
     let eng = http_engine(request)?;
@@ -562,32 +470,31 @@ pub fn dev_enroll_complete(
     let db_obj = tx.__enter__(py)?;
     let run = (|| -> PyResult<(Option<String>, Option<Py<PyDict>>)> {
         let db = db_obj.bind(py);
-        let join_cond = sa::and_(
-            &sa::eq(&enroll_cls.getattr("child_id")?, child_cls.getattr("id")?)?,
-            sa::eq(&enroll_cls.getattr("parent_id")?, child_cls.getattr("parent_id")?)?,
+        let ep = PyDict::new(py);
+        ep.set_item("ch", &lookup)?;
+        ep.set_item("ts", timestamp)?;
+        let record = sa_scalar_model(
+            py,
+            db,
+            &enroll_cls,
+            "SELECT e.* FROM enrollments e \
+             JOIN children c ON e.child_id = c.id AND e.parent_id = c.parent_id \
+             WHERE e.code_hash = :ch AND e.used_at IS NULL AND e.expires_at > :ts \
+               AND e.attempts < 5 AND c.lifecycle = 'active'",
+            &ep,
         )?;
-        let stmt = select_fn
-            .call1((&enroll_cls,))?
-            .call_method1("join", (&child_cls, join_cond))?
-            .call_method1(
-                "where",
-                (
-                    sa::eq(&enroll_cls.getattr("code_hash")?, &lookup)?,
-                    enroll_cls.getattr("used_at")?.call_method1("is_", (py.None(),))?,
-                    sa::gt(&enroll_cls.getattr("expires_at")?, timestamp)?,
-                    sa::lt(&enroll_cls.getattr("attempts")?, 5i64)?,
-                    sa::eq(&child_cls.getattr("lifecycle")?, "active")?,
-                ),
-            )?;
-        let record = db.call_method1("scalar", (stmt,))?;
         if !record.is_none() {
             let att: i64 = record.getattr("attempts")?.extract()?;
             record.setattr("attempts", att + 1)?;
-            let ex_stmt = select_fn.call1((dev_cls.getattr("id")?,))?.call_method1(
-                "where",
-                (sa::eq(&dev_cls.getattr("installation_fingerprint_hash")?, &inst_hash)?,),
-            )?;
-            let inst_exists = !db.call_method1("scalar", (ex_stmt,))?.is_none();
+            let ip_p = PyDict::new(py);
+            ip_p.set_item("fp", &inst_hash)?;
+            let inst_exists = !sa_scalar(
+                py,
+                db,
+                "SELECT id FROM devices WHERE installation_fingerprint_hash = :fp",
+                &ip_p,
+            )?
+            .is_none();
             let del_proof = privacy_proof_hash(py, &mkey, &inst_hash)?;
             let deleted_inst = !db.call_method1("get", (&dt_cls, del_proof))?.is_none();
 
@@ -672,49 +579,32 @@ pub fn dev_refresh(
     let timestamp = http_now(request)?;
     let rtok: String = body.getattr("refresh_token")?.extract()?;
     let rhash = sha256_hex(rtok.as_bytes());
-    let sa_mod = py.import("sqlalchemy")?;
-    let select_fn = sa_mod.getattr("select")?;
-    let update_fn = sa_mod.getattr("update")?;
     let models = py.import("server.app.models")?;
     let dc_cls = models.getattr("DeviceCredential")?;
     let dev_cls = models.getattr("Device")?;
-    let child_cls = models.getattr("Child")?;
     let eng = http_engine(request)?;
 
     let mut tx = TransactionCtx::new(eng);
     let db_obj = tx.__enter__(py)?;
     let res = (|| -> PyResult<Option<Py<PyDict>>> {
         let db = db_obj.bind(py);
-        let stmt = select_fn
-            .call1((&dc_cls, &dev_cls))?
-            .call_method1(
-                "join",
-                (
-                    &dev_cls,
-                    sa::eq(&dev_cls.getattr("id")?, dc_cls.getattr("device_id")?)?,
-                ),
-            )?
-            .call_method1(
-                "join",
-                (
-                    &child_cls,
-                    sa::eq(&child_cls.getattr("id")?, dev_cls.getattr("child_id")?)?,
-                ),
-            )?
-            .call_method1(
-                "where",
-                (
-                    sa::eq(&dc_cls.getattr("refresh_hash")?, &rhash)?,
-                    sa::eq(&dev_cls.getattr("status")?, "active")?,
-                    sa::eq(&child_cls.getattr("lifecycle")?, "active")?,
-                    sa::gt(&dc_cls.getattr("refresh_expires")?, timestamp)?,
-                    dc_cls.getattr("revoked_at")?.call_method1("is_", (py.None(),))?,
-                ),
-            )?;
-        let row = db.call_method1("execute", (stmt,))?.call_method0("one_or_none")?;
+        let rp = PyDict::new(py);
+        rp.set_item("rh", &rhash)?;
+        rp.set_item("ts", timestamp)?;
+        let row = sa_exec(
+            py,
+            db,
+            "SELECT dc.id, d.id FROM device_credentials dc \
+             JOIN devices d ON d.id = dc.device_id \
+             JOIN children c ON c.id = d.child_id \
+             WHERE dc.refresh_hash = :rh AND d.status = 'active' AND c.lifecycle = 'active' \
+               AND dc.refresh_expires > :ts AND dc.revoked_at IS NULL",
+            &rp,
+        )?
+        .call_method0("one_or_none")?;
         if !row.is_none() {
-            let cred = row.get_item(0)?;
-            let device = row.get_item(1)?;
+            let cred = db.call_method1("get", (&dc_cls, row.get_item(0)?))?;
+            let device = db.call_method1("get", (&dev_cls, row.get_item(1)?))?;
             if cred.getattr("rotated_at")?.is_none() {
                 cred.setattr("rotated_at", timestamp)?;
                 let fam: String = cred.getattr("token_family")?.extract()?;
@@ -723,20 +613,17 @@ pub fn dev_refresh(
             }
             let did = device.getattr("id")?;
             let fam = cred.getattr("token_family")?;
-            let ukw = PyDict::new(py);
-            ukw.set_item("revoked_at", timestamp)?;
-            let upd = update_fn
-                .call1((&dc_cls,))?
-                .call_method1(
-                    "where",
-                    (
-                        sa::eq(&dc_cls.getattr("device_id")?, &did)?,
-                        sa::eq(&dc_cls.getattr("token_family")?, fam)?,
-                        dc_cls.getattr("revoked_at")?.call_method1("is_", (py.None(),))?,
-                    ),
-                )?
-                .call_method("values", (), Some(&ukw))?;
-            db.call_method1("execute", (upd,))?;
+            let up = PyDict::new(py);
+            up.set_item("did", &did)?;
+            up.set_item("fam", fam)?;
+            up.set_item("ts", timestamp)?;
+            sa_exec(
+                py,
+                db,
+                "UPDATE device_credentials SET revoked_at = :ts \
+                 WHERE device_id = :did AND token_family = :fam AND revoked_at IS NULL",
+                &up,
+            )?;
             http_audit(
                 py,
                 db,
@@ -775,7 +662,6 @@ pub fn dev_prepare_key(
 ) -> PyResult<Py<PyDict>> {
     let eng = http_engine(request)?;
     let dpk_cls = py.import("server.app.models")?.getattr("DevicePolicyKey")?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
     let did_str = device_id.str()?.extract::<String>()?;
 
     let mut tx = TransactionCtx::new(eng);
@@ -788,15 +674,15 @@ pub fn dev_prepare_key(
         if dev_id != did_str {
             return Err(err_missing(py));
         }
-        let stmt = select_fn.call1((&dpk_cls,))?.call_method1(
-            "where",
-            (
-                sa::eq(&dpk_cls.getattr("device_id")?, &dev_id)?,
-                dpk_cls.getattr("activate_at")?.call_method1("is_", (py.None(),))?,
-                dpk_cls.getattr("retire_at")?.call_method1("is_", (py.None(),))?,
-            ),
+        let kp = PyDict::new(py);
+        kp.set_item("did", &dev_id)?;
+        let pending = sa_scalar_model(
+            py,
+            db,
+            &dpk_cls,
+            "SELECT * FROM device_policy_keys WHERE device_id = :did AND activate_at IS NULL AND retire_at IS NULL",
+            &kp,
         )?;
-        let pending = db.call_method1("scalar", (stmt,))?;
         if !pending.is_none() {
             let raw_b = dev_key_bytes(py, request, &pending)?;
             let out = PyDict::new(py);
@@ -941,14 +827,10 @@ pub fn res_receipt(
     let scope = crate::security::keyed_hash(&mkey, "idempotency", &raw_scope)?;
     let timestamp = http_now(request)?;
 
-    let delete_fn = py.import("sqlalchemy")?.getattr("delete")?;
     let rec_cls = py.import("server.app.models")?.getattr("Receipt")?;
-    db.call_method1(
-        "execute",
-        (delete_fn
-            .call1((&rec_cls,))?
-            .call_method1("where", (sa::le(&rec_cls.getattr("expires_at")?, timestamp)?,))?,),
-    )?;
+    let dp = PyDict::new(py);
+    dp.set_item("ts", timestamp)?;
+    sa_exec(py, db, "DELETE FROM operation_receipts WHERE expires_at <= :ts", &dp)?;
     let existing = db.call_method1("get", (&rec_cls, &scope))?;
     let request_hash = policy_digest(body)?;
     if !existing.is_none() {
@@ -991,33 +873,7 @@ pub fn res_children(
     cursor: Option<&Bound<'_, PyAny>>,
     limit: usize,
 ) -> PyResult<Py<PyDict>> {
-    let eng = http_engine(request)?;
-    let sess = py.import("sqlalchemy.orm")?.getattr("Session")?.call1((&eng,))?;
-    let db = sess.call_method0("__enter__")?;
-    let child_cls = py.import("server.app.models")?.getattr("Child")?;
-    let serializer = py.import("server.app.resources")?.getattr("serialize_child")?;
-    let roles = PySet::new(py, ["parent", "child-view"])?;
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let actor_obj = http_browser(py, &db, request, Some(&roles), false, true)?;
-        let query = http_child_query(py, actor_obj.bind(py))?;
-        let cursor_str = match cursor {
-            Some(c) if !c.is_none() => c.str()?.extract::<String>()?.into_pyobject(py)?.into_any().unbind(),
-            _ => py.None(),
-        };
-        http_page(
-            py,
-            &db,
-            query.bind(py),
-            &child_cls.getattr("id")?,
-            cursor_str.bind(py),
-            limit,
-            &serializer,
-            false,
-        )
-    })();
-    let none = py.None().into_bound(py);
-    let _ = sess.call_method1("__exit__", (&none, &none, &none));
-    res
+    native_res_children(py, request, cursor, limit)
 }
 
 #[pyfunction]
@@ -1137,18 +993,7 @@ pub fn res_get_child(
     child_id: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let eng = http_engine(request)?;
-    let sess = py.import("sqlalchemy.orm")?.getattr("Session")?.call1((&eng,))?;
-    let db = sess.call_method0("__enter__")?;
-    let roles = PySet::new(py, ["parent", "child-view"])?;
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let actor_obj = http_browser(py, &db, request, Some(&roles), false, true)?;
-        let child_obj = http_owned_child(py, &db, actor_obj.bind(py), child_id)?;
-        res_serialize_child(py, child_obj.bind(py))
-    })();
-    let none = py.None().into_bound(py);
-    let _ = sess.call_method1("__exit__", (&none, &none, &none));
-    res
+    native_res_get_child(py, child_id, request)
 }
 
 #[pyfunction]
@@ -1262,125 +1107,7 @@ pub fn res_read_policy(
     response: &Bound<'_, PyAny>,
     version: Option<i64>,
 ) -> PyResult<Py<PyAny>> {
-    let auth_hdr = request.getattr("headers")?.call_method1("get", ("authorization",))?;
-    let eng = http_engine(request)?;
-    let resp_cls = py.import("fastapi")?.getattr("Response")?;
-    let pol_mod = py.import("server.app.policy")?;
-    let pol_cls = pol_mod.getattr("Policy")?;
-    let pv_cls = pol_mod.getattr("PolicyVersion")?;
-    let cid_str = child_id.str()?.extract::<String>()?;
-
-    if auth_hdr.is_truthy()? {
-        if version.is_some() {
-            return Err(api_error(
-                py,
-                400,
-                "current_policy_only",
-                "Thiết bị chỉ được tải phiên bản hiện hành.",
-            ));
-        }
-        let mut tx = TransactionCtx::new(eng);
-        let db_obj = tx.__enter__(py)?;
-        let res = (|| -> PyResult<Py<PyAny>> {
-            let db = db_obj.bind(py);
-            let pair = http_active_device(py, db, request)?;
-            let device = pair.bind(py).get_item(0)?;
-            let dev_cid: String = device.getattr("child_id")?.extract()?;
-            if dev_cid != cid_str {
-                return Err(err_missing(py));
-            }
-            let timestamp = http_now(request)?;
-            let rev_obj = current_revision(py, db, &pol_cls, &pv_cls, &dev_cid)?;
-            let revision = rev_obj.bind(py);
-            let key_obj = dev_current_key(py, db, &device, timestamp)?;
-            let key = key_obj.bind(py);
-            if key.is_none() || revision.is_none() {
-                return Err(err_missing(py));
-            }
-            device.setattr("last_seen", timestamp)?;
-            let rv: i64 = revision.getattr("version")?.extract()?;
-            let ep: i64 = device.getattr("credential_epoch")?.extract()?;
-            let kid: String = key.getattr("key_id")?.extract()?;
-            let etag = format!("\"{rv}.{ep}.{kid}\"");
-            let inm: Option<String> = request
-                .getattr("headers")?
-                .call_method1("get", ("if-none-match",))?
-                .extract()?;
-            if inm.as_deref() == Some(etag.as_str()) {
-                let hdrs = PyDict::new(py);
-                hdrs.set_item("ETag", etag)?;
-                let rkw = PyDict::new(py);
-                rkw.set_item("status_code", 304i64)?;
-                rkw.set_item("headers", hdrs)?;
-                return Ok(resp_cls.call((), Some(&rkw))?.unbind());
-            }
-            response.getattr("headers")?.set_item("ETag", &etag)?;
-            let kb = dev_key_bytes(py, request, key)?;
-            let env = signed_envelope(py, revision, &device, &key.getattr("key_id")?, kb.as_any())?;
-            Ok(env.into_any())
-        })();
-        let none = py.None().into_bound(py);
-        return match res {
-            Ok(v) => {
-                tx.__exit__(py, &none, &none, &none)?;
-                Ok(v)
-            }
-            Err(err) => {
-                let ty = err.get_type(py).into_any();
-                let val = err.value(py).clone().into_any();
-                let _ = tx.__exit__(py, &ty, &val, &none);
-                Err(err)
-            }
-        };
-    }
-
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
-    let sess = py.import("sqlalchemy.orm")?.getattr("Session")?.call1((&eng,))?;
-    let db = sess.call_method0("__enter__")?;
-    let roles = PySet::new(py, ["parent", "child-view"])?;
-    let res = (|| -> PyResult<Py<PyAny>> {
-        let actor_obj = http_browser(py, &db, request, Some(&roles), false, true)?;
-        let child_obj = http_owned_child(py, &db, actor_obj.bind(py), child_id)?;
-        let cid: String = child_obj.bind(py).getattr("id")?.extract()?;
-        let rev_obj = match version {
-            None => current_revision(py, &db, &pol_cls, &pv_cls, &cid)?,
-            Some(v) => {
-                let stmt = select_fn.call1((&pv_cls,))?.call_method1(
-                    "where",
-                    (
-                        sa::eq(&pv_cls.getattr("child_id")?, &cid)?,
-                        sa::eq(&pv_cls.getattr("version")?, v)?,
-                    ),
-                )?;
-                db.call_method1("scalar", (stmt,))?.unbind()
-            }
-        };
-        let revision = rev_obj.bind(py);
-        if revision.is_none() {
-            return Err(err_missing(py));
-        }
-        let etag = res_tag(revision)?;
-        let inm: Option<String> = request
-            .getattr("headers")?
-            .call_method1("get", ("if-none-match",))?
-            .extract()?;
-        if inm.as_deref() == Some(etag.as_str()) {
-            let hdrs = PyDict::new(py);
-            hdrs.set_item("ETag", etag)?;
-            let rkw = PyDict::new(py);
-            rkw.set_item("status_code", 304i64)?;
-            rkw.set_item("headers", hdrs)?;
-            return Ok(resp_cls.call((), Some(&rkw))?.unbind());
-        }
-        response.getattr("headers")?.set_item("ETag", &etag)?;
-        let out = PyDict::new(py);
-        out.set_item("digest", revision.getattr("digest")?)?;
-        out.set_item("payload", revision.getattr("payload")?)?;
-        Ok(out.into_any().unbind())
-    })();
-    let none = py.None().into_bound(py);
-    let _ = sess.call_method1("__exit__", (&none, &none, &none));
-    res
+    native_res_read_policy(py, child_id, request, response, version)
 }
 
 #[pyfunction]
@@ -1411,7 +1138,6 @@ pub fn res_replace_policy(
     let pv_cls = models.getattr("PolicyVersion")?;
     let pol_cls = models.getattr("Policy")?;
     let ob_cls = models.getattr("Outbox")?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
 
     let mut tx = TransactionCtx::new(eng);
     let db_obj = tx.__enter__(py)?;
@@ -1445,14 +1171,16 @@ pub fn res_replace_policy(
         if !replay.is_none() {
             let rr = replay.getattr("result_ref")?;
             if !rr.is_none() && rr.is_truthy()? {
-                let stmt = select_fn.call1((&pv_cls,))?.call_method1(
-                    "where",
-                    (
-                        sa::eq(&pv_cls.getattr("child_id")?, &cid)?,
-                        sa::eq(&pv_cls.getattr("id")?, &rr)?,
-                    ),
+                let pp = PyDict::new(py);
+                pp.set_item("cid", &cid)?;
+                pp.set_item("rid", &rr)?;
+                let prev_rev = sa_scalar_model(
+                    py,
+                    db,
+                    &pv_cls,
+                    "SELECT * FROM policy_versions WHERE child_id = :cid AND id = :rid",
+                    &pp,
                 )?;
-                let prev_rev = db.call_method1("scalar", (stmt,))?;
                 response.getattr("headers")?.set_item("ETag", res_tag(&prev_rev)?)?;
                 return Ok((false, res_summarize(py, &prev_rev)?));
             }
@@ -1571,39 +1299,7 @@ pub fn res_policy_history(
     cursor: Option<i64>,
     limit: usize,
 ) -> PyResult<Py<PyDict>> {
-    let eng = http_engine(request)?;
-    let sess = py.import("sqlalchemy.orm")?.getattr("Session")?.call1((&eng,))?;
-    let db = sess.call_method0("__enter__")?;
-    let roles = PySet::new(py, ["parent", "child-view"])?;
-    let pv_cls = py.import("server.app.models")?.getattr("PolicyVersion")?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
-    let summarize_fn = py.import("server.app.resources")?.getattr("summarize")?;
-
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let actor_obj = http_browser(py, &db, request, Some(&roles), false, true)?;
-        let child_obj = http_owned_child(py, &db, actor_obj.bind(py), child_id)?;
-        let cid = child_obj.bind(py).getattr("id")?;
-        let query = select_fn
-            .call1((&pv_cls,))?
-            .call_method1("where", (sa::eq(&pv_cls.getattr("child_id")?, cid)?,))?;
-        let cur_obj = match cursor {
-            Some(c) => c.into_pyobject(py)?.into_any().unbind(),
-            None => py.None(),
-        };
-        http_page(
-            py,
-            &db,
-            &query,
-            &pv_cls.getattr("version")?,
-            cur_obj.bind(py),
-            limit,
-            &summarize_fn,
-            true,
-        )
-    })();
-    let none = py.None().into_bound(py);
-    let _ = sess.call_method1("__exit__", (&none, &none, &none));
-    res
+    native_res_policy_history(py, child_id, request, cursor, limit)
 }
 
 #[pyfunction]
@@ -1613,76 +1309,7 @@ pub fn res_acknowledge_policy(
     body: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<()> {
-    let eng = http_engine(request)?;
-    let pv_cls = py.import("server.app.models")?.getattr("PolicyVersion")?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
-    let cid_str = child_id.str()?.extract::<String>()?;
-
-    let mut tx = TransactionCtx::new(eng);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<()> {
-        let db = db_obj.bind(py);
-        let pair = http_active_device(py, db, request)?;
-        let device = pair.bind(py).get_item(0)?;
-        let dev_cid: String = device.getattr("child_id")?.extract()?;
-        if dev_cid != cid_str {
-            return Err(err_missing(py));
-        }
-        let body_ver: i64 = body.getattr("version")?.extract()?;
-        let body_dig: String = body.getattr("digest")?.extract()?;
-        let body_res: String = body.getattr("result")?.extract()?;
-
-        let stmt = select_fn.call1((&pv_cls,))?.call_method1(
-            "where",
-            (
-                sa::eq(&pv_cls.getattr("child_id")?, &dev_cid)?,
-                sa::eq(&pv_cls.getattr("version")?, body_ver)?,
-            ),
-        )?;
-        let revision = db.call_method1("scalar", (stmt,))?;
-        if revision.is_none() || revision.getattr("digest")?.extract::<String>()? != body_dig {
-            return Err(api_error(
-                py,
-                409,
-                "policy_ack_mismatch",
-                "Phiên bản hoặc digest xác nhận không khớp.",
-            ));
-        }
-        device.setattr("last_seen", http_now(request)?)?;
-        let cur_pv: i64 = device.getattr("current_policy_version")?.extract()?;
-        let rev_ver: i64 = revision.getattr("version")?.extract()?;
-        if body_res == "applied" && cur_pv < rev_ver {
-            device.setattr("current_policy_version", rev_ver)?;
-            let new_d = PyDict::new(py);
-            new_d.set_item("version", rev_ver)?;
-            http_audit(
-                py,
-                db,
-                request,
-                &device.getattr("id")?,
-                "policy.applied",
-                &revision.getattr("id")?,
-                Some(&dev_cid.into_pyobject(py)?.as_any()),
-                None,
-                Some(new_d.as_any()),
-            )?;
-        }
-        Ok(())
-    })();
-    let none = py.None().into_bound(py);
-    match res {
-        Ok(()) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            live_publish(request, Some(child_id))?;
-            Ok(())
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            Err(err)
-        }
-    }
+    native_res_acknowledge_policy(py, child_id, body, request)
 }
 
 #[pyfunction]
@@ -1694,102 +1321,7 @@ pub fn res_audit_history(
     cursor: Option<&Bound<'_, PyAny>>,
     limit: usize,
 ) -> PyResult<Py<PyDict>> {
-    let eng = http_engine(request)?;
-    let sess = py.import("sqlalchemy.orm")?.getattr("Session")?.call1((&eng,))?;
-    let db = sess.call_method0("__enter__")?;
-    let roles = PySet::new(py, ["parent", "child-view"])?;
-    let sa_mod = py.import("sqlalchemy")?;
-    let select_fn = sa_mod.getattr("select")?;
-    let tuple_fn = sa_mod.getattr("tuple_")?;
-    let audit_cls = py.import("server.app.models")?.getattr("Audit")?;
-
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let actor_obj = http_browser(py, &db, request, Some(&roles), false, true)?;
-        let actor = actor_obj.bind(py);
-        let child_obj = http_owned_child(py, &db, actor, child_id)?;
-        let cid = child_obj.bind(py).getattr("id")?;
-        let s_role: String = actor.getattr("session")?.getattr("role")?.extract()?;
-
-        let mut query = select_fn
-            .call1((&audit_cls,))?
-            .call_method1("where", (sa::eq(&audit_cls.getattr("child_id")?, cid)?,))?;
-        if s_role == "child-view" {
-            let acts = CHILD_AUDIT_ACTIONS.to_vec();
-            query = query.call_method1(
-                "where",
-                (audit_cls.getattr("action")?.call_method1("in_", (acts,))?,),
-            )?;
-        }
-        if let Some(cur) = cursor {
-            if !cur.is_none() {
-                let cur_str = cur.str()?.extract::<String>()?;
-                let anchor_stmt =
-                    query.call_method1("where", (sa::eq(&audit_cls.getattr("id")?, cur_str)?,))?;
-                let anchor = db.call_method1("scalar", (anchor_stmt,))?;
-                if anchor.is_none() {
-                    return Err(err_missing(py));
-                }
-                let lhs = tuple_fn.call1((audit_cls.getattr("timestamp")?, audit_cls.getattr("id")?))?;
-                let rhs = (anchor.getattr("timestamp")?, anchor.getattr("id")?);
-                query = query.call_method1("where", (sa::lt(&lhs, rhs)?,))?;
-            }
-        }
-
-        let ordered = query
-            .call_method1(
-                "order_by",
-                (
-                    audit_cls.getattr("timestamp")?.call_method0("desc")?,
-                    audit_cls.getattr("id")?.call_method0("desc")?,
-                ),
-            )?
-            .call_method1("limit", ((limit + 1) as i64,))?;
-        let rows: Vec<Bound<'_, PyAny>> = db
-            .call_method1("scalars", (ordered,))?
-            .call_method0("all")?
-            .try_iter()?
-            .collect::<PyResult<_>>()?;
-
-        let mkey = extract_bytes_like(&http_settings(request)?.bind(py).getattr("master_key")?)?;
-        let items = PyList::empty(py);
-        let take_n = rows.len().min(limit);
-        for row in &rows[..take_n] {
-            let rid: String = row.getattr("id")?.extract()?;
-            let ts: i64 = row.getattr("timestamp")?.extract()?;
-            let item = PyDict::new(py);
-            item.set_item("id", &rid)?;
-            item.set_item("actor", row.getattr("actor")?)?;
-            item.set_item("action", row.getattr("action")?)?;
-            item.set_item("target", row.getattr("target")?)?;
-            item.set_item("timestamp", utc_text_from_ts(ts))?;
-            item.set_item("old", row.getattr("old_redacted")?)?;
-            item.set_item("new", row.getattr("new_redacted")?)?;
-            if s_role == "parent" {
-                let cipher_any = row.getattr("source_ip_cipher")?;
-                if !cipher_any.is_none() && cipher_any.is_truthy()? {
-                    let cipher = extract_bytes_like(&cipher_any)?;
-                    let aad = format!("audit/{rid}/ip");
-                    let plain = decrypt_aead(py, &mkey, aad.as_bytes(), &cipher)?;
-                    let ip_str = String::from_utf8(plain)
-                        .map_err(|_| PyValueError::new_err("Invalid UTF-8 IP"))?;
-                    item.set_item("source_ip", ip_str)?;
-                }
-            }
-            items.append(item)?;
-        }
-        let next_cursor = if rows.len() > limit {
-            rows[limit - 1].getattr("id")?.unbind()
-        } else {
-            py.None()
-        };
-        let out = PyDict::new(py);
-        out.set_item("items", items)?;
-        out.set_item("next_cursor", next_cursor)?;
-        Ok(out.unbind())
-    })();
-    let none = py.None().into_bound(py);
-    let _ = sess.call_method1("__exit__", (&none, &none, &none));
-    res
+    native_res_audit_history(py, child_id, request, cursor, limit)
 }
 
 // ---------------------------------------------------------------------------
@@ -1812,22 +1344,7 @@ pub fn ac_authenticate(
     request: &Bound<'_, PyAny>,
     path_device: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<String> {
-    let eng = http_engine(request)?;
-    let sess = py.import("sqlalchemy.orm")?.getattr("Session")?.call1((&eng,))?;
-    let db = sess.call_method0("__enter__")?;
-    let res = (|| -> PyResult<String> {
-        let pair = http_active_device(py, &db, request)?;
-        let did: String = pair.bind(py).get_item(0)?.getattr("id")?.extract()?;
-        if let Some(pd) = path_device {
-            if !pd.is_none() && did != pd.str()?.extract::<String>()? {
-                return Err(err_missing(py));
-            }
-        }
-        Ok(did)
-    })();
-    let none = py.None().into_bound(py);
-    let _ = sess.call_method1("__exit__", (&none, &none, &none));
-    res
+    native_ac_authenticate(py, request, path_device)
 }
 
 #[pyfunction]
@@ -1861,10 +1378,6 @@ pub fn ac_bonus_seconds(
 ) -> PyResult<i64> {
     let qmodels = py.import("server.app.quota_models")?;
     let qa_cls = qmodels.getattr("QuotaAccount")?;
-    let cmd_cls = py.import("server.app.agent_models")?.getattr("AgentCommand")?;
-    let sa_mod = py.import("sqlalchemy")?;
-    let select_fn = sa_mod.getattr("select")?;
-    let func_mod = sa_mod.getattr("func")?;
 
     let tz: String = child.getattr("timezone")?.extract()?;
     let day_obj = local_day(
@@ -1881,20 +1394,19 @@ pub fn ac_bonus_seconds(
     if !acc.is_none() {
         return acc.getattr("reward_sec")?.extract::<i64>();
     }
-    let stmt = select_fn
-        .call1((func_mod.call_method0("count")?,))?
-        .call_method1("select_from", (&cmd_cls,))?
-        .call_method1(
-            "where",
-            (
-                sa::eq(&cmd_cls.getattr("child_id")?, cid)?,
-                sa::eq(&cmd_cls.getattr("kind")?, "add_15_minutes")?,
-                sa::eq(&cmd_cls.getattr("status")?, "applied")?,
-                sa::ge(&cmd_cls.getattr("created_at")?, start)?,
-                sa::lt(&cmd_cls.getattr("created_at")?, end)?,
-            ),
-        )?;
-    let cnt: i64 = db.call_method1("scalar", (stmt,))?.extract()?;
+    let cp = PyDict::new(py);
+    cp.set_item("cid", cid)?;
+    cp.set_item("s", start)?;
+    cp.set_item("e", end)?;
+    let cnt: i64 = sa_scalar(
+        py,
+        db,
+        "SELECT COUNT(*) FROM agent_commands \
+         WHERE child_id = :cid AND kind = 'add_15_minutes' AND status = 'applied' \
+           AND created_at >= :s AND created_at < :e",
+        &cp,
+    )?
+    .extract()?;
     Ok(900 * cnt)
 }
 
@@ -1906,158 +1418,7 @@ pub fn ac_control(
     request: &Bound<'_, PyAny>,
     heartbeat: bool,
 ) -> PyResult<Py<PyDict>> {
-    let body_did = body.getattr("device_id")?;
-    let device_id = ac_authenticate(py, request, Some(&body_did))?;
-    http_rate(
-        py,
-        request,
-        if heartbeat { "heartbeat" } else { "agent-control" },
-        &device_id,
-        if heartbeat { 6 } else { 45 },
-        60,
-    )?;
-
-    let sa_mod = py.import("sqlalchemy")?;
-    let select_fn = sa_mod.getattr("select")?;
-    let update_fn = sa_mod.getattr("update")?;
-    let amodels = py.import("server.app.agent_models")?;
-    let ap_cls = amodels.getattr("AgentPresence")?;
-    let cmd_cls = amodels.getattr("AgentCommand")?;
-    let models = py.import("server.app.models")?;
-    let pol_cls = models.getattr("Policy")?;
-    let child_cls = models.getattr("Child")?;
-    let quota_mod = py.import("server.app.quota")?;
-    let eng = http_engine(request)?;
-
-    let mut tx = TransactionCtx::new(eng);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<(String, Py<PyDict>)> {
-        let db = db_obj.bind(py);
-        let pair = http_active_device(py, db, request)?;
-        let device = pair.bind(py).get_item(0)?;
-        let timestamp = http_now(request)?;
-        if heartbeat {
-            let mut row = db.call_method1("get", (&ap_cls, &device_id))?;
-            let boot_id = body.getattr("boot_id")?.str()?.extract::<String>()?;
-            if !row.is_none() {
-                let r_boot: String = row.getattr("boot_id")?.extract()?;
-                let r_seq: i64 = row.getattr("sequence")?.extract()?;
-                let b_seq: i64 = body.getattr("sequence")?.extract()?;
-                if r_boot == boot_id && b_seq <= r_seq {
-                    return Err(api_error(
-                        py,
-                        409,
-                        "stale_heartbeat",
-                        "Nhịp tim đã được xử lý hoặc đến sai thứ tự.",
-                    ));
-                }
-            } else {
-                let kw = PyDict::new(py);
-                kw.set_item("device_id", &device_id)?;
-                row = ap_cls.call((), Some(&kw))?;
-                db.call_method1("add", (&row,))?;
-            }
-            let same_boot = row
-                .getattr("boot_id")?
-                .extract::<Option<String>>()?
-                .as_deref()
-                == Some(boot_id.as_str());
-            let prev_hb = if same_boot {
-                row.getattr("last_heartbeat")?.unbind()
-            } else {
-                py.None()
-            };
-            row.setattr("previous_heartbeat", prev_hb)?;
-            row.setattr("last_heartbeat", timestamp)?;
-            row.setattr("boot_id", &boot_id)?;
-            for f in [
-                "sequence",
-                "policy_version",
-                "agent_state",
-                "tray_present",
-                "queued_events",
-                "quota_used_sec",
-            ] {
-                row.setattr(f, body.getattr(f)?)?;
-            }
-            device.setattr("last_seen", timestamp)?;
-        }
-
-        let pending_list = ["pending", "delivered"];
-        let ukw = PyDict::new(py);
-        ukw.set_item("status", "expired")?;
-        ukw.set_item("result", "expired")?;
-        let upd = update_fn
-            .call1((&cmd_cls,))?
-            .call_method1(
-                "where",
-                (
-                    sa::eq(&cmd_cls.getattr("device_id")?, device.getattr("id")?)?,
-                    cmd_cls.getattr("status")?.call_method1("in_", (pending_list,))?,
-                    sa::le(&cmd_cls.getattr("expires_at")?, timestamp)?,
-                ),
-            )?
-            .call_method("values", (), Some(&ukw))?;
-        db.call_method1("execute", (upd,))?;
-
-        let w_stmt = select_fn
-            .call1((&cmd_cls,))?
-            .call_method1(
-                "where",
-                (
-                    sa::eq(&cmd_cls.getattr("device_id")?, device.getattr("id")?)?,
-                    cmd_cls.getattr("status")?.call_method1("in_", (pending_list,))?,
-                ),
-            )?
-            .call_method1("order_by", (cmd_cls.getattr("created_at")?,))?;
-        let waiting: Vec<Bound<'_, PyAny>> = db
-            .call_method1("scalars", (w_stmt,))?
-            .call_method0("all")?
-            .try_iter()?
-            .collect::<PyResult<_>>()?;
-        let cmds_py = PyList::empty(py);
-        for cmd in waiting {
-            cmd.setattr("status", "delivered")?;
-            cmds_py.append(ac_command_view(py, &cmd)?)?;
-        }
-
-        let cid_obj = device.getattr("child_id")?;
-        let cid: String = cid_obj.extract()?;
-        let latest_ver = db
-            .call_method1("get", (&pol_cls, &cid))?
-            .getattr("current_version")?;
-        let child = db.call_method1("get", (&child_cls, &cid))?;
-        let bonus = ac_bonus_seconds(py, db, &child, timestamp)?;
-        let pause_u = quota_mod.getattr("pause_until")?.call1((db, &cid, timestamp))?;
-
-        let out = PyDict::new(py);
-        out.set_item("device_id", device.getattr("id")?)?;
-        out.set_item("credential_epoch", device.getattr("credential_epoch")?)?;
-        out.set_item("nonce", body.getattr("nonce")?)?;
-        out.set_item("server_time", timestamp)?;
-        out.set_item("latest_version", latest_ver)?;
-        out.set_item("bonus_seconds_today", bonus)?;
-        out.set_item("pause_until", pause_u)?;
-        out.set_item("commands", cmds_py)?;
-        Ok((cid, out.unbind()))
-    })();
-    let none = py.None().into_bound(py);
-    let (cid, out) = match res {
-        Ok(p) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            p
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            return Err(err);
-        }
-    };
-    if heartbeat {
-        live_publish(request, Some(cid.into_pyobject(py)?.as_any()))?;
-    }
-    Ok(out)
+    native_ac_control(py, body, request, heartbeat)
 }
 
 #[pyfunction]
@@ -2066,32 +1427,7 @@ pub fn ac_agent_status(
     device_id: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let eng = http_engine(request)?;
-    let sess = py.import("sqlalchemy.orm")?.getattr("Session")?.call1((&eng,))?;
-    let db = sess.call_method0("__enter__")?;
-    let ap_cls = py.import("server.app.agent_models")?.getattr("AgentPresence")?;
-    let status_cls = py.import("agent.protocol")?.getattr("AgentStatus")?;
-    let roles = PySet::new(py, ["parent", "child-view"])?;
-
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let actor_obj = http_browser(py, &db, request, Some(&roles), false, true)?;
-        let dev_obj = http_owned_device(py, &db, actor_obj.bind(py), device_id)?;
-        let device = dev_obj.bind(py);
-        let did = device.getattr("id")?;
-        let state = db.call_method1("get", (&ap_cls, did))?;
-        if state.is_none() || device.getattr("status")?.extract::<String>()? != "active" {
-            return Err(err_missing(py));
-        }
-        let d = PyDict::new(py);
-        for f in status_cls.getattr("model_fields")?.try_iter()? {
-            let fname: String = f?.extract()?;
-            d.set_item(&fname, state.getattr(fname.as_str())?)?;
-        }
-        Ok(d.unbind())
-    })();
-    let none = py.None().into_bound(py);
-    let _ = sess.call_method1("__exit__", (&none, &none, &none));
-    res
+    native_ac_agent_status(py, device_id, request)
 }
 
 #[pyfunction]
@@ -2100,54 +1436,7 @@ pub fn ac_hint(
     websocket: &Bound<'_, PyAny>,
     device_id: &Bound<'_, PyAny>,
 ) -> PyResult<(Py<PyAny>, Py<PyAny>, Py<PyAny>)> {
-    let eng = http_engine(websocket)?;
-    let sess = py.import("sqlalchemy.orm")?.getattr("Session")?.call1((&eng,))?;
-    let db = sess.call_method0("__enter__")?;
-    let sa_mod = py.import("sqlalchemy")?;
-    let select_fn = sa_mod.getattr("select")?;
-    let func_mod = sa_mod.getattr("func")?;
-    let models = py.import("server.app.models")?;
-    let pol_cls = models.getattr("Policy")?;
-    let ob_cls = models.getattr("Outbox")?;
-    let did_str = device_id.str()?.extract::<String>()?;
-
-    let res = (|| -> PyResult<(Py<PyAny>, Py<PyAny>, Py<PyAny>)> {
-        let pair = http_active_device(py, &db, websocket)?;
-        let device = pair.bind(py).get_item(0)?;
-        let dev_id: String = device.getattr("id")?.extract()?;
-        if dev_id != did_str {
-            return Err(err_missing(py));
-        }
-        let version = db
-            .call_method1("get", (&pol_cls, device.getattr("child_id")?))?
-            .getattr("current_version")?;
-        let m_stmt = select_fn
-            .call1((func_mod.call_method1("max", (ob_cls.getattr("created_at")?,))?,))?
-            .call_method1(
-                "where",
-                (
-                    sa::eq(&ob_cls.getattr("target")?, &dev_id)?,
-                    sa::eq(&ob_cls.getattr("topic")?, "agent.command")?,
-                ),
-            )?;
-        let marker = db.call_method1("scalar", (m_stmt,))?;
-        let c_stmt = select_fn
-            .call1((func_mod.call_method0("count")?,))?
-            .call_method1("select_from", (&ob_cls,))?
-            .call_method1(
-                "where",
-                (
-                    sa::eq(&ob_cls.getattr("target")?, &dev_id)?,
-                    sa::eq(&ob_cls.getattr("topic")?, "agent.command")?,
-                    sa::eq(&ob_cls.getattr("created_at")?, &marker)?,
-                ),
-            )?;
-        let count = db.call_method1("scalar", (c_stmt,))?;
-        Ok((version.unbind(), marker.unbind(), count.unbind()))
-    })();
-    let none = py.None().into_bound(py);
-    let _ = sess.call_method1("__exit__", (&none, &none, &none));
-    res
+    native_ac_hint(py, websocket, device_id)
 }
 
 #[pyfunction]
@@ -2156,149 +1445,7 @@ pub fn ac_issue_command(
     body: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let eng = http_engine(request)?;
-    let roles = PySet::new(py, ["parent"])?;
-    let sa_mod = py.import("sqlalchemy")?;
-    let select_fn = sa_mod.getattr("select")?;
-    let update_fn = sa_mod.getattr("update")?;
-    let cmd_cls = py.import("server.app.agent_models")?.getattr("AgentCommand")?;
-    let models = py.import("server.app.models")?;
-    let dev_cls = models.getattr("Device")?;
-    let ob_cls = models.getattr("Outbox")?;
-    let quota_mod = py.import("server.app.quota")?;
-
-    let op_id = body.getattr("operation_id")?.str()?.extract::<String>()?;
-    let body_did = body.getattr("device_id")?;
-    let kind: String = body.getattr("kind")?.extract()?;
-    let ttl: i64 = body.getattr("ttl_seconds")?.extract()?;
-    let is_credit = kind == "add_15_minutes";
-
-    let mut tx = TransactionCtx::new(eng);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<(String, Py<PyDict>)> {
-        let db = db_obj.bind(py);
-        let actor_obj = http_browser(py, db, request, Some(&roles), true, true)?;
-        let actor = actor_obj.bind(py);
-        let dev_obj = http_owned_device(py, db, actor, &body_did)?;
-        let device = dev_obj.bind(py);
-        if device.getattr("status")?.extract::<String>()? != "active" {
-            return Err(err_missing(py));
-        }
-        let dev_id: String = device.getattr("id")?.extract()?;
-        let cid: String = device.getattr("child_id")?.extract()?;
-        let uid: String = actor.getattr("user")?.getattr("id")?.extract()?;
-
-        let existing = db.call_method1("get", (&cmd_cls, &op_id))?;
-        if !existing.is_none() {
-            let ea: String = existing.getattr("actor")?.extract()?;
-            let ed: String = existing.getattr("device_id")?.extract()?;
-            let ek: String = existing.getattr("kind")?.extract()?;
-            let et: i64 = existing.getattr("ttl_seconds")?.extract()?;
-            if (ea, ed, ek, et) != (uid.clone(), dev_id.clone(), kind.clone(), ttl) {
-                return Err(ac_conflict(py));
-            }
-            return Ok((cid, ac_command_view(py, &existing)?));
-        }
-
-        let timestamp = http_now(request)?;
-        if !is_credit {
-            let ukw = PyDict::new(py);
-            ukw.set_item("status", "expired")?;
-            ukw.set_item("result", "superseded")?;
-            let upd = update_fn
-                .call1((&cmd_cls,))?
-                .call_method1(
-                    "where",
-                    (
-                        sa::eq(&cmd_cls.getattr("device_id")?, &dev_id)?,
-                        cmd_cls
-                            .getattr("kind")?
-                            .call_method1("in_", (["lock_now", "unlock"],))?,
-                        cmd_cls
-                            .getattr("status")?
-                            .call_method1("in_", (["pending", "delivered"],))?,
-                    ),
-                )?
-                .call_method("values", (), Some(&ukw))?;
-            db.call_method1("execute", (upd,))?;
-        }
-        let kw = PyDict::new(py);
-        kw.set_item("id", &op_id)?;
-        kw.set_item("actor", &uid)?;
-        kw.set_item("device_id", &dev_id)?;
-        kw.set_item("child_id", &cid)?;
-        kw.set_item("kind", &kind)?;
-        kw.set_item("created_at", timestamp)?;
-        kw.set_item("ttl_seconds", ttl)?;
-        kw.set_item("expires_at", timestamp + ttl)?;
-        kw.set_item("status", "pending")?;
-        let row = cmd_cls.call((), Some(&kw))?;
-        db.call_method1("add", (&row,))?;
-
-        if is_credit {
-            let op_key = format!("command/{op_id}");
-            quota_mod
-                .getattr("reward")?
-                .call1((db, &cid, 900i64, op_key, timestamp))?;
-        }
-
-        let targets: Vec<String> = if is_credit {
-            let tstmt = select_fn.call1((dev_cls.getattr("id")?,))?.call_method1(
-                "where",
-                (
-                    sa::eq(&dev_cls.getattr("child_id")?, &cid)?,
-                    sa::eq(&dev_cls.getattr("status")?, "active")?,
-                ),
-            )?;
-            db.call_method1("scalars", (tstmt,))?
-                .call_method0("all")?
-                .extract()?
-        } else {
-            vec![dev_id.clone()]
-        };
-        for target in targets {
-            let okw = PyDict::new(py);
-            okw.set_item("id", new_uuid_v4()?)?;
-            okw.set_item("topic", "agent.command")?;
-            okw.set_item("target", target)?;
-            okw.set_item("payload", PyDict::new(py))?;
-            okw.set_item("created_at", timestamp)?;
-            db.call_method1("add", (ob_cls.call((), Some(&okw))?,))?;
-        }
-        let anew = PyDict::new(py);
-        anew.set_item("kind", &kind)?;
-        anew.set_item("expires_at", timestamp + ttl)?;
-        anew.set_item("device_id", &dev_id)?;
-        http_audit(
-            py,
-            db,
-            request,
-            &uid.into_pyobject(py)?.as_any(),
-            "agent.command_created",
-            &op_id.into_pyobject(py)?.as_any(),
-            Some(&cid.clone().into_pyobject(py)?.as_any()),
-            None,
-            Some(anew.as_any()),
-        )?;
-        Ok((cid, ac_command_view(py, &row)?))
-    })();
-    let none = py.None().into_bound(py);
-    let (cid, result) = match res {
-        Ok(p) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            p
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            return Err(err);
-        }
-    };
-    if is_credit {
-        live_publish(request, Some(cid.into_pyobject(py)?.as_any()))?;
-    }
-    Ok(result)
+    native_ac_issue_command(py, body, request)
 }
 
 #[pyfunction]
@@ -2307,54 +1454,7 @@ pub fn ac_get_command(
     command_id: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let eng = http_engine(request)?;
-    let roles = PySet::new(py, ["parent"])?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
-    let cmd_cls = py.import("server.app.agent_models")?.getattr("AgentCommand")?;
-    let child_cls = py.import("server.app.models")?.getattr("Child")?;
-    let cmd_str = command_id.str()?.extract::<String>()?;
-
-    let mut tx = TransactionCtx::new(eng);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let db = db_obj.bind(py);
-        let actor_obj = http_browser(py, db, request, Some(&roles), false, true)?;
-        let cq = http_child_query(py, actor_obj.bind(py))?;
-        let subq = cq
-            .bind(py)
-            .call_method1("with_only_columns", (child_cls.getattr("id")?,))?;
-        let stmt = select_fn.call1((&cmd_cls,))?.call_method1(
-            "where",
-            (
-                sa::eq(&cmd_cls.getattr("id")?, &cmd_str)?,
-                cmd_cls.getattr("child_id")?.call_method1("in_", (subq,))?,
-            ),
-        )?;
-        let row = db.call_method1("scalar", (stmt,))?;
-        if row.is_none() {
-            return Err(err_missing(py));
-        }
-        let st: String = row.getattr("status")?.extract()?;
-        let exp: i64 = row.getattr("expires_at")?.extract()?;
-        if (st == "pending" || st == "delivered") && exp <= http_now(request)? {
-            row.setattr("status", "expired")?;
-            row.setattr("result", "expired")?;
-        }
-        ac_command_view(py, &row)
-    })();
-    let none = py.None().into_bound(py);
-    match res {
-        Ok(v) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            Ok(v)
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            Err(err)
-        }
-    }
+    native_ac_get_command(py, command_id, request)
 }
 
 #[pyfunction]
@@ -2364,66 +1464,7 @@ pub fn ac_acknowledge_command(
     body: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let device_id = ac_authenticate(py, request, None)?;
-    http_rate(py, request, "command-ack", &device_id, 60, 60)?;
-    let cmd_cls = py.import("server.app.agent_models")?.getattr("AgentCommand")?;
-    let cmd_str = command_id.str()?.extract::<String>()?;
-    let b_res: String = body.getattr("result")?.extract()?;
-
-    let mut tx = TransactionCtx::new(http_engine(request)?);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let db = db_obj.bind(py);
-        let pair = http_active_device(py, db, request)?;
-        let device = pair.bind(py).get_item(0)?;
-        let dev_id: String = device.getattr("id")?.extract()?;
-        let row = db.call_method1("get", (&cmd_cls, &cmd_str))?;
-        if row.is_none() || row.getattr("device_id")?.extract::<String>()? != dev_id {
-            return Err(err_missing(py));
-        }
-        let timestamp = http_now(request)?;
-        if row.getattr("status")?.extract::<String>()? == "delivered" {
-            if row.getattr("expires_at")?.extract::<i64>()? <= timestamp {
-                row.setattr("status", "expired")?;
-                row.setattr("result", "expired")?;
-            } else {
-                row.setattr("status", &b_res)?;
-                row.setattr("result", &b_res)?;
-                if b_res == "applied" {
-                    row.setattr("applied_at", timestamp)?;
-                } else {
-                    row.setattr("applied_at", py.None())?;
-                }
-                let anew = PyDict::new(py);
-                anew.set_item("result", &b_res)?;
-                http_audit(
-                    py,
-                    db,
-                    request,
-                    &device.getattr("id")?,
-                    "agent.command_result",
-                    &row.getattr("id")?,
-                    Some(&device.getattr("child_id")?),
-                    None,
-                    Some(anew.as_any()),
-                )?;
-            }
-        }
-        ac_command_view(py, &row)
-    })();
-    let none = py.None().into_bound(py);
-    match res {
-        Ok(v) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            Ok(v)
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            Err(err)
-        }
-    }
+    native_ac_acknowledge_command(py, command_id, body, request)
 }
 
 #[pyfunction]
@@ -2432,143 +1473,7 @@ pub fn ac_batch_events(
     body: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let device_id = ac_authenticate(py, request, None)?;
-    http_rate(py, request, "agent-events", &device_id, 60, 60)?;
-
-    let proto = py.import("agent.protocol")?;
-    let agent_app_name: String = proto.getattr("AGENT_APP_NAME")?.extract()?;
-    let mut legacy_subjects = HashSet::new();
-    for s in proto.getattr("LEGACY_AGENT_SUBJECTS")?.try_iter()? {
-        legacy_subjects.insert(s?.extract::<String>()?);
-    }
-    let sa_mod = py.import("sqlalchemy")?;
-    let insert_fn = sa_mod.getattr("insert")?;
-    let select_fn = sa_mod.getattr("select")?;
-    let models = py.import("server.app.models")?;
-    let rec_cls = models.getattr("Receipt")?;
-    let pv_cls = models.getattr("PolicyVersion")?;
-    let events_tbl = models.getattr("events")?;
-    let ev_deliv = py.import("server.app.privacy_models")?.getattr("EventDelivery")?;
-
-    let dk = PyDict::new(py);
-    dk.set_item("mode", "json")?;
-    let data_py = PyList::empty(py);
-    let mut pol_ids = HashSet::new();
-    for ev in body.getattr("events")?.try_iter()? {
-        let d = ev?.call_method("model_dump", (), Some(&dk))?;
-        let pid: String = d.get_item("policy_id")?.extract()?;
-        pol_ids.insert(pid);
-        data_py.append(d)?;
-    }
-    let count = data_py.len();
-    let canon = canonical_vec(data_py.as_any())?;
-    let request_hash = sha256_hex(&canon);
-    let batch_id = body.getattr("batch_id")?;
-    let batch_str = batch_id.str()?.extract::<String>()?;
-    let receipt_key = sha256_hex(format!("agent-events/{device_id}/{batch_str}").as_bytes());
-
-    let mut tx = TransactionCtx::new(http_engine(request)?);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<Option<String>> {
-        let db = db_obj.bind(py);
-        let pair = http_active_device(py, db, request)?;
-        let device = pair.bind(py).get_item(0)?;
-        let dev_id: String = device.getattr("id")?.extract()?;
-        let dev_cid: String = device.getattr("child_id")?.extract()?;
-        let timestamp = http_now(request)?;
-        let existing = db.call_method1("get", (&rec_cls, &receipt_key))?;
-        let mut notify_child = None;
-        if !existing.is_none() {
-            let ex_h: String = existing.getattr("request_hash")?.extract()?;
-            if ex_h != request_hash {
-                return Err(ac_conflict(py));
-            }
-        } else {
-            let pol_list: Vec<String> = pol_ids.into_iter().collect();
-            let p_stmt = select_fn.call1((pv_cls.getattr("id")?,))?.call_method1(
-                "where",
-                (
-                    sa::eq(&pv_cls.getattr("child_id")?, &dev_cid)?,
-                    pv_cls.getattr("id")?.call_method1("in_", (pol_list,))?,
-                ),
-            )?;
-            let revs_vec: Vec<String> = db
-                .call_method1("scalars", (p_stmt,))?
-                .call_method0("all")?
-                .extract()?;
-            let valid_revs: HashSet<String> = revs_vec.into_iter().collect();
-
-            let mut max_ts = i64::MIN;
-            let mut has_block = false;
-            for item in data_py.iter() {
-                let d = item.cast::<PyDict>()?;
-                let edev: String = d.get_item("device_id")?.unwrap().extract()?;
-                let ecid: String = d.get_item("child_id")?.unwrap().extract()?;
-                let epid: String = d.get_item("policy_id")?.unwrap().extract()?;
-                let ets: i64 = d.get_item("ts")?.unwrap().extract()?;
-                if edev != dev_id
-                    || ecid != dev_cid
-                    || !valid_revs.contains(&epid)
-                    || ets > timestamp + 30
-                    || ets <= timestamp - 90 * 86400
-                {
-                    return Err(api_error(
-                        py,
-                        422,
-                        "event_scope",
-                        "Sự kiện ngoài phạm vi hoặc thời hạn.",
-                    ));
-                }
-                if ets > max_ts {
-                    max_ts = ets;
-                }
-                let subj: String = d.get_item("subject")?.unwrap().extract()?;
-                if legacy_subjects.contains(&subj) {
-                    d.set_item("subject", &agent_app_name)?;
-                }
-                let etype: String = d.get_item("type")?.unwrap().extract()?;
-                if etype == "blocked_app" || etype == "blocked_domain" {
-                    has_block = true;
-                }
-            }
-            db.call_method1("execute", (insert_fn.call1((&events_tbl,))?, &data_py))?;
-            let rkw = PyDict::new(py);
-            rkw.set_item("scope", &receipt_key)?;
-            rkw.set_item("request_hash", &request_hash)?;
-            rkw.set_item("result_ref", count.to_string())?;
-            rkw.set_item("expires_at", max_ts + 90 * 86400)?;
-            db.call_method1("add", (rec_cls.call((), Some(&rkw))?,))?;
-            db.call_method0("flush")?;
-            let dkw = PyDict::new(py);
-            dkw.set_item("scope", &receipt_key)?;
-            dkw.set_item("device_id", &dev_id)?;
-            db.call_method1("add", (ev_deliv.call((), Some(&dkw))?,))?;
-            if has_block {
-                notify_child = Some(dev_cid);
-            }
-        }
-        Ok(notify_child)
-    })();
-    let none = py.None().into_bound(py);
-    let notify = match res {
-        Ok(nc) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            nc
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            return Err(err);
-        }
-    };
-    if let Some(cid) = notify {
-        live_publish(request, Some(cid.into_pyobject(py)?.as_any()))?;
-    }
-    let out = PyDict::new(py);
-    out.set_item("batch_id", batch_id)?;
-    out.set_item("accepted", count)?;
-    Ok(out.unbind())
+    native_ac_batch_events(py, body, request)
 }
 
 #[pyfunction]
@@ -2600,79 +1505,7 @@ pub fn ac_transparency(
     child_id: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    if request
-        .getattr("headers")?
-        .call_method1("get", ("authorization",))?
-        .is_truthy()?
-    {
-        let auth_id = ac_authenticate(py, request, None)?;
-        http_rate(py, request, "agent-transparency", &auth_id, 20, 60)?;
-    }
-    let eng = http_engine(request)?;
-    let sess = py.import("sqlalchemy.orm")?.getattr("Session")?.call1((&eng,))?;
-    let db = sess.call_method0("__enter__")?;
-    let sa_mod = py.import("sqlalchemy")?;
-    let select_fn = sa_mod.getattr("select")?;
-    let text_fn = sa_mod.getattr("text")?;
-    let pv_cls = py.import("server.app.models")?.getattr("PolicyVersion")?;
-    let rep_mod = py.import("server.app.reports")?;
-
-    let res = (|| -> PyResult<Py<PyDict>> {
-        db.call_method1("execute", (text_fn.call1(("BEGIN",))?,))?;
-        let child_obj = ac_child_context(py, &db, request, child_id)?;
-        let child = child_obj.bind(py);
-        let cid = child.getattr("id")?;
-        let now_ts = http_now(request)?;
-        let r_stmt = select_fn
-            .call1((pv_cls.getattr("version")?, pv_cls.getattr("created_at")?))?
-            .call_method1(
-                "where",
-                (
-                    sa::eq(&pv_cls.getattr("child_id")?, &cid)?,
-                    sa::gt(&pv_cls.getattr("created_at")?, now_ts - 90 * 86400)?,
-                ),
-            )?
-            .call_method1("order_by", (pv_cls.getattr("version")?.call_method0("desc")?,))?
-            .call_method1("limit", (50i64,))?;
-        let revs_raw = db.call_method1("execute", (r_stmt,))?.call_method0("all")?;
-        let revs = PyList::empty(py);
-        let tuple_cls = py.import("builtins")?.getattr("tuple")?;
-        for row in revs_raw.try_iter()? {
-            revs.append(tuple_cls.call1((row?,))?)?;
-        }
-
-        let timestamp = http_now(request)?;
-        let data_any = rep_mod.getattr("report")?.call1((&db, child, timestamp))?;
-        let app_usage = PyList::empty(py);
-        for drow in data_any.get_item("days")?.try_iter()? {
-            let dr = drow?;
-            let d = PyDict::new(py);
-            d.set_item("day", dr.get_item("day")?)?;
-            d.set_item("app_seconds", dr.get_item("used_sec")?)?;
-            app_usage.append(d)?;
-        }
-        let rep_sub = PyDict::new(py);
-        for k in [
-            "today",
-            "today_apps",
-            "today_categories",
-            "recent_blocks",
-            "timezone",
-            "policy_version",
-        ] {
-            rep_sub.set_item(k, data_any.get_item(k)?)?;
-        }
-        let bonus = ac_bonus_seconds(py, &db, child, timestamp)?;
-        let out = PyDict::new(py);
-        out.set_item("revisions", revs)?;
-        out.set_item("app_usage", app_usage)?;
-        out.set_item("bonus_seconds_today", bonus)?;
-        out.set_item("report", rep_sub)?;
-        Ok(out.unbind())
-    })();
-    let none = py.None().into_bound(py);
-    let _ = sess.call_method1("__exit__", (&none, &none, &none));
-    res
+    native_ac_transparency(py, child_id, request)
 }
 
 #[pyfunction]
@@ -2741,59 +1574,7 @@ pub fn ac_submit_child_view(
     body: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let eng = http_engine(request)?;
-    let sess_cls = py.import("sqlalchemy.orm")?.getattr("Session")?;
-    let roles = PySet::new(py, ["child-view"])?;
-    let scope: String = {
-        let sess = sess_cls.call1((&eng,))?;
-        let db = sess.call_method0("__enter__")?;
-        let r = (|| -> PyResult<String> {
-            let actor_obj = http_browser(py, &db, request, Some(&roles), true, true)?;
-            http_owned_child(py, &db, actor_obj.bind(py), child_id)?
-                .bind(py)
-                .getattr("id")?
-                .extract()
-        })();
-        let none = py.None().into_bound(py);
-        let _ = sess.call_method1("__exit__", (&none, &none, &none));
-        r?
-    };
-
-    http_rate(py, request, "browser-child-request", &scope, 10, 60)?;
-
-    let mut tx = TransactionCtx::new(eng);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let db = db_obj.bind(py);
-        let actor_obj = http_browser(py, db, request, Some(&roles), true, true)?;
-        let actor = actor_obj.bind(py);
-        let child_obj = http_owned_child(py, db, actor, child_id)?;
-        let cid = child_obj.bind(py).getattr("id")?;
-        let uid = actor.getattr("user")?.getattr("id")?;
-        ac_save_request(
-            py,
-            db,
-            request,
-            &cid,
-            py.None().bind(py),
-            body,
-            &uid,
-        )
-    })();
-    let none = py.None().into_bound(py);
-    match res {
-        Ok(v) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            live_publish(request, Some(child_id))?;
-            Ok(v)
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            Err(err)
-        }
-    }
+    native_ac_submit_child_view(py, child_id, body, request)
 }
 
 #[pyfunction]
@@ -2802,35 +1583,7 @@ pub fn ac_submit_request(
     body: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let auth_id = ac_authenticate(py, request, None)?;
-    http_rate(py, request, "agent-request", &auth_id, 10, 60)?;
-    let eng = http_engine(request)?;
-    let mut tx = TransactionCtx::new(eng);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<(Py<PyAny>, Py<PyDict>)> {
-        let db = db_obj.bind(py);
-        let pair = http_active_device(py, db, request)?;
-        let device = pair.bind(py).get_item(0)?;
-        let cid = device.getattr("child_id")?;
-        let did = device.getattr("id")?;
-        let view = ac_save_request(py, db, request, &cid, &did, body, &did)?;
-        Ok((cid.unbind(), view))
-    })();
-    let none = py.None().into_bound(py);
-    let (cid, result) = match res {
-        Ok(p) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            p
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            return Err(err);
-        }
-    };
-    live_publish(request, Some(cid.bind(py)))?;
-    Ok(result)
+    native_ac_submit_request(py, body, request)
 }
 
 #[pyfunction]
@@ -2841,46 +1594,7 @@ pub fn ac_request_history(
     request: &Bound<'_, PyAny>,
     limit: i64,
 ) -> PyResult<Py<PyDict>> {
-    if request
-        .getattr("headers")?
-        .call_method1("get", ("authorization",))?
-        .is_truthy()?
-    {
-        let auth_id = ac_authenticate(py, request, None)?;
-        http_rate(py, request, "agent-request-history", &auth_id, 20, 60)?;
-    }
-    let eng = http_engine(request)?;
-    let sess = py.import("sqlalchemy.orm")?.getattr("Session")?.call1((&eng,))?;
-    let db = sess.call_method0("__enter__")?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
-    let acr_cls = py.import("server.app.agent_models")?.getattr("AgentChildRequest")?;
-
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let child_obj = ac_child_context(py, &db, request, child_id)?;
-        let cid = child_obj.bind(py).getattr("id")?;
-        let stmt = select_fn
-            .call1((&acr_cls,))?
-            .call_method1("where", (sa::eq(&acr_cls.getattr("child_id")?, cid)?,))?
-            .call_method1(
-                "order_by",
-                (
-                    acr_cls.getattr("created_at")?.call_method0("desc")?,
-                    acr_cls.getattr("id")?.call_method0("desc")?,
-                ),
-            )?
-            .call_method1("limit", (limit,))?;
-        let rows = db.call_method1("scalars", (stmt,))?;
-        let items = PyList::empty(py);
-        for row in rows.try_iter()? {
-            items.append(ac_request_view(py, &row?)?)?;
-        }
-        let out = PyDict::new(py);
-        out.set_item("items", items)?;
-        Ok(out.unbind())
-    })();
-    let none = py.None().into_bound(py);
-    let _ = sess.call_method1("__exit__", (&none, &none, &none));
-    res
+    native_ac_request_history(py, child_id, request, limit)
 }
 
 #[pyfunction]
@@ -2890,88 +1604,7 @@ pub fn ac_review_request(
     body: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let eng = http_engine(request)?;
-    let roles = PySet::new(py, ["parent"])?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
-    let acr_cls = py.import("server.app.agent_models")?.getattr("AgentChildRequest")?;
-    let child_cls = py.import("server.app.models")?.getattr("Child")?;
-    let quota_mod = py.import("server.app.quota")?;
-    let req_str = request_id.str()?.extract::<String>()?;
-    let b_status: String = body.getattr("status")?.extract()?;
-    let b_feedback: Option<String> = body.getattr("feedback")?.extract()?;
-
-    let mut tx = TransactionCtx::new(eng);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<(Py<PyAny>, Py<PyDict>)> {
-        let db = db_obj.bind(py);
-        let actor_obj = http_browser(py, db, request, Some(&roles), true, true)?;
-        let actor = actor_obj.bind(py);
-        let cq = http_child_query(py, actor)?;
-        let subq = cq
-            .bind(py)
-            .call_method1("with_only_columns", (child_cls.getattr("id")?,))?;
-        let stmt = select_fn.call1((&acr_cls,))?.call_method1(
-            "where",
-            (
-                sa::eq(&acr_cls.getattr("id")?, &req_str)?,
-                acr_cls.getattr("child_id")?.call_method1("in_", (subq,))?,
-            ),
-        )?;
-        let row = db.call_method1("scalar", (stmt,))?;
-        if row.is_none() {
-            return Err(err_missing(py));
-        }
-        let r_status: String = row.getattr("status")?.extract()?;
-        let cid = row.getattr("child_id")?;
-        if r_status == "pending" {
-            row.setattr("status", &b_status)?;
-            row.setattr("feedback", b_feedback.as_deref())?;
-            let r_kind: String = row.getattr("kind")?.extract()?;
-            if r_kind == "more_time" && b_status == "approved" {
-                let ts = http_now(request)?;
-                let rid: String = row.getattr("id")?.extract()?;
-                let op_k = format!("request/{rid}");
-                quota_mod.getattr("reward")?.call1((db, &cid, 900i64, op_k, ts))?;
-                quota_mod.getattr("notify")?.call1((db, &cid, ts))?;
-            }
-            let old_d = PyDict::new(py);
-            old_d.set_item("status", "pending")?;
-            let new_d = PyDict::new(py);
-            new_d.set_item("status", &b_status)?;
-            http_audit(
-                py,
-                db,
-                request,
-                &actor.getattr("user")?.getattr("id")?,
-                "agent.request_reviewed",
-                &row.getattr("id")?,
-                Some(&cid),
-                Some(old_d.as_any()),
-                Some(new_d.as_any()),
-            )?;
-        } else {
-            let r_fb: Option<String> = row.getattr("feedback")?.extract()?;
-            if (r_status, r_fb) != (b_status, b_feedback) {
-                return Err(ac_conflict(py));
-            }
-        }
-        Ok((cid.unbind(), ac_request_view(py, &row)?))
-    })();
-    let none = py.None().into_bound(py);
-    let (cid, result) = match res {
-        Ok(p) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            p
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            return Err(err);
-        }
-    };
-    live_publish(request, Some(cid.bind(py)))?;
-    Ok(result)
+    native_ac_review_request(py, request_id, body, request)
 }
 
 #[pyfunction]

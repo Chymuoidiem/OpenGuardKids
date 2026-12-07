@@ -1,17 +1,452 @@
 use pyo3::exceptions::{PyKeyError, PyOSError, PyPermissionError, PyTimeoutError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyAny, PyBool, PyBytes, PyDict, PyList, PyTuple};
-use std::collections::HashSet;
+use pyo3::types::{PyAny, PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyTuple};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
-use crate::agent_core::{exec_hash_file, notices_block_message, notices_friendly_notice};
+use crate::agent_core::{
+    is_canonical_uuid, notices_block_message, notices_friendly_notice, FileId,
+};
+#[cfg(windows)]
+use crate::agent_core::{file_identity_from_path, hash_file_native};
 use crate::agent_engine::{ag_revoke_local, ag_send_pending, py_dict_get_i64, LOCK_NOTICE, UNLOCK_NOTICE};
-use crate::json_jcs::{extract_bytes_like, parse_json_bytes};
+use crate::json_jcs::{extract_bytes_like, parse_json_bytes, parse_json_val, JsonVal};
 use crate::security::{
     bytes_to_hex, ct_eq_bytes, decrypt_aead, encrypt_aead, hmac_sha256_bytes, new_uuid_v4, random_bytes,
 };
 use crate::server_core::normalize_domain_uts46;
 use crate::time_tz::local_parts_for_ts;
+
+static CACHED_PYWT_ERR: OnceLock<Py<PyAny>> = OnceLock::new();
+static CACHED_PATH_CLS_W32: OnceLock<Py<PyAny>> = OnceLock::new();
+static CACHED_MONO_W32: OnceLock<Py<PyAny>> = OnceLock::new();
+static CACHED_ACT_IMAGE_OWNER: OnceLock<Py<PyAny>> = OnceLock::new();
+
+fn cached_pywt_err<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = CACHED_PYWT_ERR.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let c = py.import("pywintypes")?.getattr("error")?;
+    let _ = CACHED_PYWT_ERR.set(c.clone().unbind());
+    Ok(c)
+}
+
+fn make_pywintypes_err(py: Python<'_>, code: u32, func: &str, msg: &str) -> PyErr {
+    if let Ok(cls) = cached_pywt_err(py) {
+        if let Ok(inst) = cls.call1((code as i64, func, msg)) {
+            return PyErr::from_value(inst);
+        }
+    }
+    PyOSError::new_err(format!("{func} failed with Win32 error {code}: {msg}"))
+}
+
+fn cached_path_cls<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = CACHED_PATH_CLS_W32.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let c = py.import("pathlib")?.getattr("Path")?;
+    let _ = CACHED_PATH_CLS_W32.set(c.clone().unbind());
+    Ok(c)
+}
+
+fn cached_mono<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(f) = CACHED_MONO_W32.get() {
+        return Ok(f.bind(py).clone());
+    }
+    let f = py.import("time")?.getattr("monotonic")?;
+    let _ = CACHED_MONO_W32.set(f.clone().unbind());
+    Ok(f)
+}
+
+#[cfg(windows)]
+mod native_win32 {
+    use std::ptr;
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, LocalFree, FILETIME, HANDLE, INVALID_HANDLE_VALUE,
+    };
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT,
+    };
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TokenSessionId, TokenUser, OWNER_SECURITY_INFORMATION,
+        PSECURITY_DESCRIPTOR, PSID, TOKEN_QUERY, TOKEN_USER,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, ReadFile, WriteFile};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Pipes::{
+        ConnectNamedPipe, DisconnectNamedPipe, GetNamedPipeClientProcessId,
+        GetNamedPipeClientSessionId,
+    };
+    use windows_sys::Win32::System::RemoteDesktop::{
+        ProcessIdToSessionId, WTSGetActiveConsoleSessionId,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetProcessTimes, IsProcessCritical, OpenProcess, OpenProcessToken,
+        QueryFullProcessImageNameW, TerminateProcess, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    };
+
+    pub struct OwnedHandle(pub HANDLE);
+    impl Drop for OwnedHandle {
+        fn drop(&mut self) {
+            if !self.0.is_null() && self.0 != INVALID_HANDLE_VALUE {
+                unsafe {
+                    CloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    pub fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    pub unsafe fn sid_ptr_to_string(sid: PSID) -> Result<String, u32> {
+        if sid.is_null() {
+            return Err(87);
+        }
+        let mut wide_ptr: *mut u16 = ptr::null_mut();
+        if ConvertSidToStringSidW(sid, &mut wide_ptr) == 0 || wide_ptr.is_null() {
+            return Err(GetLastError());
+        }
+        let mut len = 0usize;
+        while *wide_ptr.add(len) != 0 {
+            len += 1;
+        }
+        let s = String::from_utf16_lossy(std::slice::from_raw_parts(wide_ptr, len));
+        LocalFree(wide_ptr as *mut _);
+        Ok(s)
+    }
+
+    pub fn token_sid(token: HANDLE) -> Result<String, u32> {
+        let mut needed: u32 = 0;
+        unsafe {
+            GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut needed);
+        }
+        if needed == 0 {
+            return Err(unsafe { GetLastError() });
+        }
+        let mut buf = vec![0u8; needed as usize];
+        let ok = unsafe {
+            GetTokenInformation(
+                token,
+                TokenUser,
+                buf.as_mut_ptr() as *mut _,
+                needed,
+                &mut needed,
+            )
+        };
+        if ok == 0 {
+            return Err(unsafe { GetLastError() });
+        }
+        let tu = unsafe { &*(buf.as_ptr() as *const TOKEN_USER) };
+        unsafe { sid_ptr_to_string(tu.User.Sid) }
+    }
+
+    pub fn token_session_id(token: HANDLE) -> Result<u32, u32> {
+        let mut sess: u32 = 0;
+        let mut needed: u32 = 0;
+        let ok = unsafe {
+            GetTokenInformation(
+                token,
+                TokenSessionId,
+                &mut sess as *mut u32 as *mut _,
+                std::mem::size_of::<u32>() as u32,
+                &mut needed,
+            )
+        };
+        if ok == 0 {
+            return Err(unsafe { GetLastError() });
+        }
+        Ok(sess)
+    }
+
+    pub fn process_sid(proc_h: HANDLE) -> Result<String, u32> {
+        let mut tok: HANDLE = ptr::null_mut();
+        if unsafe { OpenProcessToken(proc_h, TOKEN_QUERY, &mut tok) } == 0 {
+            return Err(unsafe { GetLastError() });
+        }
+        let _guard = OwnedHandle(tok);
+        token_sid(tok)
+    }
+
+    pub fn process_image_path(proc_h: HANDLE) -> Result<String, u32> {
+        let mut buf = vec![0u16; 4096];
+        let mut len = buf.len() as u32;
+        let ok = unsafe {
+            QueryFullProcessImageNameW(proc_h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len)
+        };
+        if ok == 0 {
+            let err = unsafe { GetLastError() };
+            if err == 122 {
+                // ERROR_INSUFFICIENT_BUFFER: retry with 32768
+                buf.resize(32768, 0);
+                len = buf.len() as u32;
+                let ok2 = unsafe {
+                    QueryFullProcessImageNameW(proc_h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len)
+                };
+                if ok2 == 0 {
+                    return Err(unsafe { GetLastError() });
+                }
+            } else {
+                return Err(err);
+            }
+        }
+        Ok(String::from_utf16_lossy(&buf[..len as usize]))
+    }
+
+    pub fn process_create_time_ft(proc_h: HANDLE) -> Result<(u64, f64), u32> {
+        let mut creation: FILETIME = unsafe { std::mem::zeroed() };
+        let mut exit: FILETIME = unsafe { std::mem::zeroed() };
+        let mut kernel: FILETIME = unsafe { std::mem::zeroed() };
+        let mut user: FILETIME = unsafe { std::mem::zeroed() };
+        if unsafe { GetProcessTimes(proc_h, &mut creation, &mut exit, &mut kernel, &mut user) } == 0 {
+            return Err(unsafe { GetLastError() });
+        }
+        let ft = ((creation.dwHighDateTime as u64) << 32) | (creation.dwLowDateTime as u64);
+        let secs = (ft as i128 - 116_444_736_000_000_000i128) as f64 / 10_000_000.0;
+        Ok((ft, secs))
+    }
+
+    pub fn process_create_time(proc_h: HANDLE) -> Result<f64, u32> {
+        Ok(process_create_time_ft(proc_h)?.1)
+    }
+
+    pub fn file_owner_sid(path: &str) -> Result<String, u32> {
+        let w = wide(path);
+        let mut owner_sid: PSID = ptr::null_mut();
+        let mut sd: PSECURITY_DESCRIPTOR = ptr::null_mut();
+        let rc = unsafe {
+            GetNamedSecurityInfoW(
+                w.as_ptr(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION,
+                &mut owner_sid,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                &mut sd,
+            )
+        };
+        if rc != 0 {
+            return Err(rc);
+        }
+        let res = unsafe { sid_ptr_to_string(owner_sid) };
+        if !sd.is_null() {
+            unsafe {
+                LocalFree(sd as *mut _);
+            }
+        }
+        res
+    }
+
+    pub fn active_console_session() -> u32 {
+        unsafe { WTSGetActiveConsoleSessionId() }
+    }
+
+    pub fn pid_to_session(pid: u32) -> Result<u32, u32> {
+        let mut sess: u32 = 0;
+        if unsafe { ProcessIdToSessionId(pid, &mut sess) } == 0 {
+            return Err(unsafe { GetLastError() });
+        }
+        Ok(sess)
+    }
+
+    pub fn enum_pids() -> Result<Vec<u32>, u32> {
+        let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+        if snap == INVALID_HANDLE_VALUE || snap.is_null() {
+            return Err(unsafe { GetLastError() });
+        }
+        let _guard = OwnedHandle(snap);
+        let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut pids = Vec::with_capacity(256);
+        if unsafe { Process32FirstW(snap, &mut entry) } != 0 {
+            loop {
+                if entry.th32ProcessID > 4 {
+                    pids.push(entry.th32ProcessID);
+                }
+                if unsafe { Process32NextW(snap, &mut entry) } == 0 {
+                    break;
+                }
+            }
+        }
+        Ok(pids)
+    }
+
+    pub fn open_process_query(pid: u32) -> Result<OwnedHandle, u32> {
+        let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if h.is_null() {
+            return Err(unsafe { GetLastError() });
+        }
+        Ok(OwnedHandle(h))
+    }
+
+    pub fn open_process_terminate(pid: u32) -> Result<OwnedHandle, u32> {
+        let h = unsafe {
+            OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE, 0, pid)
+        };
+        if h.is_null() {
+            return Err(unsafe { GetLastError() });
+        }
+        Ok(OwnedHandle(h))
+    }
+
+    pub fn is_process_critical(proc_h: HANDLE) -> Result<bool, u32> {
+        let mut crit: i32 = 0;
+        if unsafe { IsProcessCritical(proc_h, &mut crit) } == 0 {
+            return Err(unsafe { GetLastError() });
+        }
+        Ok(crit != 0)
+    }
+
+    pub fn terminate_process(proc_h: HANDLE, code: u32) -> Result<(), u32> {
+        if unsafe { TerminateProcess(proc_h, code) } == 0 {
+            return Err(unsafe { GetLastError() });
+        }
+        Ok(())
+    }
+
+    pub fn is_fixed_drive(path: &str) -> bool {
+        let bytes = path.as_bytes();
+        if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' || (bytes[2] != b'\\' && bytes[2] != b'/') {
+            return false;
+        }
+        let anchor = format!("{}:\\", bytes[0] as char);
+        let w = wide(&anchor);
+        unsafe { GetDriveTypeW(w.as_ptr()) == 3 }
+    }
+
+    pub fn pipe_accept(pipe: HANDLE) -> Result<bool, u32> {
+        let ok = unsafe { ConnectNamedPipe(pipe, ptr::null_mut()) };
+        if ok != 0 {
+            return Ok(true);
+        }
+        let err = unsafe { GetLastError() };
+        match err {
+            535 => Ok(true),  // ERROR_PIPE_CONNECTED
+            536 => Ok(false), // ERROR_PIPE_LISTENING
+            232 => {
+                // ERROR_NO_DATA
+                unsafe {
+                    DisconnectNamedPipe(pipe);
+                }
+                Ok(false)
+            }
+            _ => Err(err),
+        }
+    }
+
+    pub fn pipe_disconnect(pipe: HANDLE) {
+        unsafe {
+            DisconnectNamedPipe(pipe);
+        }
+    }
+
+    pub fn pipe_peer_is_tray(pipe: HANDLE, pid: u32, sid: &str, session: u32) -> Result<bool, u32> {
+        let mut cpid: u32 = 0;
+        let mut csess: u32 = 0;
+        if unsafe { GetNamedPipeClientProcessId(pipe, &mut cpid) } == 0 {
+            return Err(unsafe { GetLastError() });
+        }
+        if unsafe { GetNamedPipeClientSessionId(pipe, &mut csess) } == 0 {
+            return Err(unsafe { GetLastError() });
+        }
+        if cpid != pid || csess != session {
+            return Ok(false);
+        }
+        let proc_h = open_process_query(pid)?;
+        let mut tok: HANDLE = ptr::null_mut();
+        if unsafe { OpenProcessToken(proc_h.0, TOKEN_QUERY, &mut tok) } == 0 {
+            return Err(unsafe { GetLastError() });
+        }
+        let _tguard = OwnedHandle(tok);
+        let t_sid = token_sid(tok)?;
+        let t_sess = token_session_id(tok)?;
+        Ok(t_sid == sid && t_sess == session)
+    }
+
+    pub fn pipe_read_once(pipe: HANDLE, max_msg: usize) -> Result<Vec<u8>, u32> {
+        let mut buf = vec![0u8; max_msg];
+        let mut read: u32 = 0;
+        let ok = unsafe { ReadFile(pipe, buf.as_mut_ptr(), max_msg as u32, &mut read, ptr::null_mut()) };
+        if ok == 0 {
+            return Err(unsafe { GetLastError() });
+        }
+        buf.truncate(read as usize);
+        Ok(buf)
+    }
+
+    pub fn pipe_write_all(pipe: HANDLE, data: &[u8]) -> Result<usize, u32> {
+        let mut written: u32 = 0;
+        let ok = unsafe {
+            WriteFile(
+                pipe,
+                data.as_ptr(),
+                data.len() as u32,
+                &mut written,
+                ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(unsafe { GetLastError() });
+        }
+        Ok(written as usize)
+    }
+}
+
+fn normalize_win_path_lower(p: &str) -> String {
+    let mut s = p.replace('/', "\\").to_ascii_lowercase();
+    if let Some(stripped) = s.strip_prefix(r"\\?\") {
+        s = stripped.to_string();
+    }
+    while s.len() > 3 && s.ends_with('\\') {
+        s.pop();
+    }
+    s
+}
+
+fn win_path_is_relative_to(path_norm: &str, root_norm: &str) -> bool {
+    if root_norm.is_empty() {
+        return false;
+    }
+    if path_norm == root_norm {
+        return true;
+    }
+    if root_norm.ends_with('\\') {
+        path_norm.starts_with(root_norm)
+    } else {
+        path_norm.starts_with(root_norm)
+            && path_norm.as_bytes().get(root_norm.len()) == Some(&b'\\')
+    }
+}
+
+fn native_browser_roots_for_path(path_norm: &str) -> Vec<String> {
+    let file_name = path_norm.rsplit('\\').next().unwrap_or("");
+    let rel = match file_name {
+        "chrome.exe" => r"google\chrome\application\chrome.exe",
+        "msedge.exe" => r"microsoft\edge\application\msedge.exe",
+        _ => return Vec::new(),
+    };
+    let mut out = Vec::new();
+    for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Ok(val) = std::env::var(var) {
+            if !val.is_empty() {
+                let root_norm = normalize_win_path_lower(&val);
+                let expected = format!(r"{root_norm}\{rel}");
+                if path_norm == expected {
+                    out.push(root_norm);
+                }
+            }
+        }
+    }
+    out
+}
 
 const IPC_NAME: &str = "OpenGuardKids";
 const IPC_SYSTEM: &str = "S-1-5-18";
@@ -19,7 +454,6 @@ const IPC_MAX_MESSAGE: usize = 128 * 1024;
 const IPC_PIPE_TIMEOUT: f64 = 0.65;
 const IPC_PIPE_USER_ACCESS: u32 = 0x0012_0183;
 const IPC_SECURITY_IDENTIFICATION: u32 = 0x0001_0000;
-const IPC_PROCESS_QUERY_LIMITED: u32 = 0x1000;
 const IPC_PIPE_REJECT_REMOTE: u32 = 0x8;
 const IPC_FIRST_PIPE_INSTANCE: u32 = 0x0008_0000;
 
@@ -187,10 +621,20 @@ pub fn ipc_pipe_name(session: &Bound<'_, PyAny>) -> PyResult<String> {
 
 #[pyfunction]
 pub fn ipc_token_sid(py: Python<'_>, token: &Bound<'_, PyAny>) -> PyResult<String> {
-    let win32sec = py.import("win32security")?;
-    let info = win32sec.call_method1("GetTokenInformation", (token, win32sec.getattr("TokenUser")?))?;
-    let sid = info.get_item(0)?;
-    win32sec.call_method1("ConvertSidToStringSid", (sid,))?.extract()
+    #[cfg(windows)]
+    {
+        let raw_h = handle_as_isize(py, token)?;
+        return py
+            .detach(|| native_win32::token_sid(raw_h as windows_sys::Win32::Foundation::HANDLE))
+            .map_err(|code| make_pywintypes_err(py, code, "GetTokenInformation", "Token SID lookup failed"));
+    }
+    #[cfg(not(windows))]
+    {
+        let win32sec = py.import("win32security")?;
+        let info = win32sec.call_method1("GetTokenInformation", (token, win32sec.getattr("TokenUser")?))?;
+        let sid = info.get_item(0)?;
+        win32sec.call_method1("ConvertSidToStringSid", (sid,))?.extract()
+    }
 }
 
 #[pyfunction]
@@ -205,13 +649,8 @@ pub fn ipc_security_attributes(py: Python<'_>, sddl: &str) -> PyResult<Py<PyAny>
 
 #[pyfunction]
 pub fn ipc_pack<'py>(py: Python<'py>, data: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyBytes>> {
-    let json_mod = py.import("json")?;
-    let kw = PyDict::new(py);
-    kw.set_item("ensure_ascii", false)?;
-    kw.set_item("allow_nan", false)?;
-    kw.set_item("separators", (",", ":"))?;
-    let s: String = json_mod.getattr("dumps")?.call((data,), Some(&kw))?.extract()?;
-    let bytes = s.into_bytes();
+    let jval = JsonVal::from_py(data)?;
+    let bytes = py.detach(|| jval.to_json_bytes());
     if bytes.len() > IPC_MAX_MESSAGE {
         return Err(PyValueError::new_err("IPC message exceeds size limit"));
     }
@@ -220,111 +659,153 @@ pub fn ipc_pack<'py>(py: Python<'py>, data: &Bound<'py, PyAny>) -> PyResult<Boun
 
 #[pyfunction]
 pub fn ipc_read(py: Python<'_>, pipe: &Bound<'_, PyAny>, deadline: f64) -> PyResult<Py<PyAny>> {
-    let time_mod = py.import("time")?;
-    let mono_fn = time_mod.getattr("monotonic")?;
-    let sleep_fn = time_mod.getattr("sleep")?;
-    let win32file = py.import("win32file")?;
-    let pywt_err = py.import("pywintypes")?.getattr("error")?;
+    #[cfg(windows)]
+    {
+        let raw_h = handle_as_isize(py, pipe)?;
+        let now: f64 = cached_mono(py)?.call0()?.extract()?;
+        let rem = (deadline - now).max(0.0);
+        let rust_deadline = Instant::now() + Duration::from_secs_f64(rem);
 
-    while mono_fn.call0()?.extract::<f64>()? < deadline {
-        match win32file.call_method1("ReadFile", (pipe, IPC_MAX_MESSAGE)) {
-            Ok(tup) => {
-                let status: i64 = tup.get_item(0)?.extract()?;
-                let data_obj = tup.get_item(1)?;
-                let raw = extract_bytes_like(&data_obj)?;
-                if status != 0 || raw.is_empty() {
-                    return Err(PyValueError::new_err("Invalid IPC message"));
-                }
-                let val = parse_json_bytes(py, &raw, IPC_MAX_MESSAGE)?;
-                if !val.bind(py).is_instance_of::<PyDict>() {
-                    return Err(PyValueError::new_err("Expected IPC object"));
-                }
-                return Ok(val);
-            }
-            Err(err) if err.is_instance(py, &pywt_err) => {
-                let we: i64 = err.value(py).getattr("winerror")?.extract()?;
-                if we != 232 {
-                    return Err(err);
-                }
-                sleep_fn.call1((0.01f64,))?;
-            }
-            Err(err) => return Err(err),
+        enum ReadOutcome {
+            Ok(JsonVal),
+            Timeout,
+            InvalidMsg(&'static str),
+            WinErr(u32),
         }
+
+        let outcome = py.detach(move || {
+            let h = raw_h as windows_sys::Win32::Foundation::HANDLE;
+            while Instant::now() < rust_deadline {
+                match native_win32::pipe_read_once(h, IPC_MAX_MESSAGE) {
+                    Ok(raw) => {
+                        if raw.is_empty() {
+                            return ReadOutcome::InvalidMsg("Invalid IPC message");
+                        }
+                        match parse_json_val(&raw, IPC_MAX_MESSAGE) {
+                            Ok(val @ JsonVal::Object(_)) => return ReadOutcome::Ok(val),
+                            Ok(_) => return ReadOutcome::InvalidMsg("Expected IPC object"),
+                            Err(_) => return ReadOutcome::InvalidMsg("Invalid IPC message"),
+                        }
+                    }
+                    Err(232) => {
+                        // ERROR_NO_DATA: non-blocking pipe has no message yet
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(code) => return ReadOutcome::WinErr(code),
+                }
+            }
+            ReadOutcome::Timeout
+        });
+
+        return match outcome {
+            ReadOutcome::Ok(val) => val.to_py(py),
+            ReadOutcome::Timeout => Err(PyTimeoutError::new_err("IPC read deadline")),
+            ReadOutcome::InvalidMsg(m) => Err(PyValueError::new_err(m)),
+            ReadOutcome::WinErr(code) => Err(make_pywintypes_err(py, code, "ReadFile", "Named pipe read failed")),
+        };
     }
-    Err(PyTimeoutError::new_err("IPC read deadline"))
+    #[cfg(not(windows))]
+    {
+        let _ = (pipe, deadline);
+        Err(PyOSError::new_err("Windows required"))
+    }
 }
 
 #[pyfunction]
 pub fn ipc_write(py: Python<'_>, pipe: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>) -> PyResult<()> {
-    let raw = ipc_pack(py, value)?;
-    let raw_len = raw.len()?;
-    let res = py.import("win32file")?.call_method1("WriteFile", (pipe, raw))?;
-    let status: i64 = res.get_item(0)?.extract()?;
-    let size: usize = res.get_item(1)?.extract()?;
-    if status != 0 || size != raw_len {
-        return Err(PyOSError::new_err("Incomplete IPC write"));
+    let jval = JsonVal::from_py(value)?;
+    #[cfg(windows)]
+    {
+        let raw_h = handle_as_isize(py, pipe)?;
+        let res = py.detach(move || -> Result<(), (bool, u32, &'static str)> {
+            let bytes = jval.to_json_bytes();
+            if bytes.len() > IPC_MAX_MESSAGE {
+                return Err((false, 0, "IPC message exceeds size limit"));
+            }
+            let h = raw_h as windows_sys::Win32::Foundation::HANDLE;
+            match native_win32::pipe_write_all(h, &bytes) {
+                Ok(n) if n == bytes.len() => Ok(()),
+                Ok(_) => Err((false, 1, "Incomplete IPC write")),
+                Err(code) => Err((true, code, "WriteFile failed")),
+            }
+        });
+        return match res {
+            Ok(()) => Ok(()),
+            Err((true, code, msg)) => Err(make_pywintypes_err(py, code, "WriteFile", msg)),
+            Err((false, 0, msg)) => Err(PyValueError::new_err(msg)),
+            Err((false, _, msg)) => Err(PyOSError::new_err(msg)),
+        };
     }
-    Ok(())
+    #[cfg(not(windows))]
+    {
+        let _ = (pipe, jval);
+        Err(PyOSError::new_err("Windows required"))
+    }
 }
 
 #[pyfunction]
-pub fn ipc_validate(py: Python<'_>, body: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+pub fn ipc_validate(_py: Python<'_>, body: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     let Ok(d) = body.cast::<PyDict>() else {
         return Err(PyValueError::new_err("Expected IPC object"));
     };
-    let op_any = d.call_method1("get", ("op",))?;
-    let op_opt: Option<String> = op_any.extract()?;
+    let op_opt: Option<String> = match d.get_item("op")? {
+        Some(v) if !v.is_none() => Some(v.extract()?),
+        _ => None,
+    };
     if op_opt.as_deref() == Some("pulse") && d.len() == 1 {
         return Ok(body.clone().unbind());
     }
-    if d.len() == 2 && d.contains("op")? && d.contains("activity")? && op_opt.as_deref() == Some("pulse") {
-        let val = d.get_item("activity")?.unwrap();
-        let Ok(vd) = val.cast::<PyDict>() else {
-            return Err(PyValueError::new_err("Invalid activity sample"));
-        };
-        if vd.len() != 2 || !vd.contains("idle_sec")? || !vd.contains("pid")? {
-            return Err(PyValueError::new_err("Invalid activity sample"));
+    if d.len() == 2 && op_opt.as_deref() == Some("pulse") {
+        if let Some(val) = d.get_item("activity")? {
+            let Ok(vd) = val.cast::<PyDict>() else {
+                return Err(PyValueError::new_err("Invalid activity sample"));
+            };
+            if vd.len() != 2 {
+                return Err(PyValueError::new_err("Invalid activity sample"));
+            }
+            let Some(pid_v) = vd.get_item("pid")? else {
+                return Err(PyValueError::new_err("Invalid activity sample"));
+            };
+            let Some(idle_v) = vd.get_item("idle_sec")? else {
+                return Err(PyValueError::new_err("Invalid activity sample"));
+            };
+            if pid_v.is_instance_of::<PyBool>() || !pid_v.is_instance_of::<PyInt>() {
+                return Err(PyValueError::new_err("Invalid activity sample"));
+            }
+            let pid_i: i64 = pid_v.extract()?;
+            if !(0..4_294_967_296).contains(&pid_i) {
+                return Err(PyValueError::new_err("Invalid activity sample"));
+            }
+            if idle_v.is_instance_of::<PyBool>()
+                || (!idle_v.is_instance_of::<PyInt>() && !idle_v.is_instance_of::<PyFloat>())
+            {
+                return Err(PyValueError::new_err("Invalid activity sample"));
+            }
+            let idle_f: f64 = idle_v.extract()?;
+            if !(0.0..=86400.0).contains(&idle_f) {
+                return Err(PyValueError::new_err("Invalid activity sample"));
+            }
+            return Ok(body.clone().unbind());
         }
-        let pid_v = vd.get_item("pid")?.unwrap();
-        let int_cls = py.import("builtins")?.getattr("int")?;
-        if !pid_v.get_type().is(&int_cls) {
-            return Err(PyValueError::new_err("Invalid activity sample"));
-        }
-        let pid_i: i64 = pid_v.extract()?;
-        if !(0..4_294_967_296).contains(&pid_i) {
-            return Err(PyValueError::new_err("Invalid activity sample"));
-        }
-        let idle_v = vd.get_item("idle_sec")?.unwrap();
-        let float_cls = py.import("builtins")?.getattr("float")?;
-        if !idle_v.get_type().is(&int_cls) && !idle_v.get_type().is(&float_cls) {
-            return Err(PyValueError::new_err("Invalid activity sample"));
-        }
-        let idle_f: f64 = idle_v.extract()?;
-        if !(0.0..=86400.0).contains(&idle_f) {
-            return Err(PyValueError::new_err("Invalid activity sample"));
-        }
-        return Ok(body.clone().unbind());
     }
-    let id_any = d.call_method1("get", ("id",))?;
-    let Ok(id_str) = id_any.extract::<String>() else {
-        return Err(PyValueError::new_err("Invalid IPC request ID"));
+    let id_str = match d.get_item("id")? {
+        Some(v) => v
+            .extract::<String>()
+            .map_err(|_| PyValueError::new_err("Invalid IPC request ID"))?,
+        None => return Err(PyValueError::new_err("Invalid IPC request ID")),
     };
-    let uuid_canon: String = py
-        .import("uuid")?
-        .getattr("UUID")?
-        .call1((&id_str,))?
-        .str()?
-        .extract()?;
-    if uuid_canon != id_str {
+    if !is_canonical_uuid(&id_str) {
         return Err(PyValueError::new_err("Invalid IPC request ID"));
     }
     let mut allowed: HashSet<&str> = HashSet::from(["id", "op"]);
     match op_opt.as_deref() {
         Some("enroll") => {
             allowed.insert("code");
-            let code_any = d.call_method1("get", ("code",))?;
-            let Ok(code_str) = code_any.extract::<String>() else {
-                return Err(PyValueError::new_err("Invalid pairing code"));
+            let code_str = match d.get_item("code")? {
+                Some(v) => v
+                    .extract::<String>()
+                    .map_err(|_| PyValueError::new_err("Invalid pairing code"))?,
+                None => return Err(PyValueError::new_err("Invalid pairing code")),
             };
             if !is_valid_pairing_code(&code_str) {
                 return Err(PyValueError::new_err("Invalid pairing code"));
@@ -333,31 +814,31 @@ pub fn ipc_validate(py: Python<'_>, body: &Bound<'_, PyAny>) -> PyResult<Py<PyAn
         Some("submit") => {
             allowed.insert("kind");
             allowed.insert("domain");
-            let kind: Option<String> = d.call_method1("get", ("kind",))?.extract()?;
+            let kind: Option<String> = match d.get_item("kind")? {
+                Some(v) if !v.is_none() => Some(v.extract()?),
+                _ => None,
+            };
             if !matches!(kind.as_deref(), Some("more_time" | "blocked_by_mistake")) {
                 return Err(PyValueError::new_err("Unknown request"));
             }
-            let dom_any = d.call_method1("get", ("domain",))?;
-            if !dom_any.is_none() {
-                let Ok(dom_str) = dom_any.extract::<String>() else {
-                    return Err(PyValueError::new_err("Invalid domain"));
-                };
-                if dom_str.chars().count() > 253 {
-                    return Err(PyValueError::new_err("Invalid domain"));
+            if let Some(dom_any) = d.get_item("domain")? {
+                if !dom_any.is_none() {
+                    let Ok(dom_str) = dom_any.extract::<String>() else {
+                        return Err(PyValueError::new_err("Invalid domain"));
+                    };
+                    if dom_str.chars().count() > 253 {
+                        return Err(PyValueError::new_err("Invalid domain"));
+                    }
                 }
             }
         }
         Some("task_submit") => {
             allowed.insert("task_id");
-            let tid_any = d.call_method1("get", ("task_id",))?;
-            let tid_str: String = tid_any.extract()?;
-            let tid_canon: String = py
-                .import("uuid")?
-                .getattr("UUID")?
-                .call1((&tid_str,))?
-                .str()?
-                .extract()?;
-            if tid_canon != tid_str {
+            let tid_str = match d.get_item("task_id")? {
+                Some(v) => v.extract::<String>()?,
+                None => return Err(PyValueError::new_err("Invalid task ID")),
+            };
+            if !is_canonical_uuid(&tid_str) {
                 return Err(PyValueError::new_err("Invalid task ID"));
             }
         }
@@ -378,37 +859,26 @@ pub fn ipc_peer_is_tray(
     sid: &str,
     session: i64,
 ) -> PyResult<bool> {
-    let win32pipe = py.import("win32pipe")?;
-    let win32api = py.import("win32api")?;
-    let win32sec = py.import("win32security")?;
-    let win32con = py.import("win32con")?;
-    let cpid: i64 = win32pipe.call_method1("GetNamedPipeClientProcessId", (pipe,))?.extract()?;
-    let csess: i64 = win32pipe.call_method1("GetNamedPipeClientSessionId", (pipe,))?.extract()?;
-    if cpid != pid || csess != session {
-        return Ok(false);
+    #[cfg(windows)]
+    {
+        let raw_h = handle_as_isize(py, pipe)?;
+        let sid_owned = sid.to_string();
+        return py
+            .detach(move || {
+                native_win32::pipe_peer_is_tray(
+                    raw_h as windows_sys::Win32::Foundation::HANDLE,
+                    pid as u32,
+                    &sid_owned,
+                    session as u32,
+                )
+            })
+            .map_err(|code| make_pywintypes_err(py, code, "GetNamedPipeClientProcessId", "Pipe peer check failed"));
     }
-    let proc = win32api.call_method1("OpenProcess", (IPC_PROCESS_QUERY_LIMITED, false, pid))?;
-    let p_mh = ManagedHandle::new(proc.unbind());
-    let proc_b = p_mh.__enter__(py);
-    let tok_res = (|| -> PyResult<bool> {
-        let tok = win32sec.call_method1(
-            "OpenProcessToken",
-            (proc_b.bind(py), win32con.getattr("TOKEN_QUERY")?),
-        )?;
-        let t_mh = ManagedHandle::new(tok.unbind());
-        let tok_b = t_mh.__enter__(py);
-        let res = (|| -> PyResult<bool> {
-            let t_sid = ipc_token_sid(py, tok_b.bind(py))?;
-            let t_sess: i64 = win32sec
-                .call_method1("GetTokenInformation", (tok_b.bind(py), win32sec.getattr("TokenSessionId")?))?
-                .extract()?;
-            Ok(t_sid == sid && t_sess == session)
-        })();
-        let _ = t_mh.__exit__(py, None, None, None);
-        res
-    })();
-    let _ = p_mh.__exit__(py, None, None, None);
-    tok_res
+    #[cfg(not(windows))]
+    {
+        let _ = (pipe, pid, sid, session);
+        Err(PyOSError::new_err("Windows required"))
+    }
 }
 
 #[pyfunction]
@@ -439,23 +909,19 @@ pub fn ipc_open_listener(
 
 #[pyfunction]
 pub fn ipc_accept(py: Python<'_>, pipe: &Bound<'_, PyAny>) -> PyResult<bool> {
-    let win32pipe = py.import("win32pipe")?;
-    let pywt_err = py.import("pywintypes")?.getattr("error")?;
-    match win32pipe.call_method1("ConnectNamedPipe", (pipe, py.None())) {
-        Ok(v) => Ok(v.extract::<i64>()? == 535),
-        Err(err) if err.is_instance(py, &pywt_err) => {
-            let we: i64 = err.value(py).getattr("winerror")?.extract()?;
-            match we {
-                535 => Ok(true),
-                536 => Ok(false),
-                232 => {
-                    win32pipe.call_method1("DisconnectNamedPipe", (pipe,))?;
-                    Ok(false)
-                }
-                _ => Err(err),
-            }
-        }
-        Err(err) => Err(err),
+    #[cfg(windows)]
+    {
+        let raw_h = handle_as_isize(py, pipe)?;
+        return py
+            .detach(move || {
+                native_win32::pipe_accept(raw_h as windows_sys::Win32::Foundation::HANDLE)
+            })
+            .map_err(|code| make_pywintypes_err(py, code, "ConnectNamedPipe", "ConnectNamedPipe failed"));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = pipe;
+        Err(PyOSError::new_err("Windows required"))
     }
 }
 
@@ -472,10 +938,9 @@ pub fn ipc_serve_once(
     if !ipc_accept(py, pipe)? {
         return Ok(());
     }
-    let pywt_err = py.import("pywintypes")?.getattr("error")?;
+    let pywt_err = cached_pywt_err(py)?;
     let cap = extract_bytes_like(capability)?;
-    let mono_fn = py.import("time")?.getattr("monotonic")?;
-    let win32pipe = py.import("win32pipe")?;
+    let mono_fn = cached_mono(py)?;
 
     let run = (|| -> PyResult<()> {
         if !ipc_peer_is_tray(py, pipe, pid, sid, session)? {
@@ -492,11 +957,13 @@ pub fn ipc_serve_once(
         let Ok(req_d) = req.cast::<PyDict>() else {
             return Ok(());
         };
-        let proof_any = req_d.call_method1("get", ("proof",))?;
+        let Some(proof_any) = req_d.get_item("proof")? else {
+            return Ok(());
+        };
         let Ok(proof_str) = proof_any.extract::<String>() else {
             return Ok(());
         };
-        if req_d.len() != 2 || !req_d.contains("proof")? || !req_d.contains("body")? {
+        if req_d.len() != 2 || !req_d.contains("body")? {
             return Ok(());
         }
         let body = req_d.get_item("body")?.unwrap();
@@ -542,7 +1009,10 @@ pub fn ipc_serve_once(
         Ok(())
     })();
 
-    let _ = win32pipe.call_method1("DisconnectNamedPipe", (pipe,));
+    #[cfg(windows)]
+    if let Ok(raw_h) = handle_as_isize(py, pipe) {
+        py.detach(|| native_win32::pipe_disconnect(raw_h as windows_sys::Win32::Foundation::HANDLE));
+    }
     match run {
         Ok(()) => Ok(()),
         Err(err)
@@ -679,13 +1149,18 @@ pub fn act_trusted_roots(py: Python<'_>) -> PyResult<Py<PyTuple>> {
 
 #[pyfunction]
 pub fn act_image_owner(py: Python<'_>, path: &Bound<'_, PyAny>) -> PyResult<String> {
-    let win32sec = py.import("win32security")?;
-    let desc = win32sec.call_method1(
-        "GetFileSecurity",
-        (path.str()?, win32sec.getattr("OWNER_SECURITY_INFORMATION")?),
-    )?;
-    let owner = desc.call_method0("GetSecurityDescriptorOwner")?;
-    win32sec.call_method1("ConvertSidToStringSid", (owner,))?.extract()
+    let p_str: String = path.str()?.extract()?;
+    #[cfg(windows)]
+    {
+        return py
+            .detach(move || native_win32::file_owner_sid(&p_str))
+            .map_err(|code| make_pywintypes_err(py, code, "GetNamedSecurityInfoW", "Owner SID query failed"));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = p_str;
+        Err(PyOSError::new_err("Windows required"))
+    }
 }
 
 #[pyfunction]
@@ -696,29 +1171,59 @@ pub fn act_protected_image(
     roots: Option<&Bound<'_, PyAny>>,
     owner: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<bool> {
-    let root_list: Py<PyTuple> = match roots {
+    let path_str: String = path.str()?.extract()?;
+    let path_norm = normalize_win_path_lower(&path_str);
+
+    let root_norms: Vec<String> = match roots {
         Some(r) if !r.is_none() && r.is_truthy()? => {
-            let items: Vec<Py<PyAny>> = r.try_iter()?.map(|x| Ok(x?.unbind())).collect::<PyResult<_>>()?;
-            PyTuple::new(py, items)?.unbind()
+            let mut v = Vec::new();
+            for item in r.try_iter()? {
+                let s: String = item?.str()?.extract()?;
+                v.push(normalize_win_path_lower(&s));
+            }
+            v
         }
-        _ => act_trusted_roots(py)?,
+        _ => {
+            let tr = act_trusted_roots(py)?;
+            let mut v = Vec::new();
+            for item in tr.bind(py).iter() {
+                let s: String = item.str()?.extract()?;
+                v.push(normalize_win_path_lower(&s));
+            }
+            v
+        }
     };
-    let mut rel = false;
-    for r in root_list.bind(py).iter() {
-        if path.call_method1("is_relative_to", (r,))?.is_truthy()? {
-            rel = true;
-            break;
-        }
-    }
-    if !rel {
+    if !root_norms.iter().any(|r| win_path_is_relative_to(&path_norm, r)) {
         return Ok(false);
     }
-    let owner_res: PyResult<String> = match owner {
-        Some(fn_obj) if !fn_obj.is_none() => fn_obj.call1((path,))?.extract(),
-        _ => act_image_owner(py, path),
+
+    // Check if `owner` is absent or the default `activity_windows.image_owner`
+    let default_owner = CACHED_ACT_IMAGE_OWNER.get_or_init(|| {
+        py.import("agent.activity_windows")
+            .and_then(|m| m.getattr("image_owner"))
+            .map(|f| f.unbind())
+            .unwrap_or_else(|_| py.None())
+    });
+    let use_native_owner = match owner {
+        None => true,
+        Some(f) if f.is_none() => true,
+        Some(f) if !default_owner.is_none(py) && f.is(default_owner.bind(py)) => true,
+        _ => false,
     };
-    let pywt_err = py.import("pywintypes")?.getattr("error")?;
-    match owner_res {
+
+    #[cfg(windows)]
+    if use_native_owner {
+        let p_clone = path_str;
+        return Ok(py.detach(move || {
+            native_win32::file_owner_sid(&p_clone)
+                .map(|sid| is_trusted_owner(&sid))
+                .unwrap_or(false)
+        }));
+    }
+
+    let owner_fn = owner.unwrap();
+    let pywt_err = cached_pywt_err(py)?;
+    match owner_fn.call1((path,)).and_then(|v| v.extract::<String>()) {
         Ok(sid) => Ok(is_trusted_owner(&sid)),
         Err(err) if err.is_instance_of::<PyOSError>(py) || err.is_instance(py, &pywt_err) => Ok(false),
         Err(err) => Err(err),
@@ -729,20 +1234,11 @@ pub fn act_protected_image(
 pub fn act_image_path(py: Python<'_>, handle: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     #[cfg(windows)]
     {
-        use windows_sys::Win32::Foundation::{GetLastError, HANDLE};
-        use windows_sys::Win32::System::Threading::{QueryFullProcessImageNameW, PROCESS_NAME_WIN32};
         let raw_h = handle_as_isize(py, handle)?;
-        let mut buf = vec![0u16; 32768];
-        let mut len = buf.len() as u32;
-        let ok = unsafe {
-            QueryFullProcessImageNameW(raw_h as HANDLE, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len)
-        };
-        if ok == 0 {
-            let err = unsafe { GetLastError() };
-            return Err(raise_win_error(py, Some(err as i32)));
-        }
-        let s = String::from_utf16_lossy(&buf[..len as usize]);
-        return Ok(py.import("pathlib")?.getattr("Path")?.call1((s,))?.unbind());
+        let s = py
+            .detach(|| native_win32::process_image_path(raw_h as windows_sys::Win32::Foundation::HANDLE))
+            .map_err(|code| raise_win_error(py, Some(code as i32)))?;
+        return Ok(cached_path_cls(py)?.call1((s,))?.unbind());
     }
     #[cfg(not(windows))]
     {
@@ -816,22 +1312,344 @@ pub fn act_tray_sample(py: Python<'_>) -> PyResult<Py<PyDict>> {
     }
 }
 
-#[pyclass]
-struct HashFileCb;
-#[pymethods]
-impl HashFileCb {
-    fn __call__(&self, py: Python<'_>, path: &Bound<'_, PyAny>, expected: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
-        exec_hash_file(py, path, expected)
+#[derive(Clone)]
+pub struct ProcSampleData {
+    pub app: String,
+    pub sha256: Option<String>,
+    pub hash_state: &'static str,
+    pub study_browser: bool,
+    pub protected: bool,
+    pub idle_sec: f64,
+    pub pid: i64,
+    pub created: f64,
+    pub sid: String,
+    pub awake_mono: f64,
+    pub image_identity: FileId,
+}
+
+impl ProcSampleData {
+    fn to_py_dict(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        let out = PyDict::new(py);
+        out.set_item("app", &self.app)?;
+        match &self.sha256 {
+            Some(h) => out.set_item("sha256", h)?,
+            None => out.set_item("sha256", py.None())?,
+        }
+        out.set_item("hash_state", self.hash_state)?;
+        out.set_item("study_browser", self.study_browser)?;
+        out.set_item("protected", self.protected)?;
+        out.set_item("idle_sec", self.idle_sec)?;
+        out.set_item("pid", self.pid)?;
+        out.set_item("created", self.created)?;
+        out.set_item("sid", &self.sid)?;
+        out.set_item("awake_mono", self.awake_mono)?;
+        out.set_item("image_identity", self.image_identity)?;
+        Ok(out.into_any().unbind())
+    }
+}
+
+#[derive(Clone)]
+struct CachedProcMeta {
+    sid: String,
+    created: f64,
+    path_raw: String,
+    path_norm: String,
+    app: String,
+    fid: FileId,
+    fixed_drive: bool,
+}
+
+struct IdentityCaches {
+    hash_cache: HashMap<(String, FileId), Option<String>>,
+    in_flight: HashSet<(String, FileId)>,
+    protected_cache: HashMap<(String, FileId), bool>,
+    browser_cache: HashMap<(String, FileId), bool>,
+    proc_cache: HashMap<(u32, u64), CachedProcMeta>,
+    drive_types: [u8; 26],
+}
+
+#[pyclass(frozen)]
+pub struct NativeIdentity {
+    roots_norm: Vec<String>,
+    caches: Arc<Mutex<IdentityCaches>>,
+    hash_tx: Mutex<Option<mpsc::Sender<(String, FileId)>>>,
+}
+
+impl NativeIdentity {
+    fn create(roots_norm: Vec<String>) -> Self {
+        let caches = Arc::new(Mutex::new(IdentityCaches {
+            hash_cache: HashMap::with_capacity(128),
+            in_flight: HashSet::with_capacity(16),
+            protected_cache: HashMap::with_capacity(128),
+            browser_cache: HashMap::with_capacity(128),
+            proc_cache: HashMap::with_capacity(256),
+            drive_types: [0u8; 26],
+        }));
+        let (tx, rx) = mpsc::channel::<(String, FileId)>();
+        let caches_bg = Arc::clone(&caches);
+        let _ = std::thread::Builder::new()
+            .name("ogk-identity-rs".to_string())
+            .spawn(move || {
+                while let Ok((path_str, fid)) = rx.recv() {
+                    #[cfg(windows)]
+                    let digest = hash_file_native(&path_str, fid).ok().flatten();
+                    #[cfg(not(windows))]
+                    let digest: Option<String> = None;
+
+                    let key = (normalize_win_path_lower(&path_str), fid);
+                    if let Ok(mut g) = caches_bg.lock() {
+                        g.in_flight.remove(&key);
+                        if g.hash_cache.len() > 256 {
+                            g.hash_cache.clear();
+                        }
+                        g.hash_cache.insert(key, digest);
+                    }
+                }
+            });
+        Self {
+            roots_norm,
+            caches,
+            hash_tx: Mutex::new(Some(tx)),
+        }
+    }
+
+    fn close_worker(&self) {
+        if let Ok(mut g) = self.hash_tx.lock() {
+            *g = None;
+        }
+    }
+
+    #[cfg(windows)]
+    fn is_protected_native(&self, path_raw: &str, path_norm: &str, fid: FileId) -> bool {
+        let key = (path_norm.to_string(), fid);
+        if let Ok(g) = self.caches.lock() {
+            if let Some(&val) = g.protected_cache.get(&key) {
+                return val;
+            }
+        }
+        let val = if self
+            .roots_norm
+            .iter()
+            .any(|r| win_path_is_relative_to(path_norm, r))
+        {
+            native_win32::file_owner_sid(path_raw)
+                .map(|sid| is_trusted_owner(&sid))
+                .unwrap_or(false)
+        } else {
+            false
+        };
+        if let Ok(mut g) = self.caches.lock() {
+            if g.protected_cache.len() > 256 {
+                g.protected_cache.clear();
+            }
+            g.protected_cache.insert(key, val);
+        }
+        val
+    }
+
+    #[cfg(windows)]
+    fn is_fixed_drive_cached(&self, path_raw: &str) -> bool {
+        let b = path_raw.as_bytes();
+        if b.len() >= 2 && b[1] == b':' {
+            let letter = b[0].to_ascii_uppercase();
+            if letter.is_ascii_uppercase() {
+                let idx = (letter - b'A') as usize;
+                let cached = self
+                    .caches
+                    .lock()
+                    .map(|g| g.drive_types[idx])
+                    .unwrap_or(0);
+                if cached != 0 {
+                    return cached == 1;
+                }
+                let fixed = native_win32::is_fixed_drive(path_raw);
+                if let Ok(mut g) = self.caches.lock() {
+                    g.drive_types[idx] = if fixed { 1 } else { 2 };
+                }
+                return fixed;
+            }
+        }
+        native_win32::is_fixed_drive(path_raw)
+    }
+
+    #[cfg(windows)]
+    fn sample_pid_native(
+        &self,
+        pid: u32,
+        idle_sec: f64,
+        session: u32,
+        expected_sid: Option<&str>,
+        check_console_session: bool,
+    ) -> Option<ProcSampleData> {
+        if check_console_session && native_win32::active_console_session() != session {
+            return None;
+        }
+        if native_win32::pid_to_session(pid).ok()? != session {
+            return None;
+        }
+        let proc_h = native_win32::open_process_query(pid).ok()?;
+        let (created_ft, created) = native_win32::process_create_time_ft(proc_h.0).ok()?;
+
+        let meta_opt = {
+            let g = self.caches.lock().unwrap_or_else(|e| e.into_inner());
+            g.proc_cache.get(&(pid, created_ft)).cloned()
+        };
+
+        let meta = match meta_opt {
+            Some(m) => {
+                drop(proc_h);
+                if let Some(exp) = expected_sid {
+                    if !exp.is_empty() && m.sid != exp {
+                        return None;
+                    }
+                }
+                if !m.fixed_drive {
+                    return None;
+                }
+                m
+            }
+            None => {
+                let sid = native_win32::process_sid(proc_h.0).ok()?;
+                if let Some(exp) = expected_sid {
+                    if !exp.is_empty() && sid != exp {
+                        return None;
+                    }
+                }
+                let path_raw = native_win32::process_image_path(proc_h.0).ok()?;
+                drop(proc_h);
+
+                let fixed_drive = self.is_fixed_drive_cached(&path_raw);
+                if !fixed_drive {
+                    let dummy = CachedProcMeta {
+                        sid,
+                        created,
+                        path_raw,
+                        path_norm: String::new(),
+                        app: String::new(),
+                        fid: (0, 0, 0, 0),
+                        fixed_drive: false,
+                    };
+                    if let Ok(mut g) = self.caches.lock() {
+                        if g.proc_cache.len() > 1024 {
+                            g.proc_cache.clear();
+                        }
+                        g.proc_cache.insert((pid, created_ft), dummy);
+                    }
+                    return None;
+                }
+                let fid = file_identity_from_path(&path_raw).ok()?;
+                let path_norm = normalize_win_path_lower(&path_raw);
+                let app = path_norm.rsplit('\\').next().unwrap_or("").to_string();
+                let m = CachedProcMeta {
+                    sid,
+                    created,
+                    path_raw,
+                    path_norm,
+                    app,
+                    fid,
+                    fixed_drive: true,
+                };
+                if let Ok(mut g) = self.caches.lock() {
+                    if g.proc_cache.len() > 1024 {
+                        g.proc_cache.clear();
+                    }
+                    g.proc_cache.insert((pid, created_ft), m.clone());
+                }
+                m
+            }
+        };
+
+        let key = (meta.path_norm.clone(), meta.fid);
+
+        let (sha256, hash_state) = {
+            let mut g = self.caches.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(entry) = g.hash_cache.get(&key) {
+                match entry {
+                    Some(h) if !h.is_empty() => (Some(h.clone()), "ready"),
+                    _ => (None, "failed"),
+                }
+            } else {
+                if !g.in_flight.contains(&key) && g.in_flight.len() < 8 {
+                    if let Ok(tx_g) = self.hash_tx.lock() {
+                        if let Some(ref tx) = *tx_g {
+                            if tx.send((meta.path_raw.clone(), meta.fid)).is_ok() {
+                                g.in_flight.insert(key.clone());
+                            }
+                        }
+                    }
+                }
+                (None, "pending")
+            }
+        };
+
+        let study_browser = {
+            let cached = {
+                let g = self.caches.lock().unwrap_or_else(|e| e.into_inner());
+                g.browser_cache.get(&key).copied()
+            };
+            match cached {
+                Some(b) => b,
+                None => {
+                    let broots = native_browser_roots_for_path(&meta.path_norm);
+                    let is_br = !broots.is_empty()
+                        && broots.iter().any(|r| win_path_is_relative_to(&meta.path_norm, r))
+                        && native_win32::file_owner_sid(&meta.path_raw)
+                            .map(|owner| is_trusted_owner(&owner))
+                            .unwrap_or(false);
+                    let mut g = self.caches.lock().unwrap_or_else(|e| e.into_inner());
+                    if g.browser_cache.len() > 256 {
+                        g.browser_cache.clear();
+                    }
+                    g.browser_cache.insert(key.clone(), is_br);
+                    is_br
+                }
+            }
+        };
+
+        let protected = self.is_protected_native(&meta.path_raw, &meta.path_norm, meta.fid);
+        let awake_mono = act_awake_clock().unwrap_or(0.0);
+
+        Some(ProcSampleData {
+            app: meta.app,
+            sha256,
+            hash_state,
+            study_browser,
+            protected,
+            idle_sec,
+            pid: pid as i64,
+            created: meta.created,
+            sid: meta.sid,
+            awake_mono,
+            image_identity: meta.fid,
+        })
+    }
+
+    #[cfg(windows)]
+    fn scan_candidates_native(&self, session: u32, expected_sid: Option<&str>) -> Vec<ProcSampleData> {
+        if native_win32::active_console_session() != session {
+            return Vec::new();
+        }
+        let Ok(pids) = native_win32::enum_pids() else {
+            return Vec::new();
+        };
+        let live_set: HashSet<u32> = pids.iter().copied().collect();
+        let mut out = Vec::with_capacity(64);
+        for pid in pids {
+            if let Some(sample) = self.sample_pid_native(pid, 0.0, session, expected_sid, false) {
+                out.push(sample);
+            }
+        }
+        if let Ok(mut g) = self.caches.lock() {
+            g.proc_cache.retain(|&(pid, _), _| live_set.contains(&pid));
+        }
+        out
     }
 }
 
 #[pyclass]
 pub struct CandidateIter {
-    identity: Py<PyAny>,
-    pids: Vec<i64>,
+    items: Vec<ProcSampleData>,
     idx: usize,
-    session: Py<PyAny>,
-    sid: Py<PyAny>,
 }
 
 #[pymethods]
@@ -841,24 +1659,10 @@ impl CandidateIter {
     }
 
     fn __next__(mut slf: PyRefMut<'_, Self>, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
-        while slf.idx < slf.pids.len() {
-            let pid = slf.pids[slf.idx];
+        if slf.idx < slf.items.len() {
+            let idx = slf.idx;
             slf.idx += 1;
-            if pid > 4 {
-                let d = PyDict::new(py);
-                d.set_item("pid", pid)?;
-                d.set_item("idle_sec", 0i64)?;
-                let sample = act_identity_sample(
-                    py,
-                    slf.identity.bind(py),
-                    d.as_any(),
-                    slf.session.bind(py),
-                    Some(slf.sid.bind(py)),
-                )?;
-                if !sample.is_none(py) {
-                    return Ok(Some(sample));
-                }
-            }
+            return Ok(Some(slf.items[idx].to_py_dict(py)?));
         }
         Ok(None)
     }
@@ -866,37 +1670,36 @@ impl CandidateIter {
 
 #[pyfunction]
 pub fn act_identity_init(py: Python<'_>, slf: &Bound<'_, PyAny>) -> PyResult<()> {
-    slf.setattr("roots", act_trusted_roots(py)?)?;
+    let roots_tup = act_trusted_roots(py)?;
+    let mut roots_norm = Vec::new();
+    for r in roots_tup.bind(py).iter() {
+        if let Ok(s) = r.str().and_then(|v| v.extract::<String>()) {
+            roots_norm.push(normalize_win_path_lower(&s));
+        }
+    }
+    slf.setattr("roots", roots_tup)?;
     slf.setattr("cache", PyDict::new(py))?;
     slf.setattr("protected", PyDict::new(py))?;
     slf.setattr("browsers", PyDict::new(py))?;
-    let kw = PyDict::new(py);
-    kw.set_item("max_workers", 1i64)?;
-    kw.set_item("thread_name_prefix", "ogk-identity")?;
-    let pool = py
-        .import("concurrent.futures")?
-        .getattr("ThreadPoolExecutor")?
-        .call((), Some(&kw))?;
-    slf.setattr("hash_worker", pool)?;
     slf.setattr("pending", PyDict::new(py))?;
+    slf.setattr("_native_identity", Py::new(py, NativeIdentity::create(roots_norm))?)?;
     Ok(())
 }
 
 #[pyfunction]
 pub fn act_identity_user_sid(py: Python<'_>, handle: &Bound<'_, PyAny>) -> PyResult<String> {
-    let win32sec = py.import("win32security")?;
-    let win32con = py.import("win32con")?;
-    let tok = win32sec.call_method1("OpenProcessToken", (handle, win32con.getattr("TOKEN_QUERY")?))?;
-    let mh = ManagedHandle::new(tok.unbind());
-    let t = mh.__enter__(py);
-    let res = (|| -> PyResult<String> {
-        let sid = win32sec
-            .call_method1("GetTokenInformation", (t.bind(py), win32sec.getattr("TokenUser")?))?
-            .get_item(0)?;
-        win32sec.call_method1("ConvertSidToStringSid", (sid,))?.extract()
-    })();
-    let _ = mh.__exit__(py, None, None, None);
-    res
+    #[cfg(windows)]
+    {
+        let raw_h = handle_as_isize(py, handle)?;
+        return py
+            .detach(|| native_win32::process_sid(raw_h as windows_sys::Win32::Foundation::HANDLE))
+            .map_err(|code| make_pywintypes_err(py, code, "OpenProcessToken", "Process SID query failed"));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = handle;
+        Err(PyOSError::new_err("Windows required"))
+    }
 }
 
 #[pyfunction]
@@ -906,17 +1709,20 @@ pub fn act_identity_is_protected(
     path: &Bound<'_, PyAny>,
     identity: &Bound<'_, PyAny>,
 ) -> PyResult<bool> {
-    let key = PyTuple::new(py, [path.clone(), identity.clone()])?;
-    let prot_map = slf.getattr("protected")?;
-    if !prot_map.contains(&key)? {
-        if prot_map.len()? > 256 {
-            let first = prot_map.call_method0("__iter__")?.call_method0("__next__")?;
-            prot_map.call_method1("pop", (first,))?;
+    #[cfg(windows)]
+    if let Ok(nat_any) = slf.getattr("_native_identity") {
+        if let Ok(nat) = nat_any.cast::<NativeIdentity>() {
+            if let Ok(fid) = identity.extract::<FileId>() {
+                let path_raw: String = path.str()?.extract()?;
+                let nat_py = nat.clone().unbind();
+                return Ok(py.detach(move || {
+                    let path_norm = normalize_win_path_lower(&path_raw);
+                    nat_py.get().is_protected_native(&path_raw, &path_norm, fid)
+                }));
+            }
         }
-        let val = act_protected_image(py, path, Some(&slf.getattr("roots")?), None)?;
-        prot_map.set_item(&key, val)?;
     }
-    prot_map.get_item(&key)?.extract()
+    act_protected_image(py, path, Some(&slf.getattr("roots")?), None)
 }
 
 #[pyfunction]
@@ -935,136 +1741,36 @@ pub fn act_identity_sample(
     if pid <= 0 {
         return Ok(py.None());
     }
-    let psutil_err = py.import("psutil")?.getattr("Error")?;
-    let pywt_err = py.import("pywintypes")?.getattr("error")?;
+    let idle_sec: f64 = value.get_item("idle_sec")?.extract()?;
+    let sess_u32: u32 = match session.extract::<i64>() {
+        Ok(s) if s >= 0 => s as u32,
+        _ => return Ok(py.None()),
+    };
+    let esid_opt: Option<String> = match expected_sid {
+        Some(v) if !v.is_none() && v.is_truthy()? => Some(v.extract()?),
+        _ => None,
+    };
 
-    let run = (|| -> PyResult<Py<PyAny>> {
-        let win32ts = py.import("win32ts")?;
-        if !win32ts.call_method0("WTSGetActiveConsoleSessionId")?.eq(session)?
-            || !win32ts.call_method1("ProcessIdToSessionId", (pid,))?.eq(session)?
-        {
-            return Ok(py.None());
+    #[cfg(windows)]
+    if let Ok(nat_any) = slf.getattr("_native_identity") {
+        if let Ok(nat) = nat_any.cast::<NativeIdentity>() {
+            let nat_py = nat.clone().unbind();
+            let sample_opt = py.detach(move || {
+                nat_py.get().sample_pid_native(
+                    pid as u32,
+                    idle_sec,
+                    sess_u32,
+                    esid_opt.as_deref(),
+                    true,
+                )
+            });
+            return match sample_opt {
+                Some(s) => s.to_py_dict(py),
+                None => Ok(py.None()),
+            };
         }
-        let psutil = py.import("psutil")?;
-        let proc = psutil.call_method1("Process", (pid,))?;
-        let created = proc.call_method0("create_time")?;
-        let win32api = py.import("win32api")?;
-        let win32con = py.import("win32con")?;
-        let h_raw = win32api.call_method1(
-            "OpenProcess",
-            (win32con.getattr("PROCESS_QUERY_LIMITED_INFORMATION")?, false, pid),
-        )?;
-        let mh = ManagedHandle::new(h_raw.unbind());
-        let h = mh.__enter__(py);
-        let h_res = (|| -> PyResult<Option<(String, Bound<'_, PyAny>)>> {
-            let sid = act_identity_user_sid(py, h.bind(py))?;
-            if let Some(esid) = expected_sid {
-                if !esid.is_none() && esid.is_truthy()? && sid != esid.extract::<String>()? {
-                    return Ok(None);
-                }
-            }
-            let p = act_image_path(py, h.bind(py))?;
-            Ok(Some((sid, p.into_bound(py))))
-        })();
-        let _ = mh.__exit__(py, None, None, None);
-        let Some((sid, path)) = h_res? else {
-            return Ok(py.None());
-        };
-        let drive: String = path.getattr("drive")?.extract()?;
-        if drive.is_empty() || drive.starts_with(r"\\") {
-            return Ok(py.None());
-        }
-        #[cfg(windows)]
-        {
-            use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
-            let anchor: String = path.getattr("anchor")?.extract()?;
-            let wide: Vec<u16> = anchor.encode_utf16().chain(std::iter::once(0)).collect();
-            let dt = unsafe { GetDriveTypeW(wide.as_ptr()) };
-            if dt != 3 {
-                return Ok(py.None());
-            }
-        }
-        let stat_obj = path.call_method0("stat")?;
-        let exec_mod = py.import("agent.executable")?;
-        let identity = exec_mod.call_method1("file_identity", (stat_obj,))?;
-        let key = PyTuple::new(py, [path.clone(), identity.clone()])?;
-        let cache = slf.getattr("cache")?;
-        let pending = slf.getattr("pending")?;
-        let mut hashed = cache.call_method1("get", (&key,))?;
-        let mut state = if !hashed.is_none() && hashed.is_truthy()? {
-            "ready"
-        } else {
-            "pending"
-        };
-        if hashed.is_none() {
-            let stale_keys: Vec<Bound<'_, PyAny>> = pending.call_method0("keys")?.try_iter()?.collect::<PyResult<_>>()?;
-            for stale in stale_keys {
-                let p_item = pending.get_item(&stale)?;
-                if p_item.call_method0("done")?.is_truthy()? {
-                    pending.del_item(&stale)?;
-                    let digest = match p_item.call_method0("result") {
-                        Ok(d) => d.unbind(),
-                        Err(err) if err.is_instance_of::<PyOSError>(py) => py.None(),
-                        Err(err) => return Err(err),
-                    };
-                    cache.set_item(&stale, digest)?;
-                }
-            }
-            if cache.contains(&key)? {
-                hashed = cache.get_item(&key)?;
-                state = if !hashed.is_none() && hashed.is_truthy()? {
-                    "ready"
-                } else {
-                    "failed"
-                };
-            } else if !pending.contains(&key)? && pending.len()? < 8 {
-                let cb = Py::new(py, HashFileCb)?;
-                let fut = slf.getattr("hash_worker")?.call_method1("submit", (cb, &path, &identity))?;
-                pending.set_item(&key, fut)?;
-            }
-            if cache.len()? > 128 {
-                let first = cache.call_method0("__iter__")?.call_method0("__next__")?;
-                cache.call_method1("pop", (first,))?;
-            }
-        }
-        let browsers = slf.getattr("browsers")?;
-        if !browsers.contains(&key)? {
-            if browsers.len()? > 128 {
-                let first = browsers.call_method0("__iter__")?.call_method0("__next__")?;
-                browsers.call_method1("pop", (first,))?;
-            }
-            let bs_mod = py.import("agent.browser_study")?;
-            let roots = bs_mod.call_method1("browser_roots", (&path,))?;
-            let is_br = !roots.is_none() && roots.is_truthy()? && act_protected_image(py, &path, Some(&roots), None)?;
-            browsers.set_item(&key, is_br)?;
-        }
-        let app_name = path.getattr("name")?.extract::<String>()?.to_ascii_lowercase();
-        let out = PyDict::new(py);
-        out.set_item("app", app_name)?;
-        out.set_item("sha256", hashed)?;
-        out.set_item("hash_state", state)?;
-        out.set_item("study_browser", browsers.get_item(&key)?)?;
-        out.set_item("protected", act_identity_is_protected(py, slf, &path, &identity)?)?;
-        out.set_item("idle_sec", value.get_item("idle_sec")?)?;
-        out.set_item("pid", pid)?;
-        out.set_item("created", created)?;
-        out.set_item("sid", sid)?;
-        out.set_item("awake_mono", act_awake_clock()?)?;
-        out.set_item("image_identity", identity)?;
-        Ok(out.into_any().unbind())
-    })();
-
-    match run {
-        Ok(v) => Ok(v),
-        Err(err)
-            if err.is_instance_of::<PyOSError>(py)
-                || err.is_instance(py, &psutil_err)
-                || err.is_instance(py, &pywt_err) =>
-        {
-            Ok(py.None())
-        }
-        Err(err) => Err(err),
     }
+    Ok(py.None())
 }
 
 #[pyfunction]
@@ -1074,25 +1780,52 @@ pub fn act_identity_candidates(
     session: &Bound<'_, PyAny>,
     sid: &Bound<'_, PyAny>,
 ) -> PyResult<Py<CandidateIter>> {
-    let pids: Vec<i64> = py.import("psutil")?.call_method0("pids")?.extract()?;
+    let sess_u32: u32 = match session.extract::<i64>() {
+        Ok(s) if s >= 0 => s as u32,
+        _ => {
+            return Py::new(
+                py,
+                CandidateIter {
+                    items: Vec::new(),
+                    idx: 0,
+                },
+            );
+        }
+    };
+    let esid_opt: Option<String> = if !sid.is_none() && sid.is_truthy()? {
+        Some(sid.extract()?)
+    } else {
+        None
+    };
+
+    #[cfg(windows)]
+    if let Ok(nat_any) = slf.getattr("_native_identity") {
+        if let Ok(nat) = nat_any.cast::<NativeIdentity>() {
+            let nat_py = nat.clone().unbind();
+            let items = py.detach(move || {
+                nat_py
+                    .get()
+                    .scan_candidates_native(sess_u32, esid_opt.as_deref())
+            });
+            return Py::new(py, CandidateIter { items, idx: 0 });
+        }
+    }
     Py::new(
         py,
         CandidateIter {
-            identity: slf.clone().unbind(),
-            pids,
+            items: Vec::new(),
             idx: 0,
-            session: session.clone().unbind(),
-            sid: sid.clone().unbind(),
         },
     )
 }
 
 #[pyfunction]
-pub fn act_identity_close(py: Python<'_>, slf: &Bound<'_, PyAny>) -> PyResult<()> {
-    let kw = PyDict::new(py);
-    kw.set_item("wait", false)?;
-    kw.set_item("cancel_futures", true)?;
-    slf.getattr("hash_worker")?.call_method("shutdown", (), Some(&kw))?;
+pub fn act_identity_close(_py: Python<'_>, slf: &Bound<'_, PyAny>) -> PyResult<()> {
+    if let Ok(nat_any) = slf.getattr("_native_identity") {
+        if let Ok(nat) = nat_any.cast::<NativeIdentity>() {
+            nat.get().close_worker();
+        }
+    }
     Ok(())
 }
 
@@ -1104,83 +1837,83 @@ pub fn act_identity_block_group(
     session: Option<i64>,
 ) -> PyResult<bool> {
     let app: String = sample.get_item("app")?.extract()?;
-    let protected = sample.call_method1("get", ("protected", true))?.is_truthy()?;
+    let protected = sample
+        .call_method1("get", ("protected", true))?
+        .is_truthy()?;
     let sid_opt: Option<String> = sample.call_method1("get", ("sid",))?.extract()?;
-    if (is_safety_app(&app) && protected) || session.is_none() || sid_opt.as_deref().is_none_or(|s| s.is_empty()) {
+    if (is_safety_app(&app) && protected)
+        || session.is_none()
+        || sid_opt.as_deref().is_none_or(|s| s.is_empty())
+    {
         return Ok(false);
     }
-    let sess = session.unwrap();
-    let psutil_err = py.import("psutil")?.getattr("Error")?;
-    let pywt_err = py.import("pywintypes")?.getattr("error")?;
-    let run = (|| -> PyResult<bool> {
-        let win32ts = py.import("win32ts")?;
-        if win32ts.call_method0("WTSGetActiveConsoleSessionId")?.extract::<i64>()? != sess {
-            return Ok(false);
-        }
-        let pid: i64 = sample.get_item("pid")?.extract()?;
-        let win32api = py.import("win32api")?;
-        let win32con = py.import("win32con")?;
-        let access = win32con.getattr("PROCESS_QUERY_LIMITED_INFORMATION")?.extract::<u32>()?
-            | win32con.getattr("PROCESS_TERMINATE")?.extract::<u32>()?;
-        let h_raw = win32api.call_method1("OpenProcess", (access, false, pid))?;
-        let mh = ManagedHandle::new(h_raw.unbind());
-        let h = mh.__enter__(py);
-        let res = (|| -> PyResult<bool> {
-            let hb = h.bind(py);
-            let psess: i64 = win32ts.call_method1("ProcessIdToSessionId", (pid,))?.extract()?;
-            if psess != sess || Some(act_identity_user_sid(py, hb)?) != sid_opt {
-                return Ok(false);
+    let sess = session.unwrap() as u32;
+    let sid_expected = sid_opt.unwrap();
+    let pid: u32 = sample.get_item("pid")?.extract::<i64>()? as u32;
+    let expected_created: f64 = sample.get_item("created")?.extract()?;
+    let expected_fid: FileId = sample.get_item("image_identity")?.extract()?;
+
+    #[cfg(windows)]
+    {
+        return Ok(py.detach(move || {
+            if native_win32::active_console_session() != sess {
+                return false;
             }
-            let ctime = py.import("psutil")?.call_method1("Process", (pid,))?.call_method0("create_time")?;
-            if !ctime.eq(&sample.get_item("created")?)? {
-                return Ok(false);
+            let Ok(proc_h) = native_win32::open_process_terminate(pid) else {
+                return false;
+            };
+            if native_win32::pid_to_session(pid).ok() != Some(sess) {
+                return false;
             }
-            #[cfg(windows)]
-            {
-                use windows_sys::Win32::Foundation::HANDLE;
-                use windows_sys::Win32::System::Threading::IsProcessCritical;
-                let raw_h = handle_as_isize(py, hb)?;
-                let mut crit: i32 = 0;
-                if unsafe { IsProcessCritical(raw_h as HANDLE, &mut crit) } == 0 || crit != 0 {
-                    return Ok(false);
+            if native_win32::process_sid(proc_h.0).ok().as_deref() != Some(sid_expected.as_str()) {
+                return false;
+            }
+            let Ok(ctime) = native_win32::process_create_time(proc_h.0) else {
+                return false;
+            };
+            if (ctime - expected_created).abs() > 1e-4 {
+                return false;
+            }
+            if native_win32::is_process_critical(proc_h.0).unwrap_or(true) {
+                return false;
+            }
+            let Ok(raw_path) = native_win32::process_image_path(proc_h.0) else {
+                return false;
+            };
+            let resolved_str = std::fs::canonicalize(&raw_path)
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|_| raw_path.clone());
+            let path_norm = normalize_win_path_lower(&resolved_str);
+            if let Ok(sysroot) = std::env::var("SystemRoot") {
+                let win_res = std::fs::canonicalize(&sysroot)
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or(sysroot);
+                let win_norm = normalize_win_path_lower(&win_res);
+                if win_path_is_relative_to(&path_norm, &win_norm)
+                    && native_win32::file_owner_sid(&raw_path)
+                        .map(|o| is_trusted_owner(&o))
+                        .unwrap_or(false)
+                {
+                    return false;
                 }
             }
-            let kw = PyDict::new(py);
-            kw.set_item("strict", true)?;
-            let path = act_image_path(py, hb)?.bind(py).call_method("resolve", (), Some(&kw))?;
-            let path_cls = py.import("pathlib")?.getattr("Path")?;
-            let sysroot = py.import("os")?.getattr("environ")?.get_item("SystemRoot")?;
-            let windows = path_cls.call1((sysroot,))?.call_method("resolve", (), Some(&kw))?;
-            let win_tup = PyTuple::new(py, [&windows])?;
-            if path.call_method1("is_relative_to", (&windows,))?.is_truthy()?
-                && act_protected_image(py, &path, Some(win_tup.as_any()), None)?
-            {
-                return Ok(false);
+            let pname = path_norm.rsplit('\\').next().unwrap_or("");
+            let Ok(fid) = file_identity_from_path(&raw_path) else {
+                return false;
+            };
+            if pname != app || fid != expected_fid {
+                return false;
             }
-            let pname = path.getattr("name")?.extract::<String>()?.to_ascii_lowercase();
-            let fid = py.import("agent.executable")?.call_method1("file_identity", (path.call_method0("stat")?,))?;
-            if pname != app || !fid.eq(&sample.get_item("image_identity")?)? {
-                return Ok(false);
+            if native_win32::active_console_session() != sess {
+                return false;
             }
-            if win32ts.call_method0("WTSGetActiveConsoleSessionId")?.extract::<i64>()? != sess {
-                return Ok(false);
-            }
-            win32api.call_method1("TerminateProcess", (hb, 1i64))?;
-            Ok(true)
-        })();
-        let _ = mh.__exit__(py, None, None, None);
-        res
-    })();
-    match run {
-        Ok(v) => Ok(v),
-        Err(err)
-            if err.is_instance_of::<PyOSError>(py)
-                || err.is_instance(py, &psutil_err)
-                || err.is_instance(py, &pywt_err) =>
-        {
-            Ok(false)
-        }
-        Err(err) => Err(err),
+            native_win32::terminate_process(proc_h.0, 1).is_ok()
+        }));
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (sess, sid_expected, pid, expected_created, expected_fid);
+        Ok(false)
     }
 }
 

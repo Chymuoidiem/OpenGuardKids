@@ -5,13 +5,45 @@ use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
 use crate::cli_launcher_app::{
     cli_start_clean_console_stream_line, cli_start_parse_port, cli_start_validate_pairing_code_format,
 };
+use crate::json_jcs::{parse_json_val_relaxed, JsonVal};
 use crate::x509::compute_spki_pin_from_cert_bytes;
+
+static CACHED_PATH_CLS: OnceLock<Py<PyAny>> = OnceLock::new();
+static CACHED_TIMER_CLS: OnceLock<Py<PyAny>> = OnceLock::new();
+static CACHED_THREAD_CLS: OnceLock<Py<PyAny>> = OnceLock::new();
+
+fn cached_path_cls<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = CACHED_PATH_CLS.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let obj = py.import("pathlib")?.getattr("Path")?;
+    let _ = CACHED_PATH_CLS.set(obj.clone().unbind());
+    Ok(obj)
+}
+
+fn cached_timer_cls<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = CACHED_TIMER_CLS.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let obj = py.import("threading")?.getattr("Timer")?;
+    let _ = CACHED_TIMER_CLS.set(obj.clone().unbind());
+    Ok(obj)
+}
+
+fn cached_thread_cls<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = CACHED_THREAD_CLS.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let obj = py.import("threading")?.getattr("Thread")?;
+    let _ = CACHED_THREAD_CLS.set(obj.clone().unbind());
+    Ok(obj)
+}
 
 const MAX_PENDING_LOGS: usize = 500;
 const COALESCE_INTERVAL_MS: u64 = 55;
@@ -226,7 +258,8 @@ impl BridgeCmd {
                 if let Some(win) = state.get_item("window")? {
                     if !win.is_none() {
                         if let Ok(snap) = build_snapshot_dict(py, &api) {
-                            if let Ok(json_s) = py.import("json")?.getattr("dumps")?.call1((snap,))?.extract::<String>() {
+                            if let Ok(jv) = JsonVal::from_py(snap.as_any()) {
+                                let json_s = py.detach(|| jv.to_json_string());
                                 let js = format!("window.__ogkPush && window.__ogkPush({{\"logs\":[],\"patches\":{{\"snapshot\":{json_s}}}}});");
                                 let _ = win.call_method1("evaluate_js", (js,));
                             }
@@ -348,12 +381,15 @@ fn apply_config_patch<'py>(
 pub fn ui_load_config(py: Python<'_>, root_path: &str) -> PyResult<Py<PyDict>> {
     let cfg = default_config_dict(py)?;
     let path = config_path_from_root(root_path);
-    if let Ok(raw) = fs::read_to_string(&path) {
-        if let Ok(json_mod) = py.import("json") {
-            if let Ok(parsed) = json_mod.getattr("loads")?.call1((raw,)) {
-                if let Ok(patch) = parsed.cast::<PyDict>() {
-                    let _ = apply_config_patch(py, &cfg, patch);
-                }
+    let parsed_opt: Option<JsonVal> = py.detach(move || {
+        let raw = fs::read(&path).ok()?;
+        let stripped = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
+        parse_json_val_relaxed(stripped).ok()
+    });
+    if let Some(jv) = parsed_opt {
+        if let Ok(py_obj) = jv.to_py(py) {
+            if let Ok(patch) = py_obj.bind(py).cast::<PyDict>() {
+                let _ = apply_config_patch(py, &cfg, patch);
             }
         }
     }
@@ -369,21 +405,22 @@ pub fn ui_save_config(
     let current_py = ui_load_config(py, root_path)?;
     let cfg = current_py.bind(py);
     apply_config_patch(py, cfg, patch)?;
-    let json_mod = py.import("json")?;
-    let kw = PyDict::new(py);
-    kw.set_item("ensure_ascii", false)?;
-    kw.set_item("indent", 2)?;
-    let serialized: String = json_mod.getattr("dumps")?.call((cfg,), Some(&kw))?.extract()?;
+    let jv = JsonVal::from_py(cfg.as_any())?;
     let target = config_path_from_root(root_path);
-    if let Some(parent) = target.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let tmp = PathBuf::from(format!("{}.tmp", target.display()));
-    fs::write(&tmp, serialized.as_bytes()).map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
-    if target.exists() {
-        let _ = fs::remove_file(&target);
-    }
-    fs::rename(&tmp, &target).map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+    py.detach(move || -> Result<(), String> {
+        let serialized = jv.to_json_pretty_string(2);
+        if let Some(parent) = target.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let tmp = PathBuf::from(format!("{}.tmp", target.display()));
+        fs::write(&tmp, serialized.as_bytes()).map_err(|e| e.to_string())?;
+        if target.exists() {
+            let _ = fs::remove_file(&target);
+        }
+        fs::rename(&tmp, &target).map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .map_err(PyRuntimeError::new_err)?;
     Ok(current_py)
 }
 
@@ -582,89 +619,123 @@ pub fn ui_build_capabilities(
     Ok(caps.unbind())
 }
 
+#[cfg(windows)]
+type DwmSetWindowAttributeFn = unsafe extern "system" fn(
+    hwnd: *mut core::ffi::c_void,
+    dw_attribute: u32,
+    pv_attribute: *const core::ffi::c_void,
+    cb_attribute: u32,
+) -> i32;
+
+#[cfg(windows)]
+static DWM_SET_ATTR_FN: OnceLock<Option<DwmSetWindowAttributeFn>> = OnceLock::new();
+
+#[cfg(windows)]
+fn load_dwm_set_window_attribute() -> Option<DwmSetWindowAttributeFn> {
+    *DWM_SET_ATTR_FN.get_or_init(|| unsafe {
+        use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+        let mut dll: Vec<u16> = "dwmapi.dll".encode_utf16().collect();
+        dll.push(0);
+        let hmod = LoadLibraryW(dll.as_ptr());
+        if hmod.is_null() {
+            return None;
+        }
+        let proc = GetProcAddress(hmod, b"DwmSetWindowAttribute\0".as_ptr());
+        proc.map(|f| std::mem::transmute::<_, DwmSetWindowAttributeFn>(f))
+    })
+}
+
 #[pyfunction]
 pub fn ui_apply_dwm_titlebar(py: Python<'_>, window: &Bound<'_, PyAny>, theme: &str) -> PyResult<bool> {
-    let os_mod = py.import("os")?;
-    let os_name: String = os_mod.getattr("name")?.extract().unwrap_or_default();
-    if os_name != "nt" {
+    #[cfg(not(windows))]
+    {
+        let _ = (py, window, theme);
         return Ok(false);
     }
-    let ctypes = match py.import("ctypes") {
-        Ok(c) => c,
-        Err(_) => return Ok(false),
-    };
-    let mut hwnd_val: i64 = 0;
-    if let Ok(direct_id) = window.extract::<i64>() {
-        hwnd_val = direct_id;
-    } else if let Ok(native) = window.getattr("native") {
-        if !native.is_none() {
-            if let Ok(handle) = native.getattr("Handle") {
-                if let Ok(h) = handle.call_method0("ToInt64") {
-                    hwnd_val = h.extract().unwrap_or(0);
-                } else if let Ok(h) = handle.extract::<i64>() {
-                    hwnd_val = h;
+    #[cfg(windows)]
+    {
+        let mut hwnd_val: isize = 0;
+        if let Ok(direct_id) = window.extract::<i64>() {
+            hwnd_val = direct_id as isize;
+        } else if let Ok(native) = window.getattr("native") {
+            if !native.is_none() {
+                if let Ok(handle) = native.getattr("Handle") {
+                    if let Ok(h) = handle.call_method0("ToInt64") {
+                        hwnd_val = h.extract::<i64>().unwrap_or(0) as isize;
+                    } else if let Ok(h) = handle.extract::<i64>() {
+                        hwnd_val = h as isize;
+                    }
                 }
             }
         }
-    }
-    let user32 = match ctypes.getattr("windll")?.getattr("user32") {
-        Ok(u) => u,
-        Err(_) => return Ok(false),
-    };
-    if hwnd_val == 0 {
-        if let Ok(title_attr) = window.getattr("title") {
-            if let Ok(title_s) = title_attr.extract::<String>() {
-                if let Ok(found) = user32.getattr("FindWindowW")?.call1((py.None(), title_s)) {
-                    hwnd_val = found.extract().unwrap_or(0);
+        let fallback_title: Option<String> = if hwnd_val == 0 {
+            window
+                .getattr("title")
+                .ok()
+                .and_then(|t| t.extract::<String>().ok())
+                .filter(|s| !s.is_empty())
+        } else {
+            None
+        };
+        let is_dark = theme == "dark";
+        let applied = py.detach(move || -> bool {
+            let mut hwnd = hwnd_val as *mut core::ffi::c_void;
+            if hwnd.is_null() {
+                if let Some(title_s) = fallback_title {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
+                    let mut wide: Vec<u16> = title_s.encode_utf16().collect();
+                    wide.push(0);
+                    hwnd = unsafe { FindWindowW(std::ptr::null(), wide.as_ptr()) };
                 }
             }
-        }
-    }
-    if hwnd_val == 0 {
-        return Ok(false);
-    }
-
-    let dwmapi = match ctypes.getattr("windll")?.getattr("dwmapi") {
-        Ok(d) => d,
-        Err(_) => return Ok(false),
-    };
-    let set_attr = match dwmapi.getattr("DwmSetWindowAttribute") {
-        Ok(f) => f,
-        Err(_) => return Ok(false),
-    };
-    let c_int = ctypes.getattr("c_int")?;
-    let c_void_p = ctypes.getattr("c_void_p")?;
-    let byref = ctypes.getattr("byref")?;
-    let sizeof = ctypes.getattr("sizeof")?;
-    let hwnd_arg = c_void_p.call1((hwnd_val,))?;
-
-    let dark_val = c_int.call1((if theme == "dark" { 1 } else { 0 },))?;
-    let dark_ref = byref.call1((&dark_val,))?;
-    let dark_sz = sizeof.call1((&dark_val,))?;
-    let mut applied = false;
-    if let Ok(hr) = set_attr.call1((&hwnd_arg, 20, &dark_ref, &dark_sz)) {
-        if hr.extract::<i32>().unwrap_or(-1) == 0 {
-            applied = true;
-        }
-    }
-    if !applied {
-        if let Ok(hr) = set_attr.call1((&hwnd_arg, 19, &dark_ref, &dark_sz)) {
-            if hr.extract::<i32>().unwrap_or(-1) == 0 {
-                applied = true;
+            if hwnd.is_null() {
+                return false;
             }
-        }
+            let Some(set_attr) = load_dwm_set_window_attribute() else {
+                return false;
+            };
+            let dark_val: i32 = if is_dark { 1 } else { 0 };
+            let mut ok = false;
+            let hr20 = unsafe {
+                set_attr(
+                    hwnd,
+                    20,
+                    (&dark_val as *const i32) as *const core::ffi::c_void,
+                    std::mem::size_of::<i32>() as u32,
+                )
+            };
+            if hr20 == 0 {
+                ok = true;
+            } else {
+                let hr19 = unsafe {
+                    set_attr(
+                        hwnd,
+                        19,
+                        (&dark_val as *const i32) as *const core::ffi::c_void,
+                        std::mem::size_of::<i32>() as u32,
+                    )
+                };
+                if hr19 == 0 {
+                    ok = true;
+                }
+            }
+            // DWMWA_CAPTION_COLOR (35): COLORREF 0x00BBGGRR matching --bg-app
+            let colorref: i32 = if is_dark { 0x00000000 } else { 0x00EFF3F4 };
+            let hr35 = unsafe {
+                set_attr(
+                    hwnd,
+                    35,
+                    (&colorref as *const i32) as *const core::ffi::c_void,
+                    std::mem::size_of::<i32>() as u32,
+                )
+            };
+            if hr35 == 0 {
+                ok = true;
+            }
+            ok
+        });
+        Ok(applied)
     }
-    // DWMWA_CAPTION_COLOR (35): COLORREF 0x00BBGGRR matching --bg-app
-    let colorref: i32 = if theme == "dark" { 0x00000000 } else { 0x00EFF3F4 };
-    let col_val = c_int.call1((colorref,))?;
-    let col_ref = byref.call1((&col_val,))?;
-    let col_sz = sizeof.call1((&col_val,))?;
-    if let Ok(hr) = set_attr.call1((&hwnd_arg, 35, &col_ref, &col_sz)) {
-        if hr.extract::<i32>().unwrap_or(-1) == 0 {
-            applied = true;
-        }
-    }
-    Ok(applied)
 }
 
 fn ensure_launcher_mod<'py>(py: Python<'py>, state: &Bound<'py, PyDict>) -> PyResult<Bound<'py, PyAny>> {
@@ -742,7 +813,7 @@ fn fast_query_service_state_rust(_service_name: &str) -> String {
 }
 
 #[cfg(windows)]
-fn fast_detect_lan_candidates_rust(py: Python<'_>) -> PyResult<Py<PyList>> {
+fn fast_detect_lan_candidates_native() -> Vec<(String, String)> {
     use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
     use windows_sys::Win32::NetworkManagement::IpHelper::{
         GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
@@ -750,7 +821,7 @@ fn fast_detect_lan_candidates_rust(py: Python<'_>) -> PyResult<Py<PyList>> {
     };
     use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
 
-    let items = PyList::empty(py);
+    let mut out = Vec::new();
     let mut buf_len: u32 = 16384;
     let mut buf: Vec<u8> = vec![0u8; buf_len as usize];
     let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
@@ -770,13 +841,12 @@ fn fast_detect_lan_candidates_rust(py: Python<'_>) -> PyResult<Py<PyList>> {
             continue;
         }
         if ret != NO_ERROR {
-            return Ok(items.unbind());
+            return out;
         }
         let mut seen = HashSet::new();
         let mut ptr = buf.as_ptr() as *const IP_ADAPTER_ADDRESSES_LH;
         while !ptr.is_null() {
             let ad = unsafe { &*ptr };
-            // OperStatus == 1 (IfOperStatusUp), IfType != 24 (IF_TYPE_SOFTWARE_LOOPBACK)
             if ad.OperStatus == 1 && ad.IfType != 24 {
                 let iface = if !ad.FriendlyName.is_null() {
                     let mut len = 0usize;
@@ -799,10 +869,7 @@ fn fast_detect_lan_candidates_rust(py: Python<'_>) -> PyResult<Py<PyList>> {
                             let bytes = unsafe { (*sa_in).sin_addr.S_un.S_addr.to_ne_bytes() };
                             let ip = format!("{}.{}.{}.{}", bytes[0], bytes[1], bytes[2], bytes[3]);
                             if !ip.starts_with("127.") && !ip.starts_with("169.254.") && seen.insert(ip.clone()) {
-                                let d = PyDict::new(py);
-                                d.set_item("interface", &iface)?;
-                                d.set_item("ip", &ip)?;
-                                items.append(d)?;
+                                out.push((iface.clone(), ip));
                             }
                         }
                     }
@@ -813,165 +880,266 @@ fn fast_detect_lan_candidates_rust(py: Python<'_>) -> PyResult<Py<PyList>> {
         }
         break;
     }
-    Ok(items.unbind())
+    out
 }
 
 #[cfg(not(windows))]
+fn fast_detect_lan_candidates_native() -> Vec<(String, String)> {
+    Vec::new()
+}
+
 fn fast_detect_lan_candidates_rust(py: Python<'_>) -> PyResult<Py<PyList>> {
-    Ok(PyList::empty(py).unbind())
+    let pairs = py.detach(fast_detect_lan_candidates_native);
+    let items = PyList::empty(py);
+    for (iface, ip) in pairs {
+        let d = PyDict::new(py);
+        d.set_item("interface", iface)?;
+        d.set_item("ip", ip)?;
+        items.append(d)?;
+    }
+    Ok(items.unbind())
+}
+
+struct ChildProfileNative {
+    enrolled: bool,
+    child_name: String,
+    device_id: String,
+    child_id: String,
+    origin: String,
+    pins: Vec<String>,
+    ca_pem: String,
+}
+
+impl ChildProfileNative {
+    fn read(root_path: &Path) -> Self {
+        let mut out = Self {
+            enrolled: false,
+            child_name: String::new(),
+            device_id: String::new(),
+            child_id: String::new(),
+            origin: String::new(),
+            pins: Vec::new(),
+            ca_pem: String::new(),
+        };
+        let profile_path = root_path.join(".ogk-child-runtime").join("child-profile.json");
+        if let Ok(raw) = fs::read(&profile_path) {
+            let stripped = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
+            if let Ok(JsonVal::Object(map)) = parse_json_val_relaxed(stripped) {
+                if let Some(JsonVal::Bool(b)) = map.get("enrolled") {
+                    out.enrolled = *b;
+                }
+                if let Some(JsonVal::Str(s)) = map.get("child_name") {
+                    out.child_name = s.clone();
+                }
+                if let Some(JsonVal::Str(s)) = map.get("device_id") {
+                    out.device_id = s.clone();
+                }
+                if let Some(JsonVal::Str(s)) = map.get("child_id") {
+                    out.child_id = s.clone();
+                }
+                if let Some(JsonVal::Str(s)) = map.get("origin") {
+                    out.origin = s.clone();
+                }
+                if let Some(JsonVal::Array(arr)) = map.get("pins") {
+                    out.pins = arr
+                        .iter()
+                        .filter_map(|v| v.as_str().map(str::to_string))
+                        .collect();
+                }
+                if let Some(JsonVal::Str(s)) = map.get("ca_pem") {
+                    out.ca_pem = s.clone();
+                }
+            }
+        }
+        out
+    }
+
+    fn to_py(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
+        let out = PyDict::new(py);
+        out.set_item("enrolled", self.enrolled)?;
+        out.set_item("child_name", &self.child_name)?;
+        out.set_item("device_id", &self.device_id)?;
+        out.set_item("child_id", &self.child_id)?;
+        out.set_item("origin", &self.origin)?;
+        out.set_item("pins", PyList::new(py, &self.pins)?)?;
+        out.set_item("ca_pem", &self.ca_pem)?;
+        Ok(out.unbind())
+    }
 }
 
 fn fast_read_child_profile_rust(py: Python<'_>, root_path: &Path) -> PyResult<Py<PyDict>> {
-    let profile_path = root_path.join(".ogk-child-runtime").join("child-profile.json");
-    let out = PyDict::new(py);
-    out.set_item("enrolled", false)?;
-    out.set_item("child_name", "")?;
-    out.set_item("device_id", "")?;
-    out.set_item("child_id", "")?;
-    out.set_item("origin", "")?;
-    out.set_item("pins", PyList::empty(py))?;
-    out.set_item("ca_pem", "")?;
-    if profile_path.is_file() {
-        if let Ok(raw) = fs::read_to_string(&profile_path) {
-            if let Ok(parsed) = py.import("json")?.getattr("loads")?.call1((raw,)) {
-                if let Ok(d) = parsed.cast::<PyDict>() {
-                    for k in ["enrolled", "child_name", "device_id", "child_id", "origin", "pins", "ca_pem"] {
-                        if let Some(v) = d.get_item(k)? {
-                            out.set_item(k, v)?;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    Ok(out.unbind())
+    let pb = root_path.to_path_buf();
+    let prof = py.detach(move || ChildProfileNative::read(&pb));
+    prof.to_py(py)
 }
 
-fn fast_collect_system_status_rust(py: Python<'_>, root_path: &Path, prof: &Bound<'_, PyDict>) -> PyResult<Py<PyDict>> {
-    let venv_py_win = root_path.join(".venv").join("Scripts").join("python.exe");
-    let venv_py_posix = root_path.join(".venv").join("bin").join("python");
-    let venv_py = if venv_py_win.is_file() {
-        Some(venv_py_win)
-    } else if venv_py_posix.is_file() {
-        Some(venv_py_posix)
-    } else {
-        None
-    };
+struct SystemStatusNative {
+    venv_ready: bool,
+    venv_python: String,
+    demo_db_exists: bool,
+    lan_cert_ready: bool,
+    lab_cert_ready: bool,
+    bundle_ready: bool,
+    bundle_dir: String,
+    child_zip_ready: bool,
+    user_child_paired: bool,
+    child_service_state: String,
+    child_install_exists: bool,
+}
 
-    let has_all = |dir: Option<&str>, names: [&str; 3]| -> bool {
-        let base = match dir {
-            Some(d) => root_path.join(d),
-            None => root_path.to_path_buf(),
+impl SystemStatusNative {
+    fn collect(root_path: &Path, prof: &ChildProfileNative) -> Self {
+        let venv_py_win = root_path.join(".venv").join("Scripts").join("python.exe");
+        let venv_py_posix = root_path.join(".venv").join("bin").join("python");
+        let venv_py = if venv_py_win.is_file() {
+            Some(venv_py_win)
+        } else if venv_py_posix.is_file() {
+            Some(venv_py_posix)
+        } else {
+            None
         };
-        names.iter().all(|n| base.join(n).is_file())
-    };
-    let lan_ready = has_all(None, ["lan-ca.pem", "lan-cert.pem", "lan.key"])
-        || has_all(Some("data"), ["lan-ca.pem", "lan-cert.pem", "lan.key"]);
-    let lab_ready = has_all(None, ["lab-ca.pem", "lab-cert.pem", "lab.key"])
-        || has_all(Some("data"), ["lab-ca.pem", "lab-cert.pem", "lab.key"]);
+        let has_all = |dir: Option<&str>, names: [&str; 3]| -> bool {
+            let base = match dir {
+                Some(d) => root_path.join(d),
+                None => root_path.to_path_buf(),
+            };
+            names.iter().all(|n| base.join(n).is_file())
+        };
+        let lan_ready = has_all(None, ["lan-ca.pem", "lan-cert.pem", "lan.key"])
+            || has_all(Some("data"), ["lan-ca.pem", "lan-cert.pem", "lan.key"]);
+        let lab_ready = has_all(None, ["lab-ca.pem", "lab-cert.pem", "lab.key"])
+            || has_all(Some("data"), ["lab-ca.pem", "lab-cert.pem", "lab.key"]);
+        let bundle_dir = root_path.join("OpenGuardKids-ChildInstaller");
+        let bundle_setup = bundle_dir.join("child-setup.json");
+        let zip_path = root_path.join("OpenGuardKids-ChildPC.zip");
+        let db_exists = root_path.join("demo.sqlite3").is_file()
+            || root_path.join("lan.sqlite3").is_file()
+            || root_path.join("data").join("demo.sqlite3").is_file();
+        let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".to_string());
+        let install_exists = Path::new(&pf).join("OpenGuardKids").exists();
+        let service_state = fast_query_service_state_rust("OpenGuardKids");
+        Self {
+            venv_ready: venv_py.is_some(),
+            venv_python: venv_py
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            demo_db_exists: db_exists,
+            lan_cert_ready: lan_ready,
+            lab_cert_ready: lab_ready,
+            bundle_ready: bundle_setup.is_file(),
+            bundle_dir: bundle_dir.to_string_lossy().into_owned(),
+            child_zip_ready: zip_path.is_file(),
+            user_child_paired: !prof.device_id.is_empty(),
+            child_service_state: service_state,
+            child_install_exists: install_exists,
+        }
+    }
 
-    let bundle_dir = root_path.join("OpenGuardKids-ChildInstaller");
-    let bundle_setup = bundle_dir.join("child-setup.json");
-    let zip_path = root_path.join("OpenGuardKids-ChildPC.zip");
-    let db_exists = root_path.join("demo.sqlite3").is_file()
-        || root_path.join("lan.sqlite3").is_file()
-        || root_path.join("data").join("demo.sqlite3").is_file();
-
-    let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".to_string());
-    let install_exists = Path::new(&pf).join("OpenGuardKids").exists();
-    let service_state = fast_query_service_state_rust("OpenGuardKids");
-    let paired = prof
-        .get_item("device_id")?
-        .and_then(|v| v.extract::<String>().ok())
-        .map(|s| !s.is_empty())
-        .unwrap_or(false);
-
-    let out = PyDict::new(py);
-    out.set_item("venv_ready", venv_py.is_some())?;
-    out.set_item("venv_python", venv_py.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default())?;
-    out.set_item("demo_db_exists", db_exists)?;
-    out.set_item("lan_cert_ready", lan_ready)?;
-    out.set_item("lab_cert_ready", lab_ready)?;
-    out.set_item("bundle_ready", bundle_setup.is_file())?;
-    out.set_item("bundle_dir", bundle_dir.to_string_lossy().into_owned())?;
-    out.set_item("child_zip_ready", zip_path.is_file())?;
-    out.set_item("user_child_paired", paired)?;
-    out.set_item("child_service_state", service_state)?;
-    out.set_item("child_install_exists", install_exists)?;
-    Ok(out.unbind())
+    fn to_py(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
+        let out = PyDict::new(py);
+        out.set_item("venv_ready", self.venv_ready)?;
+        out.set_item("venv_python", &self.venv_python)?;
+        out.set_item("demo_db_exists", self.demo_db_exists)?;
+        out.set_item("lan_cert_ready", self.lan_cert_ready)?;
+        out.set_item("lab_cert_ready", self.lab_cert_ready)?;
+        out.set_item("bundle_ready", self.bundle_ready)?;
+        out.set_item("bundle_dir", &self.bundle_dir)?;
+        out.set_item("child_zip_ready", self.child_zip_ready)?;
+        out.set_item("user_child_paired", self.user_child_paired)?;
+        out.set_item("child_service_state", &self.child_service_state)?;
+        out.set_item("child_install_exists", self.child_install_exists)?;
+        Ok(out.unbind())
+    }
 }
 
-fn fast_infer_trust_defaults_rust(py: Python<'_>, root_path: &Path) -> PyResult<Py<PyDict>> {
-    let out = PyDict::new(py);
-    out.set_item("origin", "https://localhost:8443")?;
-    out.set_item("pins", PyList::empty(py))?;
-    out.set_item("ca_pem", "")?;
-    out.set_item("cert_pem", "")?;
+struct TrustDefaultsNative {
+    origin: String,
+    pins: Vec<String>,
+    ca_pem: String,
+}
 
-    let bundle_setup = root_path.join("OpenGuardKids-ChildInstaller").join("child-setup.json");
-    if bundle_setup.is_file() {
-        if let Ok(raw) = fs::read_to_string(&bundle_setup) {
-            if let Ok(parsed) = py.import("json")?.getattr("loads")?.call1((raw,)) {
-                if let Ok(d) = parsed.cast::<PyDict>() {
-                    let orig: String = d.get_item("origin")?.and_then(|v| v.extract().ok()).unwrap_or_default();
-                    let pins_opt = d.get_item("pins")?;
-                    let ca_rel: String = d.get_item("ca_pem")?.and_then(|v| v.extract().ok()).unwrap_or_default();
-                    if !orig.is_empty() && pins_opt.as_ref().map(|p| p.is_truthy().unwrap_or(false)).unwrap_or(false) {
-                        out.set_item("origin", orig)?;
-                        out.set_item("pins", pins_opt.unwrap())?;
-                        if !ca_rel.is_empty() {
-                            let cp = Path::new(&ca_rel);
-                            let full_ca = if cp.is_absolute() { cp.to_path_buf() } else { bundle_setup.parent().unwrap().join(cp) };
-                            if full_ca.is_file() {
-                                out.set_item("ca_pem", full_ca.to_string_lossy().into_owned())?;
-                            }
+impl TrustDefaultsNative {
+    fn infer(root_path: &Path) -> Self {
+        let mut out = Self {
+            origin: "https://localhost:8443".to_string(),
+            pins: Vec::new(),
+            ca_pem: String::new(),
+        };
+        let bundle_setup = root_path.join("OpenGuardKids-ChildInstaller").join("child-setup.json");
+        if let Ok(raw) = fs::read(&bundle_setup) {
+            let stripped = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
+            if let Ok(JsonVal::Object(map)) = parse_json_val_relaxed(stripped) {
+                let orig = map
+                    .get("origin")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string();
+                let pins: Vec<String> = map
+                    .get("pins")
+                    .and_then(|v| match v {
+                        JsonVal::Array(a) => Some(
+                            a.iter()
+                                .filter_map(|x| x.as_str().map(str::to_string))
+                                .collect(),
+                        ),
+                        _ => None,
+                    })
+                    .unwrap_or_default();
+                let ca_rel = map
+                    .get("ca_pem")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default();
+                if !orig.is_empty() && !pins.is_empty() {
+                    out.origin = orig;
+                    out.pins = pins;
+                    if !ca_rel.is_empty() {
+                        let cp = Path::new(ca_rel);
+                        let full_ca = if cp.is_absolute() {
+                            cp.to_path_buf()
+                        } else {
+                            bundle_setup.parent().unwrap().join(cp)
+                        };
+                        if full_ca.is_file() {
+                            out.ca_pem = full_ca.to_string_lossy().into_owned();
                         }
-                        return Ok(out.unbind());
                     }
+                    return out;
                 }
             }
         }
-    }
 
-    if let (Some(cert_p), Some(ca_p)) = (
-        first_existing_file(root_path, &["lan-cert.pem", "data/lan-cert.pem"]),
-        first_existing_file(root_path, &["lan-ca.pem", "data/lan-ca.pem"]),
-    ) {
-        if let Ok(raw) = fs::read(&cert_p) {
-            if let Ok(pin) = compute_spki_pin_from_cert_bytes(&raw) {
-                out.set_item("pins", PyList::new(py, [pin])?)?;
+        if let (Some(cert_p), Some(ca_p)) = (
+            first_existing_file(root_path, &["lan-cert.pem", "data/lan-cert.pem"]),
+            first_existing_file(root_path, &["lan-ca.pem", "data/lan-ca.pem"]),
+        ) {
+            if let Ok(raw) = fs::read(&cert_p) {
+                if let Ok(pin) = compute_spki_pin_from_cert_bytes(&raw) {
+                    out.pins.push(pin);
+                }
+            }
+            out.ca_pem = ca_p.to_string_lossy().into_owned();
+            return out;
+        }
+
+        if let Some(cert_p) = first_existing_file(root_path, &["lab-cert.pem", "data/lab-cert.pem"]) {
+            if let Ok(raw) = fs::read(&cert_p) {
+                if let Ok(pin) = compute_spki_pin_from_cert_bytes(&raw) {
+                    out.pins.push(pin);
+                }
             }
         }
-        out.set_item("ca_pem", ca_p.to_string_lossy().into_owned())?;
-        out.set_item("cert_pem", cert_p.to_string_lossy().into_owned())?;
-        return Ok(out.unbind());
-    }
-
-    if let Some(cert_p) = first_existing_file(root_path, &["lab-cert.pem", "data/lab-cert.pem"]) {
-        if let Ok(raw) = fs::read(&cert_p) {
-            if let Ok(pin) = compute_spki_pin_from_cert_bytes(&raw) {
-                out.set_item("pins", PyList::new(py, [pin])?)?;
-            }
+        if let Some(ca_p) = first_existing_file(root_path, &["lab-ca.pem", "data/lab-ca.pem"]) {
+            out.ca_pem = ca_p.to_string_lossy().into_owned();
         }
-        out.set_item("cert_pem", cert_p.to_string_lossy().into_owned())?;
+        out
     }
-    if let Some(ca_p) = first_existing_file(root_path, &["lab-ca.pem", "data/lab-ca.pem"]) {
-        out.set_item("ca_pem", ca_p.to_string_lossy().into_owned())?;
-    }
-    Ok(out.unbind())
 }
 
-fn resolve_origin_pins_ca(
+fn resolve_origin_pins_ca_with_defaults(
     py: Python<'_>,
-    state: &Bound<'_, PyDict>,
+    cfg_dict: &Bound<'_, PyDict>,
+    defaults: &TrustDefaultsNative,
 ) -> PyResult<(String, Vec<String>, Py<PyAny>)> {
-    let root_s: String = state.get_item("root_str")?.unwrap().extract()?;
-    let root_path = Path::new(&root_s);
-    let cfg = state.get_item("config")?.unwrap();
-    let cfg_dict = cfg.cast::<PyDict>()?;
-    let defaults_py = fast_infer_trust_defaults_rust(py, root_path)?;
-    let defaults = defaults_py.bind(py);
-
     let mut origin = cfg_dict
         .get_item("origin")?
         .and_then(|v| v.extract::<String>().ok())
@@ -979,10 +1147,11 @@ fn resolve_origin_pins_ca(
         .trim()
         .to_string();
     if origin.is_empty() {
-        origin = defaults
-            .get_item("origin")?
-            .and_then(|v| v.extract::<String>().ok())
-            .unwrap_or_else(|| "https://localhost:8443".to_string());
+        origin = if defaults.origin.is_empty() {
+            "https://localhost:8443".to_string()
+        } else {
+            defaults.origin.clone()
+        };
     }
 
     let pin_s = cfg_dict
@@ -994,10 +1163,7 @@ fn resolve_origin_pins_ca(
     let pins: Vec<String> = if !pin_s.is_empty() {
         vec![pin_s]
     } else {
-        defaults
-            .get_item("pins")?
-            .and_then(|v| v.extract::<Vec<String>>().ok())
-            .unwrap_or_default()
+        defaults.pins.clone()
     };
 
     let ca_s = cfg_dict
@@ -1006,21 +1172,33 @@ fn resolve_origin_pins_ca(
         .unwrap_or_default()
         .trim()
         .to_string();
-    let path_cls = py.import("pathlib")?.getattr("Path")?;
-    let ca_obj = if !ca_s.is_empty() && Path::new(&ca_s).is_file() {
-        path_cls.call1((ca_s,))?.unbind()
-    } else {
-        let dca: String = defaults
-            .get_item("ca_pem")?
-            .and_then(|v| v.extract::<String>().ok())
-            .unwrap_or_default();
-        if !dca.is_empty() && Path::new(&dca).is_file() {
-            path_cls.call1((dca,))?.unbind()
+    let default_ca = defaults.ca_pem.clone();
+    let resolved_ca: Option<String> = py.detach(move || {
+        if !ca_s.is_empty() && Path::new(&ca_s).is_file() {
+            Some(ca_s)
+        } else if !default_ca.is_empty() && Path::new(&default_ca).is_file() {
+            Some(default_ca)
         } else {
-            py.None()
+            None
         }
+    });
+    let ca_obj = if let Some(ca_path) = resolved_ca {
+        cached_path_cls(py)?.call1((ca_path,))?.unbind()
+    } else {
+        py.None()
     };
     Ok((origin, pins, ca_obj))
+}
+
+fn resolve_origin_pins_ca(
+    py: Python<'_>,
+    state: &Bound<'_, PyDict>,
+) -> PyResult<(String, Vec<String>, Py<PyAny>)> {
+    let root_s: String = state.get_item("root_str")?.unwrap().extract()?;
+    let cfg = state.get_item("config")?.unwrap();
+    let cfg_dict = cfg.cast::<PyDict>()?;
+    let defaults = py.detach(move || TrustDefaultsNative::infer(Path::new(&root_s)));
+    resolve_origin_pins_ca_with_defaults(py, cfg_dict, &defaults)
 }
 
 fn schedule_coalescer_flush(py: Python<'_>, api: &Bound<'_, PyAny>) -> PyResult<()> {
@@ -1036,7 +1214,7 @@ fn schedule_coalescer_flush(py: Python<'_>, api: &Bound<'_, PyAny>) -> PyResult<
             payload: p.into_any().unbind(),
         },
     )?;
-    let timer = py.import("threading")?.getattr("Timer")?.call1((delay, cb))?;
+    let timer = cached_timer_cls(py)?.call1((delay, cb))?;
     timer.setattr("daemon", true)?;
     timer.call_method0("start")?;
     Ok(())
@@ -1095,7 +1273,8 @@ fn bridge_emit_log(py: Python<'_>, ctx: &Bound<'_, PyAny>, msg: &str) -> PyResul
 }
 
 fn push_patch_dict(py: Python<'_>, api: &Bound<'_, PyAny>, key: &str, val: &Bound<'_, PyAny>) -> PyResult<()> {
-    let json_s: String = py.import("json")?.getattr("dumps")?.call1((val,))?.extract()?;
+    let jv = JsonVal::from_py(val)?;
+    let json_s = py.detach(|| jv.to_json_string());
     let need_arm = api
         .getattr("_coalescer")?
         .cast::<UiCoalescer>()?
@@ -1111,10 +1290,16 @@ fn build_snapshot_dict<'py>(py: Python<'py>, api: &Bound<'py, PyAny>) -> PyResul
     let state_obj = api.getattr("_state")?;
     let state = state_obj.cast::<PyDict>()?;
     let root_s: String = state.get_item("root_str")?.unwrap().extract()?;
-    let root_path = Path::new(&root_s);
-    let prof_py = fast_read_child_profile_rust(py, root_path)?;
+    let (prof_native, sys_native, trust_native) = py.detach(move || {
+        let rp = Path::new(&root_s);
+        let prof = ChildProfileNative::read(rp);
+        let sys = SystemStatusNative::collect(rp, &prof);
+        let trust = TrustDefaultsNative::infer(rp);
+        (prof, sys, trust)
+    });
+    let prof_py = prof_native.to_py(py)?;
     let prof = prof_py.bind(py);
-    let sys_st = fast_collect_system_status_rust(py, root_path, prof)?;
+    let sys_st = sys_native.to_py(py)?;
     state.set_item("system_status", &sys_st)?;
 
     let cfg_obj = state.get_item("config")?.unwrap();
@@ -1150,7 +1335,7 @@ fn build_snapshot_dict<'py>(py: Python<'py>, api: &Bound<'py, PyAny>) -> PyResul
         Some(ref cr) if !cr.is_none() => cr.call_method0("is_running")?.is_truthy()?,
         _ => false,
     };
-    let child_profile_saved = prof.get_item("enrolled")?.map(|v| v.is_truthy().unwrap_or(false)).unwrap_or(false);
+    let child_profile_saved = prof_native.enrolled;
 
     let caps = ui_build_capabilities(
         py,
@@ -1163,7 +1348,7 @@ fn build_snapshot_dict<'py>(py: Python<'py>, api: &Bound<'py, PyAny>) -> PyResul
         pytest_running,
     )?;
 
-    let (origin, pins, _ca) = resolve_origin_pins_ca(py, state)?;
+    let (origin, pins, _ca) = resolve_origin_pins_ca_with_defaults(py, cfg, &trust_native)?;
     let child_web = format!("{}/child", origin.trim_end_matches('/'));
 
     let snap = PyDict::new(py);
@@ -1480,7 +1665,7 @@ pub fn ui_bridge_start_mode(
     let tk = PyDict::new(py);
     tk.set_item("target", cb)?;
     tk.set_item("daemon", true)?;
-    py.import("threading")?.getattr("Thread")?.call((), Some(&tk))?.call_method0("start")?;
+    cached_thread_cls(py)?.call((), Some(&tk))?.call_method0("start")?;
 
     let snap = build_snapshot_dict(py, api)?;
     snap.set_item("seq", seq)?;
@@ -1546,9 +1731,7 @@ fn bridge_mode_worker(py: Python<'_>, wp: &Bound<'_, PyDict>) -> PyResult<()> {
                 let tk = PyDict::new(py);
                 tk.set_item("target", scb)?;
                 tk.set_item("daemon", true)?;
-                let _ = py
-                    .import("threading")?
-                    .getattr("Thread")?
+                let _ = cached_thread_cls(py)?
                     .call((), Some(&tk))?
                     .call_method0("start");
             }
@@ -2224,7 +2407,7 @@ pub fn ui_bridge_run_pytest(
     let tk = PyDict::new(py);
     tk.set_item("target", cb)?;
     tk.set_item("daemon", true)?;
-    py.import("threading")?.getattr("Thread")?.call((), Some(&tk))?.call_method0("start")?;
+    cached_thread_cls(py)?.call((), Some(&tk))?.call_method0("start")?;
 
     Ok(build_snapshot_dict(py, api)?.unbind())
 }
@@ -2358,19 +2541,30 @@ pub fn ui_bridge_copy_text(
     text: &str,
     label: &str,
 ) -> PyResult<Py<PyDict>> {
-    let os_mod = py.import("os")?;
-    let copied = if os_mod.getattr("name")?.extract::<String>().unwrap_or_default() == "nt" {
-        let sp = py.import("subprocess")?;
-        let kw = PyDict::new(py);
-        kw.set_item("input", text)?;
-        kw.set_item("text", true)?;
-        kw.set_item("encoding", "utf-8")?;
-        kw.set_item("check", false)?;
-        let cmd = PyList::new(py, ["clip"])?;
-        sp.getattr("run")?.call((cmd,), Some(&kw)).map(|r| r.getattr("returncode").and_then(|c| c.extract::<i32>()).unwrap_or(1) == 0).unwrap_or(false)
-    } else {
-        false
+    #[cfg(windows)]
+    let copied = {
+        let text_owned = text.to_string();
+        py.detach(move || -> bool {
+            use std::io::Write;
+            use std::os::windows::process::CommandExt;
+            use std::process::{Command, Stdio};
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let mut cmd = Command::new("clip");
+            cmd.stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW);
+            if let Ok(mut child) = cmd.spawn() {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(text_owned.as_bytes());
+                }
+                return child.wait().map(|s| s.success()).unwrap_or(false);
+            }
+            false
+        })
     };
+    #[cfg(not(windows))]
+    let copied = false;
     if !label.trim().is_empty() {
         let lctx = PyDict::new(py);
         lctx.set_item("api", api)?;

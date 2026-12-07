@@ -38,8 +38,11 @@ def create_app(config: Settings | None = None, *, clock=time.time):
     app = FastAPI(title="OpenGuard Kids API", version="1.0", lifespan=lifespan, telemetry={
         "tracing": False, "metrics": False, "logs": False, "operation_spans": False,
         "auto_configure": False})
+    native_db = _ogk_rust.NativeDbPool(config.database_url)
+    database.dispose = native_db.wrap_dispose(database.dispose)
     app.state.settings = config
     app.state.engine = database
+    app.state.native_db = native_db
     app.state.clock = clock
     app.state.live = LiveHub()
     app.state.shutdown = None

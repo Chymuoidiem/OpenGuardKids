@@ -5,13 +5,18 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyBool, PyDict, PyList, PySet};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use crate::json_jcs::{extract_bytes_like, parse_json_bytes};
-use crate::sa;
 use crate::security::{ct_eq_bytes, decrypt_aead, encrypt_aead, new_uuid_v4, random_bytes, sha256_hex};
 use crate::server_core::{default_draft, save_revision, TransactionCtx};
+use crate::server_db::{
+    make_api_error, native_auth_me, native_rate_check, sa_exec, sa_scalar_model, sa_select_fn,
+    sa_text,
+};
 use crate::time_tz::{now_unix_secs, utc_text_from_ts};
+
+static CACHED_JSON_RESP: OnceLock<Py<PyAny>> = OnceLock::new();
 
 pub const API_PREFIX: &str = "/api/v1";
 pub const SESSION_SECONDS: i64 = 12 * 3600;
@@ -337,18 +342,7 @@ pub fn live_publish(request: &Bound<'_, PyAny>, child_id: Option<&Bound<'_, PyAn
 // ---------------------------------------------------------------------------
 
 fn api_error(py: Python<'_>, status: u16, code: &str, message: &str, retry: Option<i64>) -> PyErr {
-    if let Ok(m) = py.import("server.app.http") {
-        if let Ok(cls) = m.getattr("ApiError") {
-            let kw = PyDict::new(py);
-            if let Some(r) = retry {
-                let _ = kw.set_item("retry", r);
-            }
-            if let Ok(inst) = cls.call((status, code, message), Some(&kw)) {
-                return PyErr::from_value(inst);
-            }
-        }
-    }
-    PyValueError::new_err(message.to_string())
+    make_api_error(py, status, code, message, retry)
 }
 
 pub fn err_missing(py: Python<'_>) -> PyErr {
@@ -381,7 +375,14 @@ pub fn http_error_response(
     error: &Bound<'_, PyAny>,
     fields: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Py<PyAny>> {
-    let json_resp = py.import("fastapi.responses")?.getattr("JSONResponse")?;
+    let json_resp = match CACHED_JSON_RESP.get() {
+        Some(c) => c.bind(py).clone(),
+        None => {
+            let c = py.import("fastapi.responses")?.getattr("JSONResponse")?;
+            let _ = CACHED_JSON_RESP.set(c.clone().unbind());
+            c
+        }
+    };
     let headers = PyDict::new(py);
     let retry = error.getattr("retry")?;
     if !retry.is_none() {
@@ -442,63 +443,7 @@ pub fn http_rate(
     limit: i64,
     seconds: i64,
 ) -> PyResult<()> {
-    let timestamp = http_now(request)?;
-    let mkey = http_settings(request)?.bind(py).getattr("master_key")?;
-    let subj_msg = format!("{purpose}:{subject}");
-    let key = crate::security::keyed_hash(&mkey, "rate", &subj_msg)?;
-    let sa_mod = py.import("sqlalchemy")?;
-    let delete_fn = sa_mod.getattr("delete")?;
-    let rb_cls = py.import("server.app.models")?.getattr("RateBucket")?;
-    let eng = http_engine(request)?;
-
-    let mut tx = TransactionCtx::new(eng);
-    let db_obj = tx.__enter__(py)?;
-    let res = (|| -> PyResult<()> {
-        let db = db_obj.bind(py);
-        db.call_method1(
-            "execute",
-            (delete_fn
-                .call1((&rb_cls,))?
-                .call_method1("where", (sa::le(&rb_cls.getattr("expires_at")?, timestamp)?,))?,),
-        )?;
-        let bucket = db.call_method1("get", (&rb_cls, &key))?;
-        if bucket.is_none() {
-            let kw = PyDict::new(py);
-            kw.set_item("subject", &key)?;
-            kw.set_item("window_start", timestamp)?;
-            kw.set_item("expires_at", timestamp + seconds)?;
-            kw.set_item("hits", 1i64)?;
-            db.call_method1("add", (rb_cls.call((), Some(&kw))?,))?;
-        } else {
-            let hits: i64 = bucket.getattr("hits")?.extract()?;
-            if hits >= limit {
-                let exp: i64 = bucket.getattr("expires_at")?.extract()?;
-                return Err(api_error(
-                    py,
-                    429,
-                    "rate_limited",
-                    "Quá nhiều yêu cầu.",
-                    Some(exp - timestamp),
-                ));
-            }
-            bucket.setattr("hits", hits + 1)?;
-        }
-        Ok(())
-    })();
-
-    let none = py.None().into_bound(py);
-    match res {
-        Ok(()) => {
-            tx.__exit__(py, &none, &none, &none)?;
-            Ok(())
-        }
-        Err(err) => {
-            let ty = err.get_type(py).into_any();
-            let val = err.value(py).clone().into_any();
-            let _ = tx.__exit__(py, &ty, &val, &none);
-            Err(err)
-        }
-    }
+    native_rate_check(py, request, purpose, subject, limit, seconds)
 }
 
 #[pyfunction]
@@ -586,44 +531,44 @@ pub fn http_browser(
     required: bool,
 ) -> PyResult<Py<PyAny>> {
     let value = http_cookie_token(request, COOKIE_NAME)?;
-    let row = if value.is_empty() {
-        py.None().into_bound(py)
-    } else {
-        let models = py.import("server.app.models")?;
-        let user_cls = models.getattr("User")?;
-        let sess_cls = models.getattr("AuthSession")?;
-        let select_fn = py.import("sqlalchemy")?.getattr("select")?;
-        let stamp = http_now(request)?;
-        let token_digest = sha256_hex(value.as_bytes());
-
-        let stmt = select_fn
-            .call1((&user_cls, &sess_cls))?
-            .call_method1(
-                "join",
-                (
-                    &sess_cls,
-                    sa::eq(&sess_cls.getattr("user_id")?, user_cls.getattr("id")?)?,
-                ),
-            )?
-            .call_method1(
-                "where",
-                (
-                    sa::eq(&sess_cls.getattr("token_hash")?, &token_digest)?,
-                    sess_cls.getattr("revoked_at")?.call_method1("is_", (py.None(),))?,
-                    sa::gt(&sess_cls.getattr("expires_at")?, stamp)?,
-                ),
-            )?;
-        db.call_method1("execute", (stmt,))?.call_method0("one_or_none")?
-    };
-
-    if row.is_none() {
+    if value.is_empty() {
         if required {
             return Err(err_unauthorized(py));
         }
         return Ok(py.None());
     }
-    let user = row.get_item(0)?;
-    let session = row.get_item(1)?;
+    let (user, session) = {
+        let models = py.import("server.app.models")?;
+        let user_cls = models.getattr("User")?;
+        let sess_cls = models.getattr("AuthSession")?;
+        let stamp = http_now(request)?;
+        let token_digest = sha256_hex(value.as_bytes());
+
+        let p = PyDict::new(py);
+        p.set_item("th", &token_digest)?;
+        p.set_item("ts", stamp)?;
+        let sess = sa_scalar_model(
+            py,
+            db,
+            &sess_cls,
+            "SELECT * FROM auth_sessions WHERE token_hash = :th AND revoked_at IS NULL AND expires_at > :ts",
+            &p,
+        )?;
+        if sess.is_none() {
+            if required {
+                return Err(err_unauthorized(py));
+            }
+            return Ok(py.None());
+        }
+        let u = db.call_method1("get", (&user_cls, sess.getattr("user_id")?))?;
+        if u.is_none() {
+            if required {
+                return Err(err_unauthorized(py));
+            }
+            return Ok(py.None());
+        }
+        (u, sess)
+    };
     let s_role: String = session.getattr("role")?.extract()?;
     let u_role: String = user.getattr("role")?.extract()?;
     let scope_id = session.getattr("child_scope_id")?;
@@ -730,64 +675,55 @@ pub fn http_active_device(
     let models = py.import("server.app.models")?;
     let dev_cls = models.getattr("Device")?;
     let cred_cls = models.getattr("DeviceCredential")?;
-    let child_cls = models.getattr("Child")?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
     let stamp = http_now(request)?;
 
-    let stmt = select_fn
-        .call1((&dev_cls, &cred_cls))?
-        .call_method1(
-            "join",
-            (
-                &cred_cls,
-                sa::eq(&cred_cls.getattr("device_id")?, dev_cls.getattr("id")?)?,
-            ),
-        )?
-        .call_method1(
-            "join",
-            (
-                &child_cls,
-                sa::eq(&dev_cls.getattr("child_id")?, child_cls.getattr("id")?)?,
-            ),
-        )?
-        .call_method1(
-            "where",
-            (
-                sa::eq(&cred_cls.getattr("access_hash")?, sha256_hex(val.as_bytes()))?,
-                sa::gt(&cred_cls.getattr("access_expires")?, stamp)?,
-                cred_cls.getattr("revoked_at")?.call_method1("is_", (py.None(),))?,
-                cred_cls.getattr("rotated_at")?.call_method1("is_", (py.None(),))?,
-                sa::eq(&dev_cls.getattr("status")?, "active")?,
-                sa::eq(&child_cls.getattr("lifecycle")?, "active")?,
-            ),
-        )?;
-    let row = db.call_method1("execute", (stmt,))?.call_method0("one_or_none")?;
+    let p = PyDict::new(py);
+    p.set_item("ah", sha256_hex(val.as_bytes()))?;
+    p.set_item("ts", stamp)?;
+    let row = sa_exec(
+        py,
+        db,
+        "SELECT d.id, dc.id FROM devices d \
+         JOIN device_credentials dc ON dc.device_id = d.id \
+         JOIN children c ON d.child_id = c.id \
+         WHERE dc.access_hash = :ah AND dc.access_expires > :ts \
+           AND dc.revoked_at IS NULL AND dc.rotated_at IS NULL \
+           AND d.status = 'active' AND c.lifecycle = 'active'",
+        &p,
+    )?
+    .call_method0("one_or_none")?;
     if row.is_none() {
         return Err(err_unauthorized(py));
     }
-    Ok(row.unbind())
+    let dev = db.call_method1("get", (&dev_cls, row.get_item(0)?))?;
+    let cred = db.call_method1("get", (&cred_cls, row.get_item(1)?))?;
+    Ok((dev.unbind(), cred.unbind()).into_pyobject(py)?.into_any().unbind())
 }
 
 #[pyfunction]
 pub fn http_child_query(py: Python<'_>, actor: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
     let child_cls = py.import("server.app.models")?.getattr("Child")?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
+    let select_fn = sa_select_fn(py)?;
     let query = select_fn
         .call1((&child_cls,))?
-        .call_method1("where", (sa::eq(&child_cls.getattr("lifecycle")?, "active")?,))?;
+        .call_method1("where", (sa_text(py, "children.lifecycle = 'active'")?,))?;
     let session = actor.getattr("session")?;
     let role: String = session.getattr("role")?.extract()?;
     if role == "parent" {
         let uid = actor.getattr("user")?.getattr("id")?;
-        return Ok(query
-            .call_method1("where", (sa::eq(&child_cls.getattr("parent_id")?, uid)?,))?
-            .unbind());
+        let bp = PyDict::new(py);
+        bp.set_item("_ogk_pid", uid)?;
+        let cond = sa_text(py, "children.parent_id = :_ogk_pid")?
+            .call_method("bindparams", (), Some(&bp))?;
+        return Ok(query.call_method1("where", (cond,))?.unbind());
     }
     if role == "child-view" {
         let scid = session.getattr("child_scope_id")?;
-        return Ok(query
-            .call_method1("where", (sa::eq(&child_cls.getattr("id")?, scid)?,))?
-            .unbind());
+        let bp = PyDict::new(py);
+        bp.set_item("_ogk_scid", scid)?;
+        let cond = sa_text(py, "children.id = :_ogk_scid")?
+            .call_method("bindparams", (), Some(&bp))?;
+        return Ok(query.call_method1("where", (cond,))?.unbind());
     }
     Err(err_forbidden(py))
 }
@@ -800,12 +736,35 @@ pub fn http_owned_child(
     child_id: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyAny>> {
     let child_cls = py.import("server.app.models")?.getattr("Child")?;
-    let q_obj = http_child_query(py, actor)?;
+    let session = actor.getattr("session")?;
+    let role: String = session.getattr("role")?.extract()?;
     let cid_str = child_id.str()?.extract::<String>()?;
-    let stmt = q_obj
-        .bind(py)
-        .call_method1("where", (sa::eq(&child_cls.getattr("id")?, cid_str)?,))?;
-    let child = db.call_method1("scalar", (stmt,))?;
+    let p = PyDict::new(py);
+    p.set_item("cid", &cid_str)?;
+    let child = if role == "parent" {
+        p.set_item("uid", actor.getattr("user")?.getattr("id")?)?;
+        sa_scalar_model(
+            py,
+            db,
+            &child_cls,
+            "SELECT * FROM children WHERE id = :cid AND parent_id = :uid AND lifecycle = 'active'",
+            &p,
+        )?
+    } else if role == "child-view" {
+        let scid: Option<String> = session.getattr("child_scope_id")?.extract()?;
+        if scid.as_deref() != Some(cid_str.as_str()) {
+            return Err(err_missing(py));
+        }
+        sa_scalar_model(
+            py,
+            db,
+            &child_cls,
+            "SELECT * FROM children WHERE id = :cid AND lifecycle = 'active'",
+            &p,
+        )?
+    } else {
+        return Err(err_forbidden(py));
+    };
     if child.is_none() {
         return Err(err_missing(py));
     }
@@ -817,7 +776,7 @@ pub fn http_device_query(py: Python<'_>, actor: &Bound<'_, PyAny>) -> PyResult<P
     let models = py.import("server.app.models")?;
     let dev_cls = models.getattr("Device")?;
     let child_cls = models.getattr("Child")?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
+    let select_fn = sa_select_fn(py)?;
     let cq = http_child_query(py, actor)?;
     let subq = cq
         .bind(py)
@@ -836,12 +795,34 @@ pub fn http_owned_device(
     device_id: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyAny>> {
     let dev_cls = py.import("server.app.models")?.getattr("Device")?;
-    let dq = http_device_query(py, actor)?;
+    let session = actor.getattr("session")?;
+    let role: String = session.getattr("role")?.extract()?;
     let did_str = device_id.str()?.extract::<String>()?;
-    let stmt = dq
-        .bind(py)
-        .call_method1("where", (sa::eq(&dev_cls.getattr("id")?, did_str)?,))?;
-    let device = db.call_method1("scalar", (stmt,))?;
+    let p = PyDict::new(py);
+    p.set_item("did", &did_str)?;
+    let device = if role == "parent" {
+        p.set_item("uid", actor.getattr("user")?.getattr("id")?)?;
+        sa_scalar_model(
+            py,
+            db,
+            &dev_cls,
+            "SELECT d.* FROM devices d JOIN children c ON c.id = d.child_id \
+             WHERE d.id = :did AND c.parent_id = :uid AND c.lifecycle = 'active'",
+            &p,
+        )?
+    } else if role == "child-view" {
+        p.set_item("scid", session.getattr("child_scope_id")?)?;
+        sa_scalar_model(
+            py,
+            db,
+            &dev_cls,
+            "SELECT d.* FROM devices d JOIN children c ON c.id = d.child_id \
+             WHERE d.id = :did AND c.id = :scid AND c.lifecycle = 'active'",
+            &p,
+        )?
+    } else {
+        return Err(err_forbidden(py));
+    };
     if device.is_none() {
         return Err(err_missing(py));
     }
@@ -914,9 +895,9 @@ pub fn http_page(
     let mut q = query.clone();
     if !cursor.is_none() && cursor.is_truthy()? {
         let cond = if descending {
-            sa::lt(column, cursor)?
+            column.call_method1("__lt__", (cursor,))?
         } else {
-            sa::gt(column, cursor)?
+            column.call_method1("__gt__", (cursor,))?
         };
         q = q.call_method1("where", (cond,))?;
     }
@@ -1061,11 +1042,16 @@ pub fn api_mw_too_large_error(py: Python<'_>) -> PyErr {
 #[pyfunction]
 pub fn auth_find_user(py: Python<'_>, db: &Bound<'_, PyAny>, login: &str) -> PyResult<Py<PyAny>> {
     let user_cls = py.import("server.app.models")?.getattr("User")?;
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
-    let stmt = select_fn
-        .call1((&user_cls,))?
-        .call_method1("where", (sa::eq(&user_cls.getattr("login_normalized")?, login)?,))?;
-    Ok(db.call_method1("scalar", (stmt,))?.unbind())
+    let p = PyDict::new(py);
+    p.set_item("login", login)?;
+    Ok(sa_scalar_model(
+        py,
+        db,
+        &user_cls,
+        "SELECT * FROM users WHERE login_normalized = :login",
+        &p,
+    )?
+    .unbind())
 }
 
 #[pyfunction]
@@ -1558,24 +1544,7 @@ pub fn auth_verify_login(
 
 #[pyfunction]
 pub fn auth_me(py: Python<'_>, request: &Bound<'_, PyAny>) -> PyResult<Py<PyDict>> {
-    let eng = http_engine(request)?;
-    let sess = py.import("sqlalchemy.orm")?.getattr("Session")?.call1((&eng,))?;
-    let db = sess.call_method0("__enter__")?;
-    let res = (|| -> PyResult<Py<PyDict>> {
-        let actor_obj = http_browser(py, &db, request, None, false, true)?;
-        let actor = actor_obj.bind(py);
-        let session = actor.getattr("session")?;
-        let exp: i64 = session.getattr("expires_at")?.extract()?;
-        let out = PyDict::new(py);
-        out.set_item("user_id", actor.getattr("user")?.getattr("id")?)?;
-        out.set_item("role", session.getattr("role")?)?;
-        out.set_item("child_scope_id", session.getattr("child_scope_id")?)?;
-        out.set_item("expires_at", utc_text_from_ts(exp))?;
-        Ok(out.unbind())
-    })();
-    let none = py.None().into_bound(py);
-    let _ = sess.call_method1("__exit__", (&none, &none, &none));
-    res
+    native_auth_me(py, request)
 }
 
 #[pyfunction]
@@ -1783,14 +1752,9 @@ pub fn auth_totp_verify(
     http_rate(py, request, "totp-verify-ip", &ip, 15, 300)?;
     http_rate(py, request, "totp-verify", &user_id, 5, 300)?;
 
-    let sa_mod = py.import("sqlalchemy")?;
-    let delete_fn = sa_mod.getattr("delete")?;
-    let update_fn = sa_mod.getattr("update")?;
     let models = py.import("server.app.models")?;
     let totp_cls = models.getattr("Totp")?;
     let rec_cls = models.getattr("RecoveryCode")?;
-    let sess_cls_m = models.getattr("AuthSession")?;
-    let reauth_cls = models.getattr("Reauth")?;
     let otp: String = body.getattr("otp")?.extract()?;
 
     let mut tx = TransactionCtx::new(eng);
@@ -1823,33 +1787,24 @@ pub fn auth_totp_verify(
             rc_objs.append(rec_cls.call((), Some(&kw))?)?;
             recovery.push(raw);
         }
-        db.call_method1(
-            "execute",
-            (delete_fn
-                .call1((&rec_cls,))?
-                .call_method1("where", (sa::eq(&rec_cls.getattr("user_id")?, &uid)?,))?,),
-        )?;
+        db.call_method0("flush")?;
+        let tp = PyDict::new(py);
+        tp.set_item("uid", &uid)?;
+        tp.set_item("sh", &sess_tok_hash)?;
+        tp.set_item("ts", timestamp)?;
+        sa_exec(py, db, "DELETE FROM recovery_codes WHERE user_id = :uid", &tp)?;
         db.call_method1("add_all", (rc_objs,))?;
-
-        let upd = update_fn
-            .call1((&sess_cls_m,))?
-            .call_method1(
-                "where",
-                (
-                    sa::eq(&sess_cls_m.getattr("user_id")?, &uid)?,
-                    sa::ne(&sess_cls_m.getattr("token_hash")?, &sess_tok_hash)?,
-                    sess_cls_m.getattr("revoked_at")?.call_method1("is_", (py.None(),))?,
-                ),
-            )?;
-        let ukw = PyDict::new(py);
-        ukw.set_item("revoked_at", timestamp)?;
-        db.call_method1("execute", (upd.call_method("values", (), Some(&ukw))?,))?;
-
-        db.call_method1(
-            "execute",
-            (delete_fn
-                .call1((&reauth_cls,))?
-                .call_method1("where", (sa::eq(&reauth_cls.getattr("session_hash")?, &sess_tok_hash)?,))?,),
+        sa_exec(
+            py,
+            db,
+            "UPDATE auth_sessions SET revoked_at = :ts WHERE user_id = :uid AND token_hash != :sh AND revoked_at IS NULL",
+            &tp,
+        )?;
+        sa_exec(
+            py,
+            db,
+            "DELETE FROM reauth_capabilities WHERE session_hash = :sh",
+            &tp,
         )?;
         http_audit(py, db, request, &uid, "totp.enabled", &uid, None, None, None)?;
 
@@ -1881,12 +1836,6 @@ pub fn auth_totp_disable(
 ) -> PyResult<()> {
     let eng = http_engine(request)?;
     let roles = PySet::new(py, ["parent"])?;
-    let sa_mod = py.import("sqlalchemy")?;
-    let delete_fn = sa_mod.getattr("delete")?;
-    let models = py.import("server.app.models")?;
-    let totp_cls = models.getattr("Totp")?;
-    let rec_cls = models.getattr("RecoveryCode")?;
-    let reauth_cls = models.getattr("Reauth")?;
     let raw_tok: String = body.getattr("reauth_token")?.extract()?;
 
     let mut tx = TransactionCtx::new(eng);
@@ -1898,24 +1847,13 @@ pub fn auth_totp_disable(
         let uid = actor.getattr("user")?.getattr("id")?;
         let sh = actor.getattr("session")?.getattr("token_hash")?;
         auth_use_capability(py, db, actor, &raw_tok, "totp-disable", http_now(request)?)?;
-        db.call_method1(
-            "execute",
-            (delete_fn
-                .call1((&totp_cls,))?
-                .call_method1("where", (sa::eq(&totp_cls.getattr("user_id")?, &uid)?,))?,),
-        )?;
-        db.call_method1(
-            "execute",
-            (delete_fn
-                .call1((&rec_cls,))?
-                .call_method1("where", (sa::eq(&rec_cls.getattr("user_id")?, &uid)?,))?,),
-        )?;
-        db.call_method1(
-            "execute",
-            (delete_fn
-                .call1((&reauth_cls,))?
-                .call_method1("where", (sa::eq(&reauth_cls.getattr("session_hash")?, sh)?,))?,),
-        )?;
+        db.call_method0("flush")?;
+        let dp = PyDict::new(py);
+        dp.set_item("uid", &uid)?;
+        dp.set_item("sh", sh)?;
+        sa_exec(py, db, "DELETE FROM totp_credentials WHERE user_id = :uid", &dp)?;
+        sa_exec(py, db, "DELETE FROM recovery_codes WHERE user_id = :uid", &dp)?;
+        sa_exec(py, db, "DELETE FROM reauth_capabilities WHERE session_hash = :sh", &dp)?;
         http_audit(py, db, request, &uid, "totp.disabled", &uid, None, None, None)?;
         Ok(())
     })();

@@ -1,14 +1,106 @@
 use pyo3::exceptions::{PyStopAsyncIteration, PyStopIteration};
 use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes, PyDict, PyType};
+use std::sync::OnceLock;
 
 use crate::security::new_uuid_v4;
+use crate::server_db::{cached_api_error_cls, native_rep_live_snapshot_val};
 use crate::server_http_auth::{
     api_mw_check_request, api_mw_is_api_http, api_mw_prepare_headers, api_mw_too_large_error,
     api_mw_validate_body, http_error_response, http_peer, http_rate,
 };
-use crate::server_quota_reports::rep_read_live_snapshot;
 use crate::server_routes::ac_hint;
+
+static AC_BASE_EXC: OnceLock<Py<PyAny>> = OnceLock::new();
+static AC_REQ_CLS: OnceLock<Py<PyAny>> = OnceLock::new();
+static AC_MAX_JSON_BYTES: OnceLock<usize> = OnceLock::new();
+static AC_RUN_TP: OnceLock<Py<PyAny>> = OnceLock::new();
+static AC_ASYNCIO: OnceLock<Py<PyAny>> = OnceLock::new();
+static AC_WS_DISC: OnceLock<Py<PyAny>> = OnceLock::new();
+static AC_TIMEOUT_ERR: OnceLock<Py<PyAny>> = OnceLock::new();
+static AC_CANCELLED_ERR: OnceLock<Py<PyAny>> = OnceLock::new();
+static AC_STREAMING_RESP: OnceLock<Py<PyAny>> = OnceLock::new();
+
+fn ac_base_exc<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = AC_BASE_EXC.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let c = py.import("builtins")?.getattr("BaseException")?;
+    let _ = AC_BASE_EXC.set(c.clone().unbind());
+    Ok(c)
+}
+
+fn ac_req_cls<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = AC_REQ_CLS.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let c = py.import("server.app.http")?.getattr("Request")?;
+    let _ = AC_REQ_CLS.set(c.clone().unbind());
+    Ok(c)
+}
+
+fn ac_max_json_bytes(py: Python<'_>) -> PyResult<usize> {
+    if let Some(&v) = AC_MAX_JSON_BYTES.get() {
+        return Ok(v);
+    }
+    let v: usize = py.import("server.app.http")?.getattr("MAX_JSON_BYTES")?.extract()?;
+    let _ = AC_MAX_JSON_BYTES.set(v);
+    Ok(v)
+}
+
+fn ac_run_tp<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = AC_RUN_TP.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let c = py.import("starlette.concurrency")?.getattr("run_in_threadpool")?;
+    let _ = AC_RUN_TP.set(c.clone().unbind());
+    Ok(c)
+}
+
+fn ac_asyncio<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = AC_ASYNCIO.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let c = py.import("asyncio")?.into_any();
+    let _ = AC_ASYNCIO.set(c.clone().unbind());
+    Ok(c)
+}
+
+fn ac_ws_disc<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = AC_WS_DISC.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let c = py.import("fastapi")?.getattr("WebSocketDisconnect")?;
+    let _ = AC_WS_DISC.set(c.clone().unbind());
+    Ok(c)
+}
+
+fn ac_timeout_err<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = AC_TIMEOUT_ERR.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let c = py.import("builtins")?.getattr("TimeoutError")?;
+    let _ = AC_TIMEOUT_ERR.set(c.clone().unbind());
+    Ok(c)
+}
+
+fn ac_cancelled_err<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = AC_CANCELLED_ERR.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let c = ac_asyncio(py)?.getattr("CancelledError")?;
+    let _ = AC_CANCELLED_ERR.set(c.clone().unbind());
+    Ok(c)
+}
+
+fn ac_streaming_resp<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = AC_STREAMING_RESP.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let c = py.import("fastapi.responses")?.getattr("StreamingResponse")?;
+    let _ = AC_STREAMING_RESP.set(c.clone().unbind());
+    Ok(c)
+}
 
 enum StepResult {
     Await(Py<PyAny>),
@@ -112,7 +204,7 @@ fn build_throw_err<'py>(
 ) -> PyErr {
     match val {
         None => {
-            if let Ok(base_exc) = py.import("builtins").and_then(|b| b.getattr("BaseException")) {
+            if let Ok(base_exc) = ac_base_exc(py) {
                 if typ.is_instance(&base_exc).unwrap_or(false) {
                     return PyErr::from_value(typ.clone());
                 }
@@ -123,7 +215,7 @@ fn build_throw_err<'py>(
             PyErr::from_value(typ.clone())
         }
         Some(v) if v.is_none() => {
-            if let Ok(base_exc) = py.import("builtins").and_then(|b| b.getattr("BaseException")) {
+            if let Ok(base_exc) = ac_base_exc(py) {
                 if typ.is_instance(&base_exc).unwrap_or(false) {
                     return PyErr::from_value(typ.clone());
                 }
@@ -134,7 +226,7 @@ fn build_throw_err<'py>(
             PyErr::from_value(typ.clone())
         }
         Some(v) => {
-            if let Ok(base_exc) = py.import("builtins").and_then(|b| b.getattr("BaseException")) {
+            if let Ok(base_exc) = ac_base_exc(py) {
                 if v.is_instance(&base_exc).unwrap_or(false) {
                     return PyErr::from_value(v.clone());
                 }
@@ -338,10 +430,9 @@ pub struct ApiMwCallCoro {
 
 impl CoroStateMachine for ApiMwCallCoro {
     fn step(&mut self, py: Python<'_>, input: PyResult<Py<PyAny>>) -> PyResult<StepResult> {
-        let http_mod = py.import("server.app.http")?;
-        let api_err_cls = http_mod.getattr("ApiError")?;
-        let req_cls = http_mod.getattr("Request")?;
-        let max_bytes: usize = http_mod.getattr("MAX_JSON_BYTES")?.extract()?;
+        let api_err_cls = cached_api_error_cls(py)?;
+        let req_cls = ac_req_cls(py)?;
+        let max_bytes = ac_max_json_bytes(py)?;
 
         match self.state {
             ApiMwState::Start => {
@@ -521,8 +612,8 @@ pub struct AcDeviceSocketCoro {
 
 impl AcDeviceSocketCoro {
     fn handle_ws_err(&mut self, py: Python<'_>, err: PyErr) -> PyResult<Option<StepResult>> {
-        let api_err_cls = py.import("server.app.http")?.getattr("ApiError")?;
-        let ws_disc_cls = py.import("fastapi")?.getattr("WebSocketDisconnect")?;
+        let api_err_cls = cached_api_error_cls(py)?;
+        let ws_disc_cls = ac_ws_disc(py)?;
         if err.is_instance(py, &api_err_cls) {
             self.state = WsState::Closing1008;
             let kw = PyDict::new(py);
@@ -564,7 +655,7 @@ impl WsThreadCb {
 impl CoroStateMachine for AcDeviceSocketCoro {
     fn step(&mut self, py: Python<'_>, input: PyResult<Py<PyAny>>) -> PyResult<StepResult> {
         let ws = self.websocket.bind(py);
-        let run_tp = py.import("starlette.concurrency")?.getattr("run_in_threadpool")?;
+        let run_tp = ac_run_tp(py)?;
         match self.state {
             WsState::Init => {
                 input?;
@@ -635,11 +726,11 @@ impl CoroStateMachine for AcDeviceSocketCoro {
                 let recv = ws.call_method0("receive")?;
                 let kw = PyDict::new(py);
                 kw.set_item("timeout", 0.5f64)?;
-                let aw = py.import("asyncio")?.getattr("wait_for")?.call((recv,), Some(&kw))?;
+                let aw = ac_asyncio(py)?.getattr("wait_for")?.call((recv,), Some(&kw))?;
                 Ok(StepResult::Await(aw.unbind()))
             }
             WsState::AfterReceive => {
-                let timeout_cls = py.import("builtins")?.getattr("TimeoutError")?;
+                let timeout_cls = ac_timeout_err(py)?;
                 let message: Option<Py<PyAny>> = match input {
                     Ok(v) => Some(v),
                     Err(err) if err.is_instance(py, &timeout_cls) => None,
@@ -689,14 +780,14 @@ impl CoroStateMachine for AcDeviceSocketCoro {
                 let recv = ws.call_method0("receive")?;
                 let kw = PyDict::new(py);
                 kw.set_item("timeout", 0.5f64)?;
-                let aw = py.import("asyncio")?.getattr("wait_for")?.call((recv,), Some(&kw))?;
+                let aw = ac_asyncio(py)?.getattr("wait_for")?.call((recv,), Some(&kw))?;
                 Ok(StepResult::Await(aw.unbind()))
             }
             WsState::Closing1008 => {
                 match input {
                     Ok(_) => Ok(StepResult::Return(py.None())),
                     Err(err) => {
-                        let ws_disc_cls = py.import("fastapi")?.getattr("WebSocketDisconnect")?;
+                        let ws_disc_cls = ac_ws_disc(py)?;
                         if err.is_instance(py, &ws_disc_cls) {
                             Ok(StepResult::Return(py.None()))
                         } else {
@@ -771,8 +862,10 @@ struct SnapshotThreadCb {
 
 #[pymethods]
 impl SnapshotThreadCb {
-    fn __call__(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
-        Ok(rep_read_live_snapshot(py, self.request.bind(py), self.child_id.bind(py))?.into_any())
+    fn __call__(&self, py: Python<'_>) -> PyResult<String> {
+        let cid = self.child_id.bind(py).str()?.extract::<String>()?;
+        let val = native_rep_live_snapshot_val(py, self.request.bind(py), &cid)?;
+        Ok(py.detach(|| val.to_json_string()))
     }
 }
 
@@ -799,7 +892,7 @@ impl ReportEventStream {
         if self.wakeup.is_some() {
             return Ok(());
         }
-        let asyncio = py.import("asyncio")?;
+        let asyncio = ac_asyncio(py)?;
         let loop_obj = asyncio.call_method0("get_running_loop")?;
         let wakeup = asyncio.call_method0("Event")?;
         let hub_b = self.hub.bind(py);
@@ -857,17 +950,14 @@ impl CoroStateMachine for ReportNextCoro {
     fn step(&mut self, py: Python<'_>, input: PyResult<Py<PyAny>>) -> PyResult<StepResult> {
         let mut s = self.stream.bind(py).borrow_mut();
         s.ensure_init(py)?;
-        let asyncio = py.import("asyncio")?;
-        let cancelled_cls = asyncio.getattr("CancelledError")?;
-        let timeout_cls = py.import("builtins")?.getattr("TimeoutError")?;
-        let api_err_cls = py.import("server.app.http")?.getattr("ApiError")?;
-        let run_tp = py.import("starlette.concurrency")?.getattr("run_in_threadpool")?;
+        let asyncio = ac_asyncio(py)?;
+        let cancelled_cls = ac_cancelled_err(py)?;
+        let timeout_cls = ac_timeout_err(py)?;
+        let api_err_cls = cached_api_error_cls(py)?;
+        let run_tp = ac_run_tp(py)?;
 
         let encode_snap = |val: &Bound<'_, PyAny>| -> PyResult<String> {
-            let jkw = PyDict::new(py);
-            jkw.set_item("separators", (",", ":"))?;
-            jkw.set_item("sort_keys", true)?;
-            py.import("json")?.getattr("dumps")?.call((val,), Some(&jkw))?.extract()
+            val.extract::<String>()
         };
 
         let begin_loop = |s: &mut PyRefMut<'_, ReportEventStream>, st: &mut RepNextState| -> PyResult<StepResult> {
@@ -1127,10 +1217,7 @@ impl CoroStateMachine for ReportStreamCoro {
                     child_id: self.child_id.clone_ref(py),
                 })?;
                 self.state = RepStreamCoroState::ReturnResp;
-                let aw = py
-                    .import("starlette.concurrency")?
-                    .getattr("run_in_threadpool")?
-                    .call1((cb,))?;
+                let aw = ac_run_tp(py)?.call1((cb,))?;
                 Ok(StepResult::Await(aw.unbind()))
             }
             RepStreamCoroState::ReturnResp => {
@@ -1154,7 +1241,7 @@ impl CoroStateMachine for ReportStreamCoro {
                         finished: false,
                     },
                 )?;
-                let sr = py.import("fastapi.responses")?.getattr("StreamingResponse")?;
+                let sr = ac_streaming_resp(py)?;
                 let hdrs = PyDict::new(py);
                 hdrs.set_item("X-Accel-Buffering", "no")?;
                 let kw = PyDict::new(py);
@@ -1496,10 +1583,16 @@ impl CoroStateMachine for MainLifespanExitCoro {
                     return Ok(StepResult::Await(task));
                 }
                 let _ = cm.database.bind(py).call_method0("dispose");
+                if let Ok(ndb) = cm.app.bind(py).getattr("state").and_then(|s| s.getattr("native_db")) {
+                    let _ = ndb.call_method0("close");
+                }
                 Ok(StepResult::Return(false.into_pyobject(py)?.to_owned().into_any().unbind()))
             }
             ExitState::AfterCleanup => {
                 let _ = cm.database.bind(py).call_method0("dispose");
+                if let Ok(ndb) = cm.app.bind(py).getattr("state").and_then(|s| s.getattr("native_db")) {
+                    let _ = ndb.call_method0("close");
+                }
                 input?;
                 Ok(StepResult::Return(false.into_pyobject(py)?.to_owned().into_any().unbind()))
             }

@@ -1,7 +1,71 @@
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyAny;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+static DT_DATE_CLS: OnceLock<Py<PyAny>> = OnceLock::new();
+static DT_DATETIME_CLS: OnceLock<Py<PyAny>> = OnceLock::new();
+static DT_TIMEDELTA_CLS: OnceLock<Py<PyAny>> = OnceLock::new();
+static DT_UTC_OBJ: OnceLock<Py<PyAny>> = OnceLock::new();
+static ZONEINFO_CLS: OnceLock<Py<PyAny>> = OnceLock::new();
+static ZONEINFO_CACHE: OnceLock<Mutex<HashMap<String, Py<PyAny>>>> = OnceLock::new();
+
+fn cached_date_cls<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = DT_DATE_CLS.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let cls = py.import("datetime")?.getattr("date")?;
+    let _ = DT_DATE_CLS.set(cls.clone().unbind());
+    Ok(cls)
+}
+
+fn cached_datetime_cls<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = DT_DATETIME_CLS.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let cls = py.import("datetime")?.getattr("datetime")?;
+    let _ = DT_DATETIME_CLS.set(cls.clone().unbind());
+    Ok(cls)
+}
+
+fn cached_timedelta_cls<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = DT_TIMEDELTA_CLS.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let cls = py.import("datetime")?.getattr("timedelta")?;
+    let _ = DT_TIMEDELTA_CLS.set(cls.clone().unbind());
+    Ok(cls)
+}
+
+fn cached_utc_obj<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = DT_UTC_OBJ.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let obj = py.import("datetime")?.getattr("timezone")?.getattr("utc")?;
+    let _ = DT_UTC_OBJ.set(obj.clone().unbind());
+    Ok(obj)
+}
+
+/// Pure-Rust GIL-free local time breakdown for fixed-offset timezones (`Asia/Ho_Chi_Minh`, `UTC`, ...).
+#[inline]
+pub fn local_parts_fixed(ts: i64, tz_name: &str) -> Option<(i64, u32, u32, u32, u32, u32, u32)> {
+    let off = fixed_tz_offset_secs(tz_name)?;
+    let local_ts = ts + off;
+    let days = local_ts.div_euclid(86400);
+    let weekday = weekday_from_days(days);
+    let (y, m, d, hh, mm, ss) = utc_parts_from_unix_secs(local_ts);
+    Some((y, m, d, hh, mm, ss, weekday))
+}
+
+/// Pure-Rust GIL-free day bounds for fixed-offset timezones.
+#[inline]
+pub fn day_bounds_fixed(y: i64, m: u32, d: u32, tz_name: &str) -> Option<(i64, i64)> {
+    let off = fixed_tz_offset_secs(tz_name)?;
+    let start = unix_secs_from_utc_parts(y, m, d, 0, 0, 0) - off;
+    Some((start, start + 86400))
+}
 
 pub fn is_leap_year(year: i64) -> bool {
     (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
@@ -108,10 +172,27 @@ fn zoneinfo_obj<'py>(py: Python<'py>, tz_name: &str) -> PyResult<Bound<'py, PyAn
     if cleaned.is_empty() {
         return Err(PyValueError::new_err("Invalid timezone"));
     }
-    let mod_zi = py.import("zoneinfo")?;
-    let zi_cls = mod_zi.getattr("ZoneInfo")?;
+    let cache = ZONEINFO_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(hit) = guard.get(cleaned) {
+            return Ok(hit.bind(py).clone());
+        }
+    }
+    let zi_cls = match ZONEINFO_CLS.get() {
+        Some(c) => c.bind(py).clone(),
+        None => {
+            let cls = py.import("zoneinfo")?.getattr("ZoneInfo")?;
+            let _ = ZONEINFO_CLS.set(cls.clone().unbind());
+            cls
+        }
+    };
     match zi_cls.call1((cleaned,)) {
-        Ok(obj) => Ok(obj),
+        Ok(obj) => {
+            if let Ok(mut guard) = cache.lock() {
+                guard.insert(cleaned.to_string(), obj.clone().unbind());
+            }
+            Ok(obj)
+        }
         Err(err) => Err(PyValueError::new_err(format!("Invalid timezone '{cleaned}': {err}"))),
     }
 }
@@ -147,17 +228,15 @@ pub fn utc_text(py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<Option<Str
     if let Ok(s) = value.extract::<String>() {
         return Ok(Some(s));
     }
-    let dt_mod = py.import("datetime")?;
-    let dt_cls = dt_mod.getattr("datetime")?;
+    let dt_cls = cached_datetime_cls(py)?;
     if value.is_instance(&dt_cls)? {
         let tzinfo = value.getattr("tzinfo")?;
+        let utc_attr = cached_utc_obj(py)?;
         let utc_dt = if tzinfo.is_none() {
-            let utc_attr = dt_mod.getattr("timezone")?.getattr("utc")?;
             let kwargs = pyo3::types::PyDict::new(py);
             kwargs.set_item("tzinfo", utc_attr)?;
             value.call_method("replace", (), Some(&kwargs))?
         } else {
-            let utc_attr = dt_mod.getattr("timezone")?.getattr("utc")?;
             value.call_method1("astimezone", (utc_attr,))?
         };
         let y: i64 = utc_dt.getattr("year")?.extract()?;
@@ -207,15 +286,10 @@ pub fn local_parts_for_ts(
     ts: i64,
     tz_name: &str,
 ) -> PyResult<(i64, u32, u32, u32, u32, u32, u32)> {
-    if let Some(off) = fixed_tz_offset_secs(tz_name) {
-        let local_ts = ts + off;
-        let days = local_ts.div_euclid(86400);
-        let weekday = weekday_from_days(days);
-        let (y, m, d, hh, mm, ss) = utc_parts_from_unix_secs(local_ts);
-        return Ok((y, m, d, hh, mm, ss, weekday));
+    if let Some(parts) = local_parts_fixed(ts, tz_name) {
+        return Ok(parts);
     }
-    let dt_mod = py.import("datetime")?;
-    let dt_cls = dt_mod.getattr("datetime")?;
+    let dt_cls = cached_datetime_cls(py)?;
     let zi = zoneinfo_obj(py, tz_name)?;
     let local_dt = dt_cls.call_method1("fromtimestamp", (ts as f64, zi))?;
     let y: i64 = local_dt.getattr("year")?.extract()?;
@@ -237,8 +311,7 @@ pub fn local_day(
     let ts = extract_unix_secs(moment)?;
     let tz_name = extract_tz_name(policy_or_tz)?;
     let (y, m, d, _, _, _, _) = local_parts_for_ts(py, ts, &tz_name)?;
-    let dt_mod = py.import("datetime")?;
-    let date_cls = dt_mod.getattr("date")?;
+    let date_cls = cached_date_cls(py)?;
     Ok(date_cls.call1((y, m, d))?.unbind())
 }
 
@@ -256,18 +329,17 @@ pub fn day_bounds(
         let d: u32 = day_val.getattr("day")?.extract()?;
         (y, m, d)
     };
-    if let Some(off) = fixed_tz_offset_secs(tz_name) {
-        let start = unix_secs_from_utc_parts(y, m, d, 0, 0, 0) - off;
-        return Ok((start, start + 86400));
+    if let Some(bounds) = day_bounds_fixed(y, m, d, tz_name) {
+        return Ok(bounds);
     }
-    let dt_mod = py.import("datetime")?;
-    let dt_cls = dt_mod.getattr("datetime")?;
-    let td_cls = dt_mod.getattr("timedelta")?;
+    let dt_cls = cached_datetime_cls(py)?;
+    let td_cls = cached_timedelta_cls(py)?;
+    let date_cls = cached_date_cls(py)?;
     let zi = zoneinfo_obj(py, tz_name)?;
     let kwargs = pyo3::types::PyDict::new(py);
-    kwargs.set_item("tzinfo", zi.clone())?;
+    kwargs.set_item("tzinfo", zi)?;
     let start_dt = dt_cls.call((y, m, d, 0, 0, 0), Some(&kwargs))?;
-    let next_date = dt_mod.getattr("date")?.call1((y, m, d))?.call_method1("__add__", (td_cls.call1((1,))?,))?;
+    let next_date = date_cls.call1((y, m, d))?.call_method1("__add__", (td_cls.call1((1,))?,))?;
     let ny: i64 = next_date.getattr("year")?.extract()?;
     let nm: u32 = next_date.getattr("month")?.extract()?;
     let nd: u32 = next_date.getattr("day")?.extract()?;

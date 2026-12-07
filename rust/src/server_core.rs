@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use crate::domain::normalize_domain;
 use crate::json_jcs::{canonical_vec, extract_bytes_like, parse_json_bytes};
-use crate::sa;
+use crate::server_db::{sa_exec, sa_scalar, sa_scalar_model, sa_scalars_model, sa_text};
 use crate::security::{ct_eq_bytes, hmac_sha256_bytes, new_uuid_v4, sha256_hex};
 use crate::time_tz::{days_in_month, unix_secs_from_utc_parts, utc_parts_from_unix_secs, utc_text_from_ts};
 
@@ -745,22 +745,19 @@ pub fn current_revision(
     version_cls: &Bound<'_, PyAny>,
     child_id: &str,
 ) -> PyResult<Py<PyAny>> {
-    let select_fn = py.import("sqlalchemy")?.getattr("select")?;
-    let cond = sa::and_(
-        &sa::eq(&policy_cls.getattr("child_id")?, version_cls.getattr("child_id")?)?,
-        sa::eq(
-            &policy_cls.getattr("current_version")?,
-            version_cls.getattr("version")?,
-        )?,
-    )?;
-    let stmt = select_fn
-        .call1((version_cls,))?
-        .call_method1("join", (policy_cls, cond))?
-        .call_method1(
-            "where",
-            (sa::eq(&policy_cls.getattr("child_id")?, child_id)?,),
-        )?;
-    Ok(db.call_method1("scalar", (stmt,))?.unbind())
+    let _ = policy_cls;
+    let p = PyDict::new(py);
+    p.set_item("cid", child_id)?;
+    Ok(sa_scalar_model(
+        py,
+        db,
+        version_cls,
+        "SELECT pv.* FROM policy_versions pv \
+         JOIN policies p ON p.child_id = pv.child_id AND p.current_version = pv.version \
+         WHERE p.child_id = :cid",
+        &p,
+    )?
+    .unbind())
 }
 
 #[pyfunction]
@@ -1310,17 +1307,20 @@ pub fn privacy_proof_hash(_py: Python<'_>, key: &Bound<'_, PyAny>, fingerprint: 
 
 #[pyfunction]
 pub fn privacy_job_view(py: Python<'_>, db: &Bound<'_, PyAny>, job: &Bound<'_, PyAny>) -> PyResult<Py<PyDict>> {
-    let sa = py.import("sqlalchemy")?;
-    let select_fn = sa.getattr("select")?;
     let pmodels = py.import("server.app.privacy_models")?;
     let dt_cls = pmodels.getattr("DeletionTarget")?;
 
     let job_id = job.getattr("id")?;
-    let stmt = select_fn
-        .call1((&dt_cls,))?
-        .call_method1("where", (sa::eq(&dt_cls.getattr("job_id")?, &job_id)?,))?
-        .call_method1("order_by", (dt_cls.getattr("label")?,))?;
-    let targets = db.call_method1("scalars", (stmt,))?.call_method0("all")?;
+    let p = PyDict::new(py);
+    p.set_item("jid", &job_id)?;
+    let targets = sa_scalars_model(
+        py,
+        db,
+        &dt_cls,
+        "SELECT * FROM deletion_targets WHERE job_id = :jid ORDER BY label",
+        &p,
+    )?
+    .call_method0("all")?;
 
     let devices = PyList::empty(py);
     for row in targets.try_iter()? {
@@ -1347,139 +1347,120 @@ pub fn privacy_purge_child(
     child_id: &str,
     devices: &Bound<'_, PyAny>,
 ) -> PyResult<()> {
-    let sa = py.import("sqlalchemy")?;
-    let delete_fn = sa.getattr("delete")?;
-    let select_fn = sa.getattr("select")?;
-    let models = py.import("server.app.models")?;
-    let amodels = py.import("server.app.agent_models")?;
-    let qmodels = py.import("server.app.quota_models")?;
-    let pmodels = py.import("server.app.privacy_models")?;
-
     let mut device_ids: Vec<String> = Vec::new();
     for dev in devices.try_iter()? {
         device_ids.push(dev?.getattr("id")?.extract::<String>()?);
     }
-    let py_dev_ids = PyList::new(py, &device_ids)?;
+    db.call_method0("flush")?;
+    let p = PyDict::new(py);
+    p.set_item("cid", child_id)?;
 
-    let auth_sess = models.getattr("AuthSession")?;
-    let reauth = models.getattr("Reauth")?;
-    let q_lease = qmodels.getattr("QuotaLease")?;
-    let lease_rec = qmodels.getattr("LeaseReceipt")?;
-    let lease_alloc = qmodels.getattr("LeaseAllocation")?;
-    let pv_cls = models.getattr("PolicyVersion")?;
-    let events_tbl = models.getattr("events")?;
-    let receipt_cls = models.getattr("Receipt")?;
-    let ev_deliv = pmodels.getattr("EventDelivery")?;
+    sa_exec(
+        py,
+        db,
+        "DELETE FROM reauth_capabilities WHERE session_hash IN (SELECT token_hash FROM auth_sessions WHERE child_scope_id = :cid)",
+        &p,
+    )?;
+    sa_exec(py, db, "DELETE FROM auth_sessions WHERE child_scope_id = :cid", &p)?;
+    sa_exec(
+        py,
+        db,
+        "DELETE FROM lease_receipts WHERE lease_id IN (SELECT id FROM quota_leases WHERE child_id = :cid)",
+        &p,
+    )?;
+    sa_exec(
+        py,
+        db,
+        "DELETE FROM lease_allocations WHERE lease_id IN (SELECT id FROM quota_leases WHERE child_id = :cid)",
+        &p,
+    )?;
+    sa_exec(py, db, "DELETE FROM events WHERE child_id = :cid", &p)?;
 
-    let child_sessions = select_fn
-        .call1((auth_sess.getattr("token_hash")?,))?
-        .call_method1("where", (sa::eq(&auth_sess.getattr("child_scope_id")?, child_id)?,))?;
-    let leases = select_fn
-        .call1((q_lease.getattr("id")?,))?
-        .call_method1("where", (sa::eq(&q_lease.getattr("child_id")?, child_id)?,))?;
-    let revisions = select_fn
-        .call1((pv_cls.getattr("id")?,))?
-        .call_method1("where", (sa::eq(&pv_cls.getattr("child_id")?, child_id)?,))?;
-
-    db.call_method1(
-        "execute",
-        (delete_fn
-            .call1((&reauth,))?
-            .call_method1("where", (reauth.getattr("session_hash")?.call_method1("in_", (&child_sessions,))?,))?,),
-    )?;
-    db.call_method1(
-        "execute",
-        (delete_fn
-            .call1((&auth_sess,))?
-            .call_method1("where", (sa::eq(&auth_sess.getattr("child_scope_id")?, child_id)?,))?,),
-    )?;
-    db.call_method1(
-        "execute",
-        (delete_fn
-            .call1((&lease_rec,))?
-            .call_method1("where", (lease_rec.getattr("lease_id")?.call_method1("in_", (&leases,))?,))?,),
-    )?;
-    db.call_method1(
-        "execute",
-        (delete_fn
-            .call1((&lease_alloc,))?
-            .call_method1("where", (lease_alloc.getattr("lease_id")?.call_method1("in_", (&leases,))?,))?,),
-    )?;
-    db.call_method1(
-        "execute",
-        (delete_fn
-            .call1((&events_tbl,))?
-            .call_method1("where", (sa::eq(&events_tbl.getattr("c")?.getattr("child_id")?, child_id)?,))?,),
-    )?;
-
-    let scope_subq = select_fn
-        .call1((ev_deliv.getattr("scope")?,))?
-        .call_method1("where", (ev_deliv.getattr("device_id")?.call_method1("in_", (&py_dev_ids,))?,))?;
-    let c1 = receipt_cls.getattr("scope")?.call_method1("in_", (&scope_subq,))?;
-    let c2 = receipt_cls.getattr("result_ref")?.call_method1("in_", (&revisions,))?;
-    let c3 = sa::eq(&receipt_cls.getattr("result_ref")?, child_id)?;
-    let receipt_cond = sa::or_(&sa::or_(&c1, &c2)?, &c3)?;
-    db.call_method1(
-        "execute",
-        (delete_fn.call1((&receipt_cls,))?.call_method1("where", (receipt_cond,))?,),
-    )?;
-
-    let by_child = [
-        models.getattr("Audit")?,
-        amodels.getattr("AgentChildRequest")?,
-        amodels.getattr("AgentCommand")?,
-        models.getattr("Enrollment")?,
-        qmodels.getattr("QuotaWarning")?,
-        q_lease,
-        qmodels.getattr("QuotaLedger")?,
-        qmodels.getattr("QuotaAccount")?,
-        qmodels.getattr("ParentTask")?,
-        qmodels.getattr("ParentPause")?,
-    ];
-    for model in by_child {
-        db.call_method1(
-            "execute",
-            (delete_fn.call1((&model,))?.call_method1("where", (sa::eq(&model.getattr("child_id")?, child_id)?,))?,),
+    if !device_ids.is_empty() {
+        let dp = PyDict::new(py);
+        dp.set_item("cid", child_id)?;
+        let mut phs = Vec::with_capacity(device_ids.len());
+        for (i, d) in device_ids.iter().enumerate() {
+            let k = format!("d{i}");
+            dp.set_item(&k, d)?;
+            phs.push(format!(":{k}"));
+        }
+        let in_list = phs.join(",");
+        sa_exec(
+            py,
+            db,
+            &format!(
+                "DELETE FROM operation_receipts \
+                 WHERE scope IN (SELECT scope FROM event_deliveries WHERE device_id IN ({in_list})) \
+                    OR result_ref IN (SELECT id FROM policy_versions WHERE child_id = :cid) \
+                    OR result_ref = :cid"
+            ),
+            &dp,
+        )?;
+    } else {
+        sa_exec(
+            py,
+            db,
+            "DELETE FROM operation_receipts \
+             WHERE result_ref IN (SELECT id FROM policy_versions WHERE child_id = :cid) \
+                OR result_ref = :cid",
+            &p,
         )?;
     }
 
-    let by_dev = [
-        amodels.getattr("AgentPresence")?,
-        models.getattr("DeviceCredential")?,
-        models.getattr("DevicePolicyKey")?,
-    ];
-    for model in by_dev {
-        db.call_method1(
-            "execute",
-            (delete_fn.call1((&model,))?.call_method1("where", (model.getattr("device_id")?.call_method1("in_", (&py_dev_ids,))?,))?,),
-        )?;
-    }
-
-    let outbox_cls = models.getattr("Outbox")?;
-    let mut targets = Vec::with_capacity(1 + device_ids.len());
-    targets.push(child_id.to_string());
-    targets.extend(device_ids);
-    let py_targets = PyList::new(py, targets)?;
-    db.call_method1(
-        "execute",
-        (delete_fn.call1((&outbox_cls,))?.call_method1("where", (outbox_cls.getattr("target")?.call_method1("in_", (&py_targets,))?,))?,),
-    )?;
-
-    for model in [
-        models.getattr("Device")?,
-        pv_cls,
-        models.getattr("Policy")?,
+    for sql in [
+        "DELETE FROM audit_logs WHERE child_id = :cid",
+        "DELETE FROM agent_child_requests WHERE child_id = :cid",
+        "DELETE FROM agent_commands WHERE child_id = :cid",
+        "DELETE FROM enrollments WHERE child_id = :cid",
+        "DELETE FROM quota_warnings WHERE child_id = :cid",
+        "DELETE FROM quota_leases WHERE child_id = :cid",
+        "DELETE FROM quota_ledger WHERE child_id = :cid",
+        "DELETE FROM quota_accounts WHERE child_id = :cid",
+        "DELETE FROM parent_tasks WHERE child_id = :cid",
+        "DELETE FROM parental_pauses WHERE child_id = :cid",
     ] {
-        db.call_method1(
-            "execute",
-            (delete_fn.call1((&model,))?.call_method1("where", (sa::eq(&model.getattr("child_id")?, child_id)?,))?,),
-        )?;
+        sa_exec(py, db, sql, &p)?;
     }
-    let child_cls = models.getattr("Child")?;
-    db.call_method1(
-        "execute",
-        (delete_fn.call1((&child_cls,))?.call_method1("where", (sa::eq(&child_cls.getattr("id")?, child_id)?,))?,),
+
+    if !device_ids.is_empty() {
+        let dp = PyDict::new(py);
+        let mut phs = Vec::with_capacity(device_ids.len());
+        for (i, d) in device_ids.iter().enumerate() {
+            let k = format!("d{i}");
+            dp.set_item(&k, d)?;
+            phs.push(format!(":{k}"));
+        }
+        let in_list = phs.join(",");
+        for tbl in ["agent_presence", "device_credentials", "device_policy_keys"] {
+            sa_exec(py, db, &format!("DELETE FROM {tbl} WHERE device_id IN ({in_list})"), &dp)?;
+        }
+    }
+
+    let tp = PyDict::new(py);
+    let mut tphs = Vec::with_capacity(1 + device_ids.len());
+    tp.set_item("t0", child_id)?;
+    tphs.push(":t0".to_string());
+    for (i, d) in device_ids.iter().enumerate() {
+        let k = format!("t{}", i + 1);
+        tp.set_item(&k, d)?;
+        tphs.push(format!(":{k}"));
+    }
+    sa_exec(
+        py,
+        db,
+        &format!("DELETE FROM outbox WHERE target IN ({})", tphs.join(",")),
+        &tp,
     )?;
+
+    for sql in [
+        "DELETE FROM devices WHERE child_id = :cid",
+        "DELETE FROM policy_versions WHERE child_id = :cid",
+        "DELETE FROM policies WHERE child_id = :cid",
+        "DELETE FROM children WHERE id = :cid",
+    ] {
+        sa_exec(py, db, sql, &p)?;
+    }
     Ok(())
 }
 
@@ -1508,8 +1489,6 @@ pub fn privacy_reapply_deletions(
         }
     }
 
-    let sa = py.import("sqlalchemy")?;
-    let select_fn = sa.getattr("select")?;
     let models = py.import("server.app.models")?;
     let pmodels = py.import("server.app.privacy_models")?;
     let child_cls = models.getattr("Child")?;
@@ -1530,10 +1509,16 @@ pub fn privacy_reapply_deletions(
             let req_at: i64 = row.get_item("requested_at")?.unwrap().extract()?;
 
             if !db.call_method1("get", (&child_cls, &cid))?.is_none() {
-                let d_stmt = select_fn
-                    .call1((&dev_cls,))?
-                    .call_method1("where", (sa::eq(&dev_cls.getattr("child_id")?, &cid)?,))?;
-                let devices = db.call_method1("scalars", (d_stmt,))?.call_method0("all")?;
+                let dp = PyDict::new(py);
+                dp.set_item("cid", &cid)?;
+                let devices = sa_scalars_model(
+                    py,
+                    db,
+                    &dev_cls,
+                    "SELECT * FROM devices WHERE child_id = :cid",
+                    &dp,
+                )?
+                .call_method0("all")?;
                 privacy_purge_child(py, db, &cid, &devices)?;
                 purged += 1;
             }
@@ -1602,8 +1587,6 @@ pub fn privacy_start_deletion(
     body: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let sa = py.import("sqlalchemy")?;
-    let select_fn = sa.getattr("select")?;
     let orm = py.import("sqlalchemy.orm")?;
     let session_cls = orm.getattr("Session")?;
     let http_mod = py.import("server.app.http")?;
@@ -1656,14 +1639,16 @@ pub fn privacy_start_deletion(
                 .call1((db, &actor, &reauth_tok, "data-delete", stamp))?;
 
             let child_id: String = child.getattr("id")?.extract()?;
-            let dev_stmt = select_fn
-                .call1((&dev_cls,))?
-                .call_method1("where", (sa::eq(&dev_cls.getattr("child_id")?, &child_id)?,))?
-                .call_method1(
-                    "order_by",
-                    (dev_cls.getattr("enrolled_at")?, dev_cls.getattr("id")?),
-                )?;
-            let devices = db.call_method1("scalars", (dev_stmt,))?.call_method0("all")?;
+            let dp = PyDict::new(py);
+            dp.set_item("cid", &child_id)?;
+            let devices = sa_scalars_model(
+                py,
+                db,
+                &dev_cls,
+                "SELECT * FROM devices WHERE child_id = :cid ORDER BY enrolled_at, id",
+                &dp,
+            )?
+            .call_method0("all")?;
             let dev_list: Vec<Bound<'_, PyAny>> = devices.try_iter()?.collect::<PyResult<_>>()?;
 
             let job_id = new_uuid_v4()?;
@@ -1740,8 +1725,6 @@ pub fn privacy_start_deletion(
 
 #[pyfunction]
 pub fn privacy_list_deletions(py: Python<'_>, request: &Bound<'_, PyAny>) -> PyResult<Py<PyDict>> {
-    let sa = py.import("sqlalchemy")?;
-    let select_fn = sa.getattr("select")?;
     let session_cls = py.import("sqlalchemy.orm")?.getattr("Session")?;
     let http_mod = py.import("server.app.http")?;
     let pmodels = py.import("server.app.privacy_models")?;
@@ -1756,12 +1739,16 @@ pub fn privacy_list_deletions(py: Python<'_>, request: &Bound<'_, PyAny>) -> PyR
         kw.set_item("roles", &parent_roles)?;
         let actor = http_mod.getattr("browser")?.call((&db, request), Some(&kw))?;
         let uid = actor.getattr("user")?.getattr("id")?;
-        let stmt = select_fn
-            .call1((&job_cls,))?
-            .call_method1("where", (sa::eq(&job_cls.getattr("owner_id")?, &uid)?,))?
-            .call_method1("order_by", (job_cls.getattr("requested_at")?.call_method0("desc")?,))?
-            .call_method1("limit", (100i64,))?;
-        let jobs = db.call_method1("scalars", (stmt,))?.call_method0("all")?;
+        let jp = PyDict::new(py);
+        jp.set_item("uid", &uid)?;
+        let jobs = sa_scalars_model(
+            py,
+            &db,
+            &job_cls,
+            "SELECT * FROM deletion_jobs WHERE owner_id = :uid ORDER BY requested_at DESC LIMIT 100",
+            &jp,
+        )?
+        .call_method0("all")?;
         let items = PyList::empty(py);
         for job in jobs.try_iter()? {
             items.append(privacy_job_view(py, &db, &job?)?)?;
@@ -1781,8 +1768,6 @@ pub fn privacy_read_deletion(
     job_id: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyDict>> {
-    let sa = py.import("sqlalchemy")?;
-    let select_fn = sa.getattr("select")?;
     let session_cls = py.import("sqlalchemy.orm")?.getattr("Session")?;
     let http_mod = py.import("server.app.http")?;
     let pmodels = py.import("server.app.privacy_models")?;
@@ -1798,16 +1783,16 @@ pub fn privacy_read_deletion(
         let actor = http_mod.getattr("browser")?.call((&db, request), Some(&kw))?;
         let uid = actor.getattr("user")?.getattr("id")?;
         let jid_str = job_id.str()?.extract::<String>()?;
-        let stmt = select_fn
-            .call1((&job_cls,))?
-            .call_method1(
-                "where",
-                (
-                    sa::eq(&job_cls.getattr("id")?, &jid_str)?,
-                    sa::eq(&job_cls.getattr("owner_id")?, &uid)?,
-                ),
-            )?;
-        let job = db.call_method1("scalar", (stmt,))?;
+        let jp = PyDict::new(py);
+        jp.set_item("jid", &jid_str)?;
+        jp.set_item("uid", &uid)?;
+        let job = sa_scalar_model(
+            py,
+            &db,
+            &job_cls,
+            "SELECT * FROM deletion_jobs WHERE id = :jid AND owner_id = :uid",
+            &jp,
+        )?;
         if job.is_none() {
             return Err(missing_error(py));
         }
@@ -1891,11 +1876,7 @@ pub fn privacy_ack(
         .getattr("rate")?
         .call1((request, "deletion-ack", &peer, 60i64, 60i64))?;
     let eng = http_mod.getattr("engine")?.call1((request,))?;
-    let sa = py.import("sqlalchemy")?;
-    let select_fn = sa.getattr("select")?;
-    let func_mod = sa.getattr("func")?;
     let pmodels = py.import("server.app.privacy_models")?;
-    let dt_cls = pmodels.getattr("DeletionTarget")?;
     let job_cls = pmodels.getattr("DeletionJob")?;
 
     let mut tx = TransactionCtx::new(eng.unbind());
@@ -1925,17 +1906,15 @@ pub fn privacy_ack(
             rec.set_item("acked_at", stamp)?;
             append_journal(py, &jpath, &rec)?;
 
-            let pending_stmt = select_fn
-                .call1((func_mod.call_method0("count")?,))?
-                .call_method1("select_from", (&dt_cls,))?
-                .call_method1(
-                    "where",
-                    (
-                        sa::eq(&dt_cls.getattr("job_id")?, &t_jid)?,
-                        dt_cls.getattr("acked_at")?.call_method1("is_", (py.None(),))?,
-                    ),
-                )?;
-            let pending: i64 = db.call_method1("scalar", (pending_stmt,))?.extract()?;
+            let pp = PyDict::new(py);
+            pp.set_item("jid", &t_jid)?;
+            let pending: i64 = sa_scalar(
+                py,
+                db,
+                "SELECT COUNT(*) FROM deletion_targets WHERE job_id = :jid AND acked_at IS NULL",
+                &pp,
+            )?
+            .extract()?;
             if pending == 0 {
                 db.call_method1("get", (&job_cls, &t_jid))?
                     .setattr("completed_at", stamp)?;
@@ -1975,170 +1954,39 @@ pub fn privacy_clean_expired(
     let (oy, om, od, _, _, _) = utc_parts_from_unix_secs(cutoff - 86400);
     let old_day = crate::time_tz::format_ymd(oy, om, od);
 
-    let sa = py.import("sqlalchemy")?;
-    let delete_fn = sa.getattr("delete")?;
-    let select_fn = sa.getattr("select")?;
-    let text_fn = sa.getattr("text")?;
-    let models = py.import("server.app.models")?;
-    let amodels = py.import("server.app.agent_models")?;
-    let qmodels = py.import("server.app.quota_models")?;
-
-    let events_tbl = models.getattr("events")?;
-    let q_lease = qmodels.getattr("QuotaLease")?;
-    let lease_rec = qmodels.getattr("LeaseReceipt")?;
-    let lease_alloc = qmodels.getattr("LeaseAllocation")?;
-    let enroll = models.getattr("Enrollment")?;
-    let totp = models.getattr("Totp")?;
-    let auth_sess = models.getattr("AuthSession")?;
-    let reauth = models.getattr("Reauth")?;
-
     let mut tx = TransactionCtx::new(database.clone().unbind());
     let db_obj = tx.__enter__(py)?;
     let res = (|| -> PyResult<()> {
         let db = db_obj.bind(py);
-        db.call_method1(
-            "execute",
-            (delete_fn.call1((&events_tbl,))?.call_method1(
-                "where",
-                (sa::le(&events_tbl.getattr("c")?.getattr("ts")?, cutoff)?,),
-            )?,),
-        )?;
+        let p = PyDict::new(py);
+        p.set_item("cutoff", cutoff)?;
+        p.set_item("old_day", &old_day)?;
+        p.set_item("stamp", stamp)?;
 
-        let old_leases = select_fn
-            .call1((q_lease.getattr("id")?,))?
-            .call_method1("where", (sa::lt(&q_lease.getattr("day")?, &old_day)?,))?;
-        db.call_method1(
-            "execute",
-            (delete_fn
-                .call1((&lease_rec,))?
-                .call_method1("where", (lease_rec.getattr("lease_id")?.call_method1("in_", (&old_leases,))?,))?,),
-        )?;
-        db.call_method1(
-            "execute",
-            (delete_fn
-                .call1((&lease_alloc,))?
-                .call_method1("where", (lease_alloc.getattr("lease_id")?.call_method1("in_", (&old_leases,))?,))?,),
-        )?;
-        for model in [
-            q_lease,
-            qmodels.getattr("QuotaLedger")?,
-            qmodels.getattr("QuotaAccount")?,
-            qmodels.getattr("QuotaWarning")?,
+        for sql in [
+            "DELETE FROM events WHERE ts <= :cutoff",
+            "DELETE FROM lease_receipts WHERE lease_id IN (SELECT id FROM quota_leases WHERE day < :old_day)",
+            "DELETE FROM lease_allocations WHERE lease_id IN (SELECT id FROM quota_leases WHERE day < :old_day)",
+            "DELETE FROM quota_leases WHERE day < :old_day",
+            "DELETE FROM quota_ledger WHERE day < :old_day",
+            "DELETE FROM quota_accounts WHERE day < :old_day",
+            "DELETE FROM quota_warnings WHERE day < :old_day",
+            "DELETE FROM agent_commands WHERE created_at <= :cutoff",
+            "DELETE FROM parental_pauses WHERE ends_at <= :cutoff",
+            "DELETE FROM parent_tasks WHERE deadline <= :cutoff",
+            "DELETE FROM enrollments WHERE used_at IS NULL AND expires_at <= :stamp",
+            "DELETE FROM device_credentials WHERE refresh_expires <= :stamp",
+            "DELETE FROM rate_buckets WHERE expires_at <= :stamp",
+            "DELETE FROM totp_credentials WHERE enabled = 0 AND pending_until <= :stamp",
+            "DELETE FROM reauth_capabilities WHERE expires_at <= :stamp OR session_hash IN (SELECT token_hash FROM auth_sessions WHERE expires_at <= :stamp OR revoked_at IS NOT NULL)",
+            "DELETE FROM auth_sessions WHERE expires_at <= :stamp OR revoked_at IS NOT NULL",
+            "DELETE FROM operation_receipts WHERE expires_at <= :stamp",
+            "DELETE FROM agent_child_requests WHERE created_at <= :cutoff",
+            "DELETE FROM audit_logs WHERE timestamp <= :cutoff",
+            "DELETE FROM outbox WHERE created_at <= :cutoff",
         ] {
-            db.call_method1(
-                "execute",
-                (delete_fn
-                    .call1((&model,))?
-                    .call_method1("where", (sa::lt(&model.getattr("day")?, &old_day)?,))?,),
-            )?;
+            sa_exec(py, db, sql, &p)?;
         }
-
-        let cmd_cls = amodels.getattr("AgentCommand")?;
-        db.call_method1(
-            "execute",
-            (delete_fn
-                .call1((&cmd_cls,))?
-                .call_method1("where", (sa::le(&cmd_cls.getattr("created_at")?, cutoff)?,))?,),
-        )?;
-        let pause_cls = qmodels.getattr("ParentPause")?;
-        db.call_method1(
-            "execute",
-            (delete_fn
-                .call1((&pause_cls,))?
-                .call_method1("where", (sa::le(&pause_cls.getattr("ends_at")?, cutoff)?,))?,),
-        )?;
-        let task_cls = qmodels.getattr("ParentTask")?;
-        db.call_method1(
-            "execute",
-            (delete_fn
-                .call1((&task_cls,))?
-                .call_method1("where", (sa::le(&task_cls.getattr("deadline")?, cutoff)?,))?,),
-        )?;
-        db.call_method1(
-            "execute",
-            (delete_fn.call1((&enroll,))?.call_method1(
-                "where",
-                (
-                    enroll.getattr("used_at")?.call_method1("is_", (py.None(),))?,
-                    sa::le(&enroll.getattr("expires_at")?, stamp)?,
-                ),
-            )?,),
-        )?;
-        let dev_cred = models.getattr("DeviceCredential")?;
-        db.call_method1(
-            "execute",
-            (delete_fn
-                .call1((&dev_cred,))?
-                .call_method1("where", (sa::le(&dev_cred.getattr("refresh_expires")?, stamp)?,))?,),
-        )?;
-        let rb_cls = models.getattr("RateBucket")?;
-        db.call_method1(
-            "execute",
-            (delete_fn
-                .call1((&rb_cls,))?
-                .call_method1("where", (sa::le(&rb_cls.getattr("expires_at")?, stamp)?,))?,),
-        )?;
-        db.call_method1(
-            "execute",
-            (delete_fn.call1((&totp,))?.call_method1(
-                "where",
-                (
-                    totp.getattr("enabled")?.call_method1("is_", (false,))?,
-                    sa::le(&totp.getattr("pending_until")?, stamp)?,
-                ),
-            )?,),
-        )?;
-
-        let exp_cond = sa::or_(
-            &sa::le(&auth_sess.getattr("expires_at")?, stamp)?,
-            auth_sess.getattr("revoked_at")?.call_method1("is_not", (py.None(),))?,
-        )?;
-        let expired_sessions = select_fn
-            .call1((auth_sess.getattr("token_hash")?,))?
-            .call_method1("where", (exp_cond,))?;
-        let reauth_cond = sa::or_(
-            &sa::le(&reauth.getattr("expires_at")?, stamp)?,
-            reauth.getattr("session_hash")?.call_method1("in_", (&expired_sessions,))?,
-        )?;
-        db.call_method1(
-            "execute",
-            (delete_fn.call1((&reauth,))?.call_method1("where", (reauth_cond,))?,),
-        )?;
-        db.call_method1(
-            "execute",
-            (delete_fn
-                .call1((&auth_sess,))?
-                .call_method1("where", (auth_sess.getattr("token_hash")?.call_method1("in_", (&expired_sessions,))?,))?,),
-        )?;
-
-        let rec_cls = models.getattr("Receipt")?;
-        db.call_method1(
-            "execute",
-            (delete_fn
-                .call1((&rec_cls,))?
-                .call_method1("where", (sa::le(&rec_cls.getattr("expires_at")?, stamp)?,))?,),
-        )?;
-        let acr_cls = amodels.getattr("AgentChildRequest")?;
-        db.call_method1(
-            "execute",
-            (delete_fn
-                .call1((&acr_cls,))?
-                .call_method1("where", (sa::le(&acr_cls.getattr("created_at")?, cutoff)?,))?,),
-        )?;
-        let audit_cls = models.getattr("Audit")?;
-        db.call_method1(
-            "execute",
-            (delete_fn
-                .call1((&audit_cls,))?
-                .call_method1("where", (sa::le(&audit_cls.getattr("timestamp")?, cutoff)?,))?,),
-        )?;
-        let ob_cls = models.getattr("Outbox")?;
-        db.call_method1(
-            "execute",
-            (delete_fn
-                .call1((&ob_cls,))?
-                .call_method1("where", (sa::le(&ob_cls.getattr("created_at")?, cutoff)?,))?,),
-        )?;
         Ok(())
     })();
     let none = py.None().into_bound(py);
@@ -2156,7 +2004,7 @@ pub fn privacy_clean_expired(
 
     let conn_ctx = database.call_method0("connect")?;
     let conn = conn_ctx.call_method0("__enter__")?;
-    let ckpt = conn.call_method1("execute", (text_fn.call1(("PRAGMA wal_checkpoint(PASSIVE)",))?,));
+    let ckpt = conn.call_method1("execute", (sa_text(py, "PRAGMA wal_checkpoint(PASSIVE)")?,));
     let _ = conn_ctx.call_method1("__exit__", (&none, &none, &none));
     ckpt?;
     Ok(())

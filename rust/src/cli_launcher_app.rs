@@ -1,9 +1,37 @@
 use pyo3::exceptions::{PyEOFError, PyKeyboardInterrupt, PyOSError, PyRuntimeError, PyTimeoutError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList, PyTuple};
+use pyo3::types::{PyBytes, PyDict, PyList, PyTuple};
+use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::cli_launchers::py_print;
+use crate::json_jcs::{extract_bytes_like, parse_json_val_relaxed, JsonVal};
 use crate::security::ct_eq_bytes;
+
+fn normalize_uuid_str(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_start_matches("urn:uuid:").trim_matches(|c| c == '{' || c == '}');
+    let mut hex = String::with_capacity(32);
+    for ch in trimmed.chars() {
+        if ch == '-' {
+            continue;
+        }
+        if !ch.is_ascii_hexdigit() {
+            return None;
+        }
+        hex.push(ch.to_ascii_lowercase());
+    }
+    if hex.len() != 32 {
+        return None;
+    }
+    Some(format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    ))
+}
 
 fn extract_pins_arg(pins: Option<&Bound<'_, PyAny>>) -> PyResult<Vec<String>> {
     match pins {
@@ -264,17 +292,16 @@ pub fn cli_start_read_child_runner_profile(
         Some(v) if !v.is_none() => v.clone(),
         _ => mod_obj.getattr("ROOT")?,
     };
-    let p = r.call_method1("joinpath", (".ogk-child-runtime", "profile.json"))?;
-    if !p.call_method0("is_file")?.is_truthy()? {
-        return Ok(PyDict::new(py).unbind());
-    }
-    let kw = PyDict::new(py); kw.set_item("encoding", "utf-8")?;
-    if let Ok(raw) = p.getattr("read_text")?.call((), Some(&kw)) {
-        if let Ok(loaded) = py.import("json")?.call_method1("loads", (raw,)) {
-            if loaded.is_instance_of::<PyDict>() {
-                return Ok(loaded.cast::<PyDict>()?.clone().unbind());
-            }
-        }
+    let r_str: String = r.str()?.extract()?;
+    let parsed_opt: Option<JsonVal> = py.detach(move || {
+        let p = PathBuf::from(r_str).join(".ogk-child-runtime").join("profile.json");
+        let raw = std::fs::read(&p).ok()?;
+        let stripped = raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw);
+        parse_json_val_relaxed(stripped).ok()
+    });
+    if let Some(JsonVal::Object(map)) = parsed_opt {
+        let py_obj = JsonVal::Object(map).to_py(py)?;
+        return Ok(py_obj.cast_bound::<PyDict>(py)?.clone().unbind());
     }
     Ok(PyDict::new(py).unbind())
 }
@@ -383,10 +410,8 @@ pub fn cli_start_verify_parent_unlock(
     if cleaned_user.is_empty() || password.is_empty() {
         return Ok((false, "Hãy nhập đầy đủ tài khoản và mật khẩu phụ huynh.".to_string()));
     }
-    let uuid_cls = py.import("uuid")?.getattr("UUID")?;
-    let (cid_norm, did_norm) = match (uuid_cls.call1((child_id,)), uuid_cls.call1((device_id,))) {
-        (Ok(c), Ok(d)) => (c.str()?.extract::<String>()?, d.str()?.extract::<String>()?),
-        _ => return Ok((false, "Chưa xác định được hồ sơ và thiết bị đã ghép đôi.".to_string())),
+    let (Some(cid_norm), Some(did_norm)) = (normalize_uuid_str(child_id), normalize_uuid_str(device_id)) else {
+        return Ok((false, "Chưa xác định được hồ sơ và thiết bị đã ghép đôi.".to_string()));
     };
     let verify_cls = py.import("ssl")?.getattr("SSLCertVerificationError")?;
     let run_res = (|| -> PyResult<(bool, String)> {
@@ -502,10 +527,10 @@ pub fn cli_start_detect_lan_candidates_safe(
         if proc.getattr("returncode")?.extract::<i32>()? == 0 {
             let out: String = proc.getattr("stdout")?.extract()?;
             if let Some(last) = out.trim().lines().last() {
-                if let Ok(parsed) = py.import("json")?.call_method1("loads", (last,)) {
-                    if parsed.is_instance_of::<PyList>() {
-                        return Ok(parsed.cast::<PyList>()?.clone().unbind());
-                    }
+                let last_s = last.to_string();
+                if let Ok(JsonVal::Array(arr)) = py.detach(move || parse_json_val_relaxed(last_s.as_bytes())) {
+                    let py_obj = JsonVal::Array(arr).to_py(py)?;
+                    return Ok(py_obj.cast_bound::<PyList>(py)?.clone().unbind());
                 }
             }
         }
@@ -576,7 +601,11 @@ pub fn cli_start_prepare_parent_lan_via_subprocess(
         let msg = if !se.trim().is_empty() { se.trim().to_string() } else if !so.trim().is_empty() { so.trim().to_string() } else { "Chuẩn bị cấu hình LAN thất bại.".to_string() };
         return Err(PyRuntimeError::new_err(msg));
     }
-    Ok(py.import("json")?.call_method1("loads", (proc.getattr("stdout")?,))?.unbind())
+    let stdout_s: String = proc.getattr("stdout")?.extract()?;
+    let jv = py
+        .detach(move || parse_json_val_relaxed(stdout_s.as_bytes()))
+        .map_err(PyValueError::new_err)?;
+    jv.to_py(py)
 }
 
 #[pyfunction]
@@ -716,10 +745,10 @@ pub fn cli_start_ppc_request(
         }
         let payload = match body {
             Some(b) if !b.is_none() => {
-                let jkw = PyDict::new(py); jkw.set_item("ensure_ascii", false)?; jkw.set_item("allow_nan", false)?;
-                let txt = py.import("json")?.getattr("dumps")?.call((b,), Some(&jkw))?.call_method1("encode", ("utf-8",))?;
+                let jv = JsonVal::from_py(b)?;
+                let raw_bytes = py.detach(|| jv.to_json_bytes());
                 hdr.set_item("Content-Type", "application/json")?;
-                txt.unbind()
+                PyBytes::new(py, &raw_bytes).into_any().unbind()
             }
             _ => py.None(),
         };
@@ -745,7 +774,11 @@ pub fn cli_start_ppc_request(
         }
         let raw = resp.call_method1("read", (1024 * 1024,))?;
         let data = if raw.is_truthy()? {
-            py.import("json")?.call_method1("loads", (raw.call_method1("decode", ("utf-8",))?,))?.unbind()
+            let raw_b = extract_bytes_like(&raw)?;
+            let jv = py
+                .detach(move || parse_json_val_relaxed(&raw_b))
+                .map_err(PyValueError::new_err)?;
+            jv.to_py(py)?
         } else {
             py.None()
         };
@@ -946,8 +979,8 @@ pub fn cli_start_crp_send(py: Python<'_>, slf: &Bound<'_, PyAny>, payload: &Boun
     if proc.is_none() || !proc.call_method0("poll")?.is_none() || proc.getattr("stdin")?.is_none() {
         return Ok(false);
     }
-    let jkw = PyDict::new(py); jkw.set_item("ensure_ascii", false)?;
-    let line: String = py.import("json")?.getattr("dumps")?.call((payload,), Some(&jkw))?.extract()?;
+    let jv = JsonVal::from_py(payload)?;
+    let line = py.detach(|| jv.to_json_string());
     let lock = slf.getattr("_write_lock")?;
     lock.call_method0("__enter__")?;
     let write_res = (|| -> PyResult<()> {
@@ -968,15 +1001,15 @@ pub fn cli_start_crp_read_loop(
     proc_obj: &Bound<'_, PyAny>,
 ) -> PyResult<()> {
     let stdout = proc_obj.getattr("stdout")?;
-    let json_mod = py.import("json")?;
     if !stdout.is_none() {
         for line_r in stdout.try_iter()? {
             let raw: String = line_r?.extract::<String>()?.trim().to_string();
             if raw.is_empty() {
                 continue;
             }
-            let msg = match json_mod.call_method1("loads", (&raw,)) {
-                Ok(v) => v,
+            let raw_c = raw.clone();
+            let msg = match py.detach(move || parse_json_val_relaxed(raw_c.as_bytes())) {
+                Ok(v) => v.to_py(py)?.into_bound(py),
                 Err(_) => {
                     let d = PyDict::new(py);
                     d.set_item("event", "log")?;
@@ -1003,7 +1036,7 @@ pub fn cli_start_crp_disconnect(py: Python<'_>, mod_obj: &Bound<'_, PyAny>, slf:
     if slf.call_method0("is_running")?.is_truthy()? {
         let d = PyDict::new(py); d.set_item("cmd", "disconnect")?;
         slf.call_method1("send", (d,))?;
-        py.import("time")?.call_method1("sleep", (0.2f64,))?;
+        py.detach(|| std::thread::sleep(Duration::from_millis(200)));
         slf.call_method0("stop")?;
     } else {
         let _ = mod_obj;
@@ -1287,7 +1320,7 @@ pub fn cli_start_wait_for_server_ready(
                 return Ok(out.unbind());
             }
         }
-        time_mod.call_method1("sleep", (0.5f64,))?;
+        py.detach(|| std::thread::sleep(Duration::from_millis(500)));
     }
     Err(PyTimeoutError::new_err(format!(
         "Quá thời gian chờ server sẵn sàng tại {origin}: {last_message}"
@@ -1840,8 +1873,9 @@ pub fn cli_start_main(
     let mod_root = mod_obj.getattr("ROOT")?;
     if args.getattr("status")?.is_truthy()? {
         let st = mod_obj.call_method1("collect_system_status", (&mod_root,))?;
-        let jkw = PyDict::new(py); jkw.set_item("ensure_ascii", false)?; jkw.set_item("indent", 2)?;
-        py_print(py, py.import("json")?.getattr("dumps")?.call((st,), Some(&jkw))?.str()?.extract::<String>()?)?;
+        let jv = JsonVal::from_py(&st)?;
+        let txt = py.detach(|| jv.to_json_pretty_string(2));
+        py_print(py, txt)?;
         return Ok(0);
     }
     let demo_child = args.getattr("demo_child")?.is_truthy()?;

@@ -25,6 +25,10 @@ class DPAPI:
         return _ogk_rust.dpapi_unprotect(self.entropy, data)
 
 
+_ORIG_DPAPI_PROTECT = DPAPI.protect
+_ORIG_DPAPI_UNPROTECT = DPAPI.unprotect
+
+
 class Store:
     def __init__(self, directory: Path, protector, *, publish_removal_proof=False):
         _ogk_rust.store_init(self, directory, protector, publish_removal_proof=publish_removal_proof)

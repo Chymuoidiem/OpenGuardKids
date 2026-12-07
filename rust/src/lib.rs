@@ -8,21 +8,29 @@ pub mod async_coro;
 pub mod cli_installer;
 pub mod cli_launcher_app;
 pub mod cli_launchers;
+pub mod dns_wire;
 pub mod domain;
 pub mod json_jcs;
-pub mod sa;
 pub mod security;
 pub mod server_core;
+pub mod server_db;
 pub mod server_http_auth;
 pub mod server_migrations;
 pub mod server_quota_reports;
 pub mod server_routes;
+pub mod sqlite_native;
 pub mod time_tz;
 pub mod ui_bridge_rs;
 pub mod x509;
 
 #[pymodule]
 fn _ogk_rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<sqlite_native::NativeDbPool>()?;
+    m.add_class::<dns_wire::NativeResolver>()?;
+    m.add_class::<dns_wire::NativeDnsListeners>()?;
+    m.add_class::<agent_core::NativeDomainFilter>()?;
+    m.add_class::<agent_core::NativeStore>()?;
+    m.add_class::<agent_win32::NativeIdentity>()?;
     m.add_class::<server_core::TransactionCtx>()?;
     m.add_class::<server_http_auth::LiveHub>()?;
     m.add_class::<agent_win32::ManagedHandle>()?;

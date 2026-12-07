@@ -80,3 +80,8 @@ class DNSListeners:
     def close(self):
         _ogk_rust.dns_listeners_close(self)
 
+
+_ORIG_UDP_SERVER = UDPServer
+_ORIG_TCP_SERVER = TCPServer
+_ORIG_SAMPLE = sample
+

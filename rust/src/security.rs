@@ -4,6 +4,7 @@ use hmac_sha256::{Hash, HMAC};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyBytes};
+use std::sync::OnceLock;
 
 use crate::json_jcs::extract_bytes_like;
 
@@ -116,27 +117,54 @@ pub fn ct_eq(a: &str, b: &str) -> bool {
 #[cfg(windows)]
 mod cng_aes {
     use std::ptr;
+    use std::sync::OnceLock;
     use pyo3::exceptions::PyValueError;
     use pyo3::PyResult;
     use windows_sys::Win32::Security::Cryptography::{
-        BCryptCloseAlgorithmProvider, BCryptDecrypt, BCryptDestroyKey, BCryptEncrypt,
-        BCryptGenerateSymmetricKey, BCryptOpenAlgorithmProvider, BCryptSetProperty,
-        BCRYPT_ALG_HANDLE, BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO,
-        BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO_VERSION, BCRYPT_KEY_HANDLE,
+        BCryptDecrypt, BCryptDestroyKey, BCryptEncrypt, BCryptGenerateSymmetricKey,
+        BCryptOpenAlgorithmProvider, BCryptSetProperty, BCRYPT_ALG_HANDLE,
+        BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO, BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO_VERSION,
+        BCRYPT_KEY_HANDLE,
     };
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    struct AlgGuard(BCRYPT_ALG_HANDLE);
-    impl Drop for AlgGuard {
-        fn drop(&mut self) {
-            if !self.0.is_null() {
-                unsafe {
-                    BCryptCloseAlgorithmProvider(self.0, 0);
-                }
+    struct SharedAlg(BCRYPT_ALG_HANDLE);
+    // Process-wide read-only AES-GCM algorithm provider handle (thread-safe in Windows CNG).
+    unsafe impl Send for SharedAlg {}
+    unsafe impl Sync for SharedAlg {}
+
+    static AES_GCM_ALG: OnceLock<Result<SharedAlg, String>> = OnceLock::new();
+
+    fn get_gcm_alg() -> PyResult<BCRYPT_ALG_HANDLE> {
+        let entry = AES_GCM_ALG.get_or_init(|| {
+            let alg_name = wide("AES");
+            let mut alg: BCRYPT_ALG_HANDLE = ptr::null_mut();
+            let st = unsafe { BCryptOpenAlgorithmProvider(&mut alg, alg_name.as_ptr(), ptr::null(), 0) };
+            if st != 0 {
+                return Err(format!("BCryptOpenAlgorithmProvider failed: 0x{st:08x}"));
             }
+            let prop_name = wide("ChainingMode");
+            let prop_val = wide("ChainingModeGCM");
+            let st = unsafe {
+                BCryptSetProperty(
+                    alg,
+                    prop_name.as_ptr(),
+                    prop_val.as_ptr() as *const u8,
+                    (prop_val.len() * 2) as u32,
+                    0,
+                )
+            };
+            if st != 0 {
+                return Err(format!("BCryptSetProperty GCM failed: 0x{st:08x}"));
+            }
+            Ok(SharedAlg(alg))
+        });
+        match entry {
+            Ok(shared) => Ok(shared.0),
+            Err(msg) => Err(PyValueError::new_err(msg.clone())),
         }
     }
 
@@ -151,37 +179,15 @@ mod cng_aes {
         }
     }
 
-    fn open_gcm_key(key: &[u8]) -> PyResult<(AlgGuard, KeyGuard)> {
+    fn open_gcm_key(key: &[u8]) -> PyResult<KeyGuard> {
         if key.len() != 32 {
             return Err(PyValueError::new_err("AESGCM key must be 32 bytes"));
         }
-        let alg_name = wide("AES");
-        let mut alg: BCRYPT_ALG_HANDLE = ptr::null_mut();
-        let st = unsafe { BCryptOpenAlgorithmProvider(&mut alg, alg_name.as_ptr(), ptr::null(), 0) };
-        if st != 0 {
-            return Err(PyValueError::new_err(format!("BCryptOpenAlgorithmProvider failed: 0x{st:08x}")));
-        }
-        let alg_guard = AlgGuard(alg);
-
-        let prop_name = wide("ChainingMode");
-        let prop_val = wide("ChainingModeGCM");
-        let st = unsafe {
-            BCryptSetProperty(
-                alg_guard.0,
-                prop_name.as_ptr(),
-                prop_val.as_ptr() as *const u8,
-                (prop_val.len() * 2) as u32,
-                0,
-            )
-        };
-        if st != 0 {
-            return Err(PyValueError::new_err(format!("BCryptSetProperty GCM failed: 0x{st:08x}")));
-        }
-
+        let alg = get_gcm_alg()?;
         let mut key_handle: BCRYPT_KEY_HANDLE = ptr::null_mut();
         let st = unsafe {
             BCryptGenerateSymmetricKey(
-                alg_guard.0,
+                alg,
                 &mut key_handle,
                 ptr::null_mut(),
                 0,
@@ -193,11 +199,11 @@ mod cng_aes {
         if st != 0 {
             return Err(PyValueError::new_err(format!("BCryptGenerateSymmetricKey failed: 0x{st:08x}")));
         }
-        Ok((alg_guard, KeyGuard(key_handle)))
+        Ok(KeyGuard(key_handle))
     }
 
     pub fn encrypt_gcm(key: &[u8], nonce: &[u8], aad: &[u8], plaintext: &[u8]) -> PyResult<Vec<u8>> {
-        let (_alg, key_guard) = open_gcm_key(key)?;
+        let key_guard = open_gcm_key(key)?;
         let mut tag = [0u8; 16];
         let mut auth_info = BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO {
             cbSize: std::mem::size_of::<BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO>() as u32,
@@ -242,7 +248,7 @@ mod cng_aes {
     }
 
     pub fn decrypt_gcm(key: &[u8], aad: &[u8], payload: &[u8]) -> Result<Vec<u8>, (bool, String)> {
-        let (_alg, key_guard) = open_gcm_key(key).map_err(|e| (false, e.to_string()))?;
+        let key_guard = open_gcm_key(key).map_err(|e| (false, e.to_string()))?;
         if payload.len() < 12 + 16 {
             return Err((true, "Invalid ciphertext length".to_string()));
         }
@@ -288,23 +294,43 @@ mod cng_aes {
     }
 }
 
+static INVALID_TAG_CLS: OnceLock<Py<PyAny>> = OnceLock::new();
+static VERIFY_MISMATCH_CLS: OnceLock<Py<PyAny>> = OnceLock::new();
+
 fn invalid_tag_err(py: Python<'_>, msg: &str) -> PyErr {
-    if let Ok(mod_exc) = py.import("cryptography.exceptions") {
-        if let Ok(cls) = mod_exc.getattr("InvalidTag") {
-            if let Ok(inst) = cls.call1((msg,)) {
-                return PyErr::from_value(inst);
-            }
+    let cls = INVALID_TAG_CLS.get_or_init(|| {
+        py.import("cryptography.exceptions")
+            .and_then(|m| m.getattr("InvalidTag"))
+            .map(|c| c.unbind())
+            .unwrap_or_else(|_| py.None())
+    });
+    if !cls.is_none(py) {
+        if let Ok(inst) = cls.bind(py).call1((msg,)) {
+            return PyErr::from_value(inst);
         }
     }
     PyValueError::new_err(msg.to_string())
+}
+
+/// Pure-Rust GIL-free AES-GCM encrypt (Windows CNG).
+#[cfg(windows)]
+pub fn encrypt_aead_native(key: &[u8], aad: &[u8], value: &[u8]) -> Result<Vec<u8>, String> {
+    let mut nonce = [0u8; 12];
+    getrandom::fill(&mut nonce).map_err(|e| format!("CSPRNG failed: {e}"))?;
+    cng_aes::encrypt_gcm(key, &nonce, aad, value).map_err(|e| e.to_string())
+}
+
+/// Pure-Rust GIL-free AES-GCM decrypt (Windows CNG).
+#[cfg(windows)]
+pub fn decrypt_aead_native(key: &[u8], aad: &[u8], value: &[u8]) -> Result<Vec<u8>, (bool, String)> {
+    cng_aes::decrypt_gcm(key, aad, value)
 }
 
 pub fn encrypt_aead(py: Python<'_>, key: &[u8], aad: &[u8], value: &[u8]) -> PyResult<Vec<u8>> {
     let nonce = random_bytes(12)?;
     #[cfg(windows)]
     {
-        let _ = py;
-        return cng_aes::encrypt_gcm(key, &nonce, aad, value);
+        return py.detach(|| cng_aes::encrypt_gcm(key, &nonce, aad, value));
     }
     #[cfg(not(windows))]
     {
@@ -324,7 +350,7 @@ pub fn encrypt_aead(py: Python<'_>, key: &[u8], aad: &[u8], value: &[u8]) -> PyR
 pub fn decrypt_aead(py: Python<'_>, key: &[u8], aad: &[u8], value: &[u8]) -> PyResult<Vec<u8>> {
     #[cfg(windows)]
     {
-        return cng_aes::decrypt_gcm(key, aad, value).map_err(|(is_tag, msg)| {
+        return py.detach(|| cng_aes::decrypt_gcm(key, aad, value)).map_err(|(is_tag, msg)| {
             if is_tag {
                 invalid_tag_err(py, &msg)
             } else {
@@ -381,12 +407,16 @@ pub fn decrypt<'py>(
 
 #[pyfunction]
 pub fn password_ok(py: Python<'_>, passwords: &Bound<'_, PyAny>, encoded: &str, candidate: &str) -> PyResult<bool> {
-    let argon_exc = py.import("argon2.exceptions")?;
-    let mismatch = argon_exc.getattr("VerifyMismatchError")?;
+    let mismatch = VERIFY_MISMATCH_CLS.get_or_init(|| {
+        py.import("argon2.exceptions")
+            .and_then(|m| m.getattr("VerifyMismatchError"))
+            .map(|c| c.unbind())
+            .unwrap_or_else(|_| py.None())
+    });
     match passwords.call_method1("verify", (encoded, candidate)) {
         Ok(res) => res.extract::<bool>(),
         Err(err) => {
-            if err.is_instance(py, &mismatch) {
+            if !mismatch.is_none(py) && err.is_instance(py, mismatch.bind(py)) {
                 Ok(false)
             } else {
                 Err(err)

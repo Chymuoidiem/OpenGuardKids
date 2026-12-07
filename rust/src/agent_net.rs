@@ -1,19 +1,59 @@
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use pyo3::exceptions::{PyOSError, PyTimeoutError, PyValueError};
+use pyo3::exceptions::{PyOSError, PyPermissionError, PyTimeoutError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyBytes, PyDict, PyList, PyTuple};
 use std::net::IpAddr;
+use std::sync::{Arc, OnceLock};
 
-use crate::json_jcs::{extract_bytes_like, parse_json_bytes};
+use crate::dns_wire::{
+    build_safesearch_rewrite, is_reverse_ptr, make_formerr_short, make_response_base,
+    normalize_domain_fast_ascii, parse_packet, serialize_packet, DnsPacket, NativeDnsListeners,
+    NativeResolver, ResolverCore, CLASS_IN, FLAG_RA, RCODE_FORMERR, RCODE_NOERROR, RCODE_NOTIMP,
+    RCODE_NXDOMAIN, RCODE_REFUSED, RCODE_SERVFAIL, TIMED_TTL as WIRE_TIMED_TTL, TYPE_SRV,
+};
+use crate::json_jcs::{extract_bytes_like, parse_json_bytes, JsonVal};
 use crate::security::{ct_eq_bytes, sha256_bytes};
 use crate::server_core::normalize_domain_uts46;
 use crate::x509::extract_spki_der_bytes;
 
+static CACHED_MONOTONIC: OnceLock<Py<PyAny>> = OnceLock::new();
+static CACHED_DNS_FROM_WIRE: OnceLock<Py<PyAny>> = OnceLock::new();
+static CACHED_DNS_EXC: OnceLock<Py<PyAny>> = OnceLock::new();
+static CACHED_TRANS_CONN_CLS: OnceLock<Py<PyAny>> = OnceLock::new();
+static CACHED_TRANS_HTTP_ERR_CLS: OnceLock<Py<PyAny>> = OnceLock::new();
+static CACHED_URLSPLIT: OnceLock<Py<PyAny>> = OnceLock::new();
+
+fn cached_monotonic<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = CACHED_MONOTONIC.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let f = py.import("time")?.getattr("monotonic")?;
+    let _ = CACHED_MONOTONIC.set(f.clone().unbind());
+    Ok(f)
+}
+
+fn cached_dns_from_wire<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = CACHED_DNS_FROM_WIRE.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let f = py.import("dns.message")?.getattr("from_wire")?;
+    let _ = CACHED_DNS_FROM_WIRE.set(f.clone().unbind());
+    Ok(f)
+}
+
+fn cached_dns_exc<'py>(py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(c) = CACHED_DNS_EXC.get() {
+        return Ok(c.bind(py).clone());
+    }
+    let f = py.import("dns.exception")?.getattr("DNSException")?;
+    let _ = CACHED_DNS_EXC.set(f.clone().unbind());
+    Ok(f)
+}
+
 const TRANSPORT_API: &str = "/api/v1";
 const TRANSPORT_TIMEOUT: f64 = 4.0;
 const MAX_RESPONSE: usize = 1024 * 1024;
-const TIMED_TTL: i64 = 30;
 
 // ---------------------------------------------------------------------------
 // transport.py
@@ -352,7 +392,14 @@ pub fn trans_init(
     pins: &Bound<'_, PyAny>,
     ca_file: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<()> {
-    let urlsplit = py.import("urllib.parse")?.getattr("urlsplit")?;
+    let urlsplit = match CACHED_URLSPLIT.get() {
+        Some(f) => f.bind(py).clone(),
+        None => {
+            let f = py.import("urllib.parse")?.getattr("urlsplit")?;
+            let _ = CACHED_URLSPLIT.set(f.clone().unbind());
+            f
+        }
+    };
     let url = urlsplit.call1((origin,))?;
     let scheme: String = url.getattr("scheme")?.extract()?;
     let hostname: Option<String> = url.getattr("hostname")?.extract()?;
@@ -387,21 +434,31 @@ pub fn trans_http(
     body: Option<&Bound<'_, PyAny>>,
     token: Option<&str>,
 ) -> PyResult<Py<PyAny>> {
-    let trans_mod = py.import("agent.transport")?;
-    let conn_cls = trans_mod.getattr("_PinnedHTTPSConnection")?;
-    let http_err_cls = trans_mod.getattr("HTTPError")?;
-    let json_mod = py.import("json")?;
+    let conn_cls = match CACHED_TRANS_CONN_CLS.get() {
+        Some(c) => c.bind(py).clone(),
+        None => {
+            let c = py.import("agent.transport")?.getattr("_PinnedHTTPSConnection")?;
+            let _ = CACHED_TRANS_CONN_CLS.set(c.clone().unbind());
+            c
+        }
+    };
+    let http_err_cls = match CACHED_TRANS_HTTP_ERR_CLS.get() {
+        Some(c) => c.bind(py).clone(),
+        None => {
+            let c = py.import("agent.transport")?.getattr("HTTPError")?;
+            let _ = CACHED_TRANS_HTTP_ERR_CLS.set(c.clone().unbind());
+            c
+        }
+    };
 
     let headers = PyDict::new(py);
     headers.set_item("Accept", "application/json")?;
     let body_bytes = match body {
         Some(b) if !b.is_none() => {
-            let jkw = PyDict::new(py);
-            jkw.set_item("ensure_ascii", false)?;
-            jkw.set_item("allow_nan", false)?;
-            let s: String = json_mod.getattr("dumps")?.call((b,), Some(&jkw))?.extract()?;
+            let jval = JsonVal::from_py(b)?;
+            let raw_json = py.detach(|| jval.to_json_bytes());
             headers.set_item("Content-Type", "application/json")?;
-            Some(pyo3::types::PyBytes::new(py, s.as_bytes()).unbind())
+            Some(pyo3::types::PyBytes::new(py, &raw_json).unbind())
         }
         _ => None,
     };
@@ -528,11 +585,26 @@ pub fn dns_resolver_init(
     slf.setattr("port", port)?;
     slf.setattr("timeout", timeout)?;
     slf.setattr("capacity", capacity)?;
-    let clk = match clock {
-        Some(c) if !c.is_none() => c.clone().unbind(),
-        _ => py.import("time")?.getattr("monotonic")?.unbind(),
+    let default_mono = cached_monotonic(py)?;
+    let (clk_obj, custom_clock) = match clock {
+        Some(c) if !c.is_none() => {
+            let is_default = c.is(&default_mono);
+            (
+                c.clone().unbind(),
+                if is_default { None } else { Some(c.clone().unbind()) },
+            )
+        }
+        _ => (default_mono.clone().unbind(), None),
     };
-    slf.setattr("clock", clk)?;
+    slf.setattr("clock", clk_obj)?;
+    let native = Py::new(
+        py,
+        NativeResolver {
+            core: Arc::new(ResolverCore::new(parsed, port, timeout, capacity)),
+            custom_clock,
+        },
+    )?;
+    slf.setattr("_native_resolver", native)?;
     slf.setattr("cache", py.import("collections")?.getattr("OrderedDict")?.call0()?)?;
     slf.setattr("guard", py.import("threading")?.getattr("Lock")?.call0()?)?;
     Ok(())
@@ -544,159 +616,37 @@ pub fn dns_resolver_resolve(
     slf: &Bound<'_, PyAny>,
     request: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyAny>> {
-    let dns_msg = py.import("dns.message")?;
-    let dns_flags = py.import("dns.flags")?;
-    let dns_query = py.import("dns.query")?;
-    let dns_rcode = py.import("dns.rcode")?;
-
-    let q = request.getattr("question")?.get_item(0)?;
-    let req_edns: i64 = request.getattr("ednsflags")?.extract()?;
-    let do_flag: i64 = dns_flags.getattr("DO")?.extract()?;
-    let req_flags: i64 = request.getattr("flags")?.extract()?;
-    let rd_cd: i64 =
-        dns_flags.getattr("RD")?.extract::<i64>()? | dns_flags.getattr("CD")?.extract::<i64>()?;
-
-    let qkw = PyDict::new(py);
-    qkw.set_item("use_edns", 0i64)?;
-    qkw.set_item("payload", 1232i64)?;
-    qkw.set_item("want_dnssec", (req_edns & do_flag) != 0)?;
-    qkw.set_item("flags", req_flags & rd_cd)?;
-    let query = dns_msg.getattr("make_query")?.call(
-        (
-            q.getattr("name")?.call_method0("canonicalize")?,
-            q.getattr("rdtype")?,
-            q.getattr("rdclass")?,
-        ),
-        Some(&qkw),
-    )?;
-    let key = PyTuple::new(
-        py,
-        [
-            q.getattr("name")?,
-            q.getattr("rdtype")?,
-            q.getattr("rdclass")?,
-            query.getattr("flags")?,
-            query.getattr("ednsflags")?,
-        ],
-    )?;
-
-    let cache = slf.getattr("cache")?;
-    let guard = slf.getattr("guard")?;
-    let clk_fn = slf.getattr("clock")?;
-
-    let entry: Py<PyAny> = {
-        let g = guard.call_method0("__enter__")?;
-        let _ = g;
-        let run = (|| -> PyResult<Py<PyAny>> {
-            let e = cache.call_method1("pop", (&key, py.None()))?;
-            if !e.is_none() {
-                let now: f64 = clk_fn.call0()?.extract()?;
-                let exp: f64 = e.get_item(1)?.extract()?;
-                if now < exp {
-                    cache.set_item(&key, &e)?;
-                }
+    if let Ok(nat_any) = slf.getattr("_native_resolver") {
+        if let Ok(nat) = nat_any.cast::<NativeResolver>() {
+            let wire_obj = request.call_method0("to_wire")?;
+            let req_wire = extract_bytes_like(&wire_obj)?;
+            let pkt = parse_packet(&req_wire).map_err(PyValueError::new_err)?;
+            if pkt.questions.is_empty() {
+                return Err(PyValueError::new_err("DNS query missing question"));
             }
-            Ok(e.unbind())
-        })();
-        let none = py.None().into_bound(py);
-        let _ = guard.call_method1("__exit__", (&none, &none, &none));
-        run?
-    };
-
-    let entry_b = entry.bind(py);
-    if !entry_b.is_none() {
-        let now: f64 = clk_fn.call0()?.extract()?;
-        let inserted: f64 = entry_b.get_item(0)?.extract()?;
-        let exp: f64 = entry_b.get_item(1)?.extract()?;
-        if now < exp {
-            let response = dns_msg.call_method1("from_wire", (entry_b.get_item(2)?,))?;
-            let age = (now - inserted) as i64;
-            for sec in [
-                response.getattr("answer")?,
-                response.getattr("authority")?,
-                response.getattr("additional")?,
-            ] {
-                for rrset in sec.try_iter()? {
-                    let rs = rrset?;
-                    let cur: i64 = rs.getattr("ttl")?.extract()?;
-                    rs.setattr("ttl", (cur - age).max(0))?;
-                }
-            }
-            return Ok(response.unbind());
+            let q = &pkt.questions[0];
+            let nat_ref = nat.borrow();
+            let now_override = nat_ref.read_now(py)?;
+            let core = Arc::clone(&nat_ref.core);
+            drop(nat_ref);
+            let resp_pkt = py
+                .detach(|| {
+                    core.resolve_question(
+                        &q.qname_canon,
+                        q.qtype,
+                        q.qclass,
+                        pkt.flags,
+                        pkt.want_dnssec,
+                        now_override,
+                    )
+                })
+                .map_err(PyOSError::new_err)?;
+            let resp_wire = serialize_packet(&resp_pkt, 65535);
+            let from_wire = cached_dns_from_wire(py)?;
+            return Ok(from_wire.call1((PyBytes::new(py, &resp_wire),))?.unbind());
         }
     }
-
-    let timeout: f64 = slf.getattr("timeout")?.extract()?;
-    let now_start: f64 = clk_fn.call0()?.extract()?;
-    let deadline = now_start + timeout;
-    let addr: String = slf.getattr("address")?.extract()?;
-    let port: u16 = slf.getattr("port")?.extract()?;
-
-    let ukw = PyDict::new(py);
-    ukw.set_item("port", port)?;
-    ukw.set_item("timeout", timeout)?;
-    ukw.set_item("ignore_unexpected", true)?;
-    ukw.set_item("ignore_errors", true)?;
-    let mut response = dns_query.getattr("udp")?.call((&query, &addr), Some(&ukw))?;
-
-    let tc_flag: i64 = dns_flags.getattr("TC")?.extract()?;
-    let r_flags: i64 = response.getattr("flags")?.extract()?;
-    if (r_flags & tc_flag) != 0 {
-        let now2: f64 = clk_fn.call0()?.extract()?;
-        let tkw = PyDict::new(py);
-        tkw.set_item("port", port)?;
-        tkw.set_item("timeout", (deadline - now2).max(0.0))?;
-        response = dns_query.getattr("tcp")?.call((&query, &addr), Some(&tkw))?;
-    }
-
-    let noerror = dns_rcode.getattr("NOERROR")?;
-    let rcode = response.call_method0("rcode")?;
-    let answer = response.getattr("answer")?;
-    if rcode.eq(noerror)? && answer.is_truthy()? {
-        let mut min_ttl: i64 = 300;
-        for sec in [
-            answer,
-            response.getattr("authority")?,
-            response.getattr("additional")?,
-        ] {
-            for rrset in sec.try_iter()? {
-                let t: i64 = rrset?.getattr("ttl")?.extract()?;
-                if t < min_ttl {
-                    min_ttl = t;
-                }
-            }
-        }
-        let capacity: usize = slf.getattr("capacity")?.extract()?;
-        if min_ttl > 0 && capacity > 0 {
-            let wkw = PyDict::new(py);
-            wkw.set_item("max_size", 65535i64)?;
-            let wire = response.call_method("to_wire", (), Some(&wkw))?;
-            let g = guard.call_method0("__enter__")?;
-            let _ = g;
-            let run = (|| -> PyResult<()> {
-                let now_c: f64 = clk_fn.call0()?.extract()?;
-                let tuple = PyTuple::new(
-                    py,
-                    [
-                        now_c.into_pyobject(py)?.into_any().unbind(),
-                        (now_c + min_ttl as f64).into_pyobject(py)?.into_any().unbind(),
-                        wire.unbind(),
-                    ],
-                )?;
-                cache.set_item(&key, tuple)?;
-                while cache.len()? > capacity {
-                    let pkw = PyDict::new(py);
-                    pkw.set_item("last", false)?;
-                    cache.call_method("popitem", (), Some(&pkw))?;
-                }
-                Ok(())
-            })();
-            let none = py.None().into_bound(py);
-            let _ = guard.call_method1("__exit__", (&none, &none, &none));
-            run?;
-        }
-    }
-    Ok(response.unbind())
+    Err(PyOSError::new_err("Resolver is not initialized"))
 }
 
 #[pyfunction]
@@ -781,6 +731,183 @@ pub fn dns_proxy_rewrite(
     Ok(response.clone().unbind())
 }
 
+fn resolve_via_upstream(
+    py: Python<'_>,
+    upstream: &Bound<'_, PyAny>,
+    req: &DnsPacket,
+    raw_wire: &[u8],
+) -> PyResult<DnsPacket> {
+    if upstream.is_none() {
+        return Err(PyOSError::new_err("Upstream resolver not configured"));
+    }
+    // Pure-Rust zero-GIL fast path when upstream is a `Resolver`
+    if let Ok(nat_any) = upstream.getattr("_native_resolver") {
+        if let Ok(nat) = nat_any.cast::<NativeResolver>() {
+            let nat_ref = nat.borrow();
+            let now_override = nat_ref.read_now(py)?;
+            let core = Arc::clone(&nat_ref.core);
+            drop(nat_ref);
+            let q = &req.questions[0];
+            return py
+                .detach(|| {
+                    core.resolve_question(
+                        &q.qname_canon,
+                        q.qtype,
+                        q.qclass,
+                        req.flags,
+                        req.want_dnssec,
+                        now_override,
+                    )
+                })
+                .map_err(PyOSError::new_err);
+        }
+    }
+    // Compatibility fallback for mock Python upstream objects (e.g. DummyUp)
+    let from_wire = cached_dns_from_wire(py)?;
+    let py_req = from_wire.call1((PyBytes::new(py, raw_wire),))?;
+    let py_up = upstream.call_method1("resolve", (py_req,))?;
+    let up_wire_obj = py_up.call_method0("to_wire")?;
+    let up_wire = extract_bytes_like(&up_wire_obj)?;
+    parse_packet(&up_wire).map_err(PyValueError::new_err)
+}
+
+pub fn dns_proxy_answer_bytes(
+    py: Python<'_>,
+    slf: &Bound<'_, PyAny>,
+    raw: &[u8],
+    tcp: bool,
+) -> PyResult<Vec<u8>> {
+    let req = match parse_packet(raw) {
+        Ok(p) => p,
+        Err(_) => {
+            if raw.len() < 2 {
+                return Ok(Vec::new());
+            }
+            let qid = u16::from_be_bytes([raw[0], raw[1]]);
+            return Ok(make_formerr_short(qid));
+        }
+    };
+    if req.is_response() {
+        return Ok(Vec::new());
+    }
+
+    let mut resp = make_response_base(&req, RCODE_NOERROR);
+    if req.opcode() != 0 {
+        resp.set_rcode(RCODE_NOTIMP);
+    } else if req.questions.len() != 1 {
+        resp.set_rcode(RCODE_FORMERR);
+    } else if req.questions[0].qclass != CLASS_IN {
+        resp.set_rcode(RCODE_REFUSED);
+    } else {
+        let q = &req.questions[0];
+        let run = (|| -> PyResult<()> {
+            let domain = match normalize_domain_fast_ascii(&q.qname_canon) {
+                Ok(Some(d)) => Some(d),
+                Ok(None) => normalize_domain_uts46(py, &q.qname_canon).ok(),
+                Err(()) => None,
+            };
+            let reverse = is_reverse_ptr(q);
+            if domain.is_none() || reverse {
+                if reverse || q.qtype == TYPE_SRV {
+                    let upstream = slf.getattr("upstream")?;
+                    let up = resolve_via_upstream(py, &upstream, &req, raw)?;
+                    resp.set_rcode(up.rcode());
+                    resp.answers = up.answers;
+                    resp.authorities = up.authorities;
+                    resp.additionals = up.additionals;
+                } else {
+                    resp.set_rcode(RCODE_NXDOMAIN);
+                }
+                return Ok(());
+            }
+
+            let dom = domain.unwrap();
+            let decision = slf.getattr("decide")?.call1((&dom,))?;
+            let queried = slf.getattr("queried")?;
+            if !decision.is_none() && !queried.is_none() && queried.is_truthy()? {
+                queried.call1((&dom,))?;
+            }
+            let d_action: Option<String> = if decision.is_none() {
+                None
+            } else {
+                Some(decision.getattr("action")?.extract()?)
+            };
+
+            if d_action.as_deref() == Some("block") {
+                resp.set_rcode(RCODE_NXDOMAIN);
+                slf.getattr("blocked")?.call1((&dom, &decision))?;
+            } else if d_action.as_deref() == Some("rewrite") {
+                let target: String = decision.getattr("target")?.extract()?;
+                let upstream = slf.getattr("upstream")?;
+                if let Ok(nat_any) = upstream.getattr("_native_resolver") {
+                    if let Ok(nat) = nat_any.cast::<NativeResolver>() {
+                        let nat_ref = nat.borrow();
+                        let now_override = nat_ref.read_now(py)?;
+                        let core = Arc::clone(&nat_ref.core);
+                        drop(nat_ref);
+                        resp = py
+                            .detach(|| build_safesearch_rewrite(&req, &target, &core, now_override))
+                            .map_err(PyOSError::new_err)?;
+                    } else {
+                        let from_wire = cached_dns_from_wire(py)?;
+                        let py_req = from_wire.call1((PyBytes::new(py, raw),))?;
+                        let py_base = dns_proxy_error(py, &py_req, &0i64.into_pyobject(py)?.into_any())?;
+                        let rw = dns_proxy_rewrite(py, slf, &py_req, py_base.bind(py), &target)?;
+                        let rw_wire = extract_bytes_like(&rw.bind(py).call_method0("to_wire")?)?;
+                        resp = parse_packet(&rw_wire).map_err(PyValueError::new_err)?;
+                    }
+                } else {
+                    let from_wire = cached_dns_from_wire(py)?;
+                    let py_req = from_wire.call1((PyBytes::new(py, raw),))?;
+                    let py_base = dns_proxy_error(py, &py_req, &0i64.into_pyobject(py)?.into_any())?;
+                    let rw = dns_proxy_rewrite(py, slf, &py_req, py_base.bind(py), &target)?;
+                    let rw_wire = extract_bytes_like(&rw.bind(py).call_method0("to_wire")?)?;
+                    resp = parse_packet(&rw_wire).map_err(PyValueError::new_err)?;
+                }
+            } else {
+                let upstream = slf.getattr("upstream")?;
+                let up = resolve_via_upstream(py, &upstream, &req, raw)?;
+                resp.set_rcode(up.rcode());
+                resp.flags |= up.flags & FLAG_RA;
+                resp.answers = up.answers;
+                resp.authorities = up.authorities;
+                resp.additionals = up.additionals;
+            }
+
+            if !decision.is_none() && d_action.as_deref() != Some("block") {
+                let timed = decision.getattr("timed")?.is_truthy()?;
+                let cat: String = decision.getattr("category")?.extract()?;
+                if timed || cat == "entertainment" || cat == "games" {
+                    resp.clamp_ttls(WIRE_TIMED_TTL);
+                }
+            }
+            Ok(())
+        })();
+
+        if let Err(err) = run {
+            let is_dns_err = cached_dns_exc(py)
+                .map(|c| err.is_instance(py, &c))
+                .unwrap_or(false);
+            if err.is_instance_of::<PyOSError>(py)
+                || err.is_instance_of::<pyo3::exceptions::PyEOFError>(py)
+                || err.is_instance_of::<PyValueError>(py)
+                || is_dns_err
+            {
+                resp = make_response_base(&req, RCODE_SERVFAIL);
+            } else {
+                return Err(err);
+            }
+        }
+    }
+
+    let limit = if tcp {
+        65535usize
+    } else {
+        (req.edns_payload as usize).clamp(512, 1232)
+    };
+    Ok(serialize_packet(&resp, limit))
+}
+
 #[pyfunction]
 #[pyo3(signature = (slf, wire, *, tcp=false))]
 pub fn dns_proxy_answer<'py>(
@@ -790,145 +917,8 @@ pub fn dns_proxy_answer<'py>(
     tcp: bool,
 ) -> PyResult<Bound<'py, PyBytes>> {
     let raw = extract_bytes_like(wire)?;
-    let dns_msg = py.import("dns.message")?;
-    let dns_exc = py.import("dns.exception")?;
-    let dns_flags = py.import("dns.flags")?;
-    let dns_opcode = py.import("dns.opcode")?;
-    let dns_rcode = py.import("dns.rcode")?;
-    let dns_rdataclass = py.import("dns.rdataclass")?;
-    let dns_rdatatype = py.import("dns.rdatatype")?;
-    let dns_name = py.import("dns.name")?;
-
-    let dns_err_cls = dns_exc.getattr("DNSException")?;
-    let qr_flag: i64 = dns_flags.getattr("QR")?.extract()?;
-    let ra_flag: i64 = dns_flags.getattr("RA")?.extract()?;
-
-    let request = match dns_msg.call_method1("from_wire", (PyBytes::new(py, &raw),)) {
-        Ok(r) => r,
-        Err(err) => {
-            if err.is_instance(py, &dns_err_cls) || err.is_instance_of::<PyValueError>(py) {
-                if raw.len() < 2 {
-                    return Ok(PyBytes::new(py, b""));
-                }
-                let qid = u16::from_be_bytes([raw[0], raw[1]]) as i64;
-                let invalid = dns_msg.getattr("Message")?.call1((qid,))?;
-                invalid.setattr("flags", qr_flag)?;
-                invalid.call_method1("set_rcode", (dns_rcode.getattr("FORMERR")?,))?;
-                let w: Vec<u8> = invalid.call_method0("to_wire")?.extract()?;
-                return Ok(PyBytes::new(py, &w));
-            }
-            return Err(err);
-        }
-    };
-    let req_flags: i64 = request.getattr("flags")?.extract()?;
-    if (req_flags & qr_flag) != 0 {
-        return Ok(PyBytes::new(py, b""));
-    }
-
-    let mut resp_b = dns_proxy_error(py, &request, &dns_rcode.getattr("NOERROR")?)?.into_bound(py);
-    let opcode = request.call_method0("opcode")?;
-    let questions = request.getattr("question")?;
-    if !opcode.eq(dns_opcode.getattr("QUERY")?)? {
-        resp_b.call_method1("set_rcode", (dns_rcode.getattr("NOTIMP")?,))?;
-    } else if questions.len()? != 1 {
-        resp_b.call_method1("set_rcode", (dns_rcode.getattr("FORMERR")?,))?;
-    } else {
-        let q = questions.get_item(0)?;
-        if !q.getattr("rdclass")?.eq(dns_rdataclass.getattr("IN")?)? {
-            resp_b.call_method1("set_rcode", (dns_rcode.getattr("REFUSED")?,))?;
-        } else {
-            let mut next_resp: Option<Py<PyAny>> = None;
-            let run = (|| -> PyResult<()> {
-                let q_name = q.getattr("name")?;
-                let q_text: String = q_name.call_method0("to_text")?.extract()?;
-                let domain = normalize_domain_uts46(py, &q_text).ok();
-                let q_rdtype = q.getattr("rdtype")?;
-                let reverse = q_rdtype.eq(dns_rdatatype.getattr("PTR")?)?
-                    && (q_name
-                        .call_method1("is_subdomain", (dns_name.call_method1("from_text", ("in-addr.arpa.",))?,))?
-                        .is_truthy()?
-                        || q_name
-                            .call_method1("is_subdomain", (dns_name.call_method1("from_text", ("ip6.arpa.",))?,))?
-                            .is_truthy()?);
-                if domain.is_none() || reverse {
-                    if reverse || q_rdtype.eq(dns_rdatatype.getattr("SRV")?)? {
-                        let up = slf.getattr("upstream")?.call_method1("resolve", (&request,))?;
-                        resp_b.call_method1("set_rcode", (up.call_method0("rcode")?,))?;
-                        resp_b.setattr("answer", up.getattr("answer")?)?;
-                        resp_b.setattr("authority", up.getattr("authority")?)?;
-                        resp_b.setattr("additional", up.getattr("additional")?)?;
-                    } else {
-                        resp_b.call_method1("set_rcode", (dns_rcode.getattr("NXDOMAIN")?,))?;
-                    }
-                } else {
-                    let dom = domain.unwrap();
-                    let decision = slf.getattr("decide")?.call1((&dom,))?;
-                    let queried = slf.getattr("queried")?;
-                    if !decision.is_none() && !queried.is_none() && queried.is_truthy()? {
-                        queried.call1((&dom,))?;
-                    }
-                    let d_action: Option<String> = if decision.is_none() {
-                        None
-                    } else {
-                        Some(decision.getattr("action")?.extract()?)
-                    };
-                    let active_resp = if d_action.as_deref() == Some("block") {
-                        resp_b.call_method1("set_rcode", (dns_rcode.getattr("NXDOMAIN")?,))?;
-                        slf.getattr("blocked")?.call1((&dom, &decision))?;
-                        resp_b.clone()
-                    } else if d_action.as_deref() == Some("rewrite") {
-                        let target: String = decision.getattr("target")?.extract()?;
-                        let rw = dns_proxy_rewrite(py, slf, &request, &resp_b, &target)?;
-                        next_resp = Some(rw);
-                        next_resp.as_ref().unwrap().bind(py).clone()
-                    } else {
-                        let up = slf.getattr("upstream")?.call_method1("resolve", (&request,))?;
-                        resp_b.call_method1("set_rcode", (up.call_method0("rcode")?,))?;
-                        let cur_f: i64 = resp_b.getattr("flags")?.extract()?;
-                        let up_f: i64 = up.getattr("flags")?.extract()?;
-                        resp_b.setattr("flags", cur_f | (up_f & ra_flag))?;
-                        resp_b.setattr("answer", up.getattr("answer")?)?;
-                        resp_b.setattr("authority", up.getattr("authority")?)?;
-                        resp_b.setattr("additional", up.getattr("additional")?)?;
-                        resp_b.clone()
-                    };
-                    if !decision.is_none() && d_action.as_deref() != Some("block") {
-                        let timed = decision.getattr("timed")?.is_truthy()?;
-                        let cat: String = decision.getattr("category")?.extract()?;
-                        if timed || cat == "entertainment" || cat == "games" {
-                            dns_clamp_ttl(&active_resp, TIMED_TTL)?;
-                        }
-                    }
-                }
-                Ok(())
-            })();
-            if let Some(nr) = next_resp {
-                resp_b = nr.into_bound(py);
-            }
-            if let Err(err) = run {
-                if err.is_instance_of::<PyOSError>(py)
-                    || err.is_instance_of::<pyo3::exceptions::PyEOFError>(py)
-                    || err.is_instance_of::<PyValueError>(py)
-                    || err.is_instance(py, &dns_err_cls)
-                {
-                    resp_b = dns_proxy_error(py, &request, &dns_rcode.getattr("SERVFAIL")?)?.into_bound(py);
-                } else {
-                    return Err(err);
-                }
-            }
-        }
-    }
-    let req_payload: i64 = request.getattr("payload")?.extract()?;
-    let limit = if tcp {
-        65535
-    } else {
-        req_payload.min(1232).max(512)
-    };
-    let wkw = PyDict::new(py);
-    wkw.set_item("max_size", limit)?;
-    wkw.set_item("prefer_truncation", true)?;
-    let out_bytes: Vec<u8> = resp_b.call_method("to_wire", (), Some(&wkw))?.extract()?;
-    Ok(PyBytes::new(py, &out_bytes))
+    let out = dns_proxy_answer_bytes(py, slf, &raw, tcp)?;
+    Ok(PyBytes::new(py, &out))
 }
 
 #[pyfunction]
@@ -1038,9 +1028,43 @@ pub fn dns_listeners_init(
     let dns_mod = py.import("agent.dns_proxy")?;
     let udp_srv_cls = dns_mod.getattr("UDPServer")?;
     let tcp_srv_cls = dns_mod.getattr("TCPServer")?;
+    let sample_fn = dns_mod.getattr("sample")?;
+
+    // Pure-Rust UDP/TCP listener fast path whenever UDPServer/TCPServer/sample are not monkeypatched
+    let use_native = dns_mod
+        .getattr("_ORIG_UDP_SERVER")
+        .ok()
+        .is_some_and(|o| udp_srv_cls.is(&o))
+        && dns_mod
+            .getattr("_ORIG_TCP_SERVER")
+            .ok()
+            .is_some_and(|o| tcp_srv_cls.is(&o))
+        && dns_mod
+            .getattr("_ORIG_SAMPLE")
+            .ok()
+            .is_some_and(|o| sample_fn.is(&o));
+
+    if use_native {
+        let proxy_owned = proxy.clone().unbind();
+        let native = py
+            .detach(move || NativeDnsListeners::bind_and_start(port, proxy_owned))
+            .map_err(|(code, msg)| {
+                if matches!(code, Some(10013 | 13)) {
+                    PyPermissionError::new_err(msg)
+                } else {
+                    PyOSError::new_err(msg)
+                }
+            })?;
+        let selected_port = native.port;
+        slf.setattr("port", selected_port)?;
+        slf.setattr("servers", PyList::empty(py))?;
+        slf.setattr("threads", PyList::empty(py))?;
+        slf.setattr("_native_listeners", Py::new(py, native)?)?;
+        return Ok(());
+    }
+
     let udp_h_cls = dns_mod.getattr("UDPHandler")?;
     let tcp_h_cls = dns_mod.getattr("TCPHandler")?;
-    let sample_fn = dns_mod.getattr("sample")?;
     let errno_mod = py.import("errno")?;
     let eacces: i32 = errno_mod.getattr("EACCES")?.extract()?;
     let eaddrinuse: i32 = errno_mod.getattr("EADDRINUSE")?.extract()?;
@@ -1049,6 +1073,7 @@ pub fn dns_listeners_init(
     let threads = PyList::empty(py);
     slf.setattr("servers", &servers)?;
     slf.setattr("threads", &threads)?;
+    slf.setattr("_native_listeners", py.None())?;
 
     let candidates: Vec<u16> = if port != 0 {
         vec![port]
@@ -1111,7 +1136,17 @@ pub fn dns_listeners_init(
 }
 
 #[pyfunction]
-pub fn dns_listeners_close(slf: &Bound<'_, PyAny>) -> PyResult<()> {
+pub fn dns_listeners_close(py: Python<'_>, slf: &Bound<'_, PyAny>) -> PyResult<()> {
+    if let Ok(nat_any) = slf.getattr("_native_listeners") {
+        if let Ok(nat) = nat_any.cast::<NativeDnsListeners>() {
+            let nat_py = nat.clone().unbind();
+            py.detach(|| {
+                let nat_ref = nat_py.get();
+                nat_ref.shutdown_sync();
+            });
+            return Ok(());
+        }
+    }
     let servers: Vec<Bound<'_, PyAny>> = slf.getattr("servers")?.try_iter()?.collect::<PyResult<_>>()?;
     let threads: Vec<Bound<'_, PyAny>> = slf.getattr("threads")?.try_iter()?.collect::<PyResult<_>>()?;
     for (srv, thr) in servers.iter().zip(threads.iter()) {
