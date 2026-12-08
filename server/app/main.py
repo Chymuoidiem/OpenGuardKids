@@ -1,13 +1,15 @@
 from contextlib import asynccontextmanager
 import asyncio
+import json
 import logging
 from pathlib import Path
 import time
 
 from starlette.concurrency import run_in_threadpool
 
-from fastapi import APIRouter, Depends, FastAPI, Request
+from fastapi import APIRouter, Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException
@@ -15,12 +17,14 @@ from starlette.exceptions import HTTPException
 from . import agent_control, auth, devices, privacy, reports, resources, quota
 from .config import Settings
 from .db import make_engine
+from .festive_sync import FestiveAudioCoordinator, resolve_safe_theme_file
 from .http import API, ApiError, ApiMiddleware, browser, engine, error_response, rate
 from .live import LiveHub
 from .security import passwords, token
 
 
 DASHBOARD = Path(__file__).resolve().parents[2] / "dashboard"
+AUDIO_THEMES = Path(__file__).resolve().parents[2] / "audio" / "themes"
 DASHBOARD_CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; "
                  "img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; "
                  "frame-ancestors 'none'")
@@ -67,6 +71,7 @@ def create_app(config: Settings | None = None, *, clock=time.time):
         finally:
             stop.set()
             _app.state.live.close()
+            _app.state.festive.close()
             await cleanup
             database.dispose()
 
@@ -77,6 +82,7 @@ def create_app(config: Settings | None = None, *, clock=time.time):
     app.state.engine = database
     app.state.clock = clock
     app.state.live = LiveHub()
+    app.state.festive = FestiveAudioCoordinator(themes_dir=AUDIO_THEMES)
     app.state.shutdown = None
     app.state.dummy_password_hash = passwords.hash(token())
     app.add_middleware(ApiMiddleware)
@@ -129,11 +135,98 @@ def create_app(config: Settings | None = None, *, clock=time.time):
                                      "Content-Security-Policy": DASHBOARD_CSP})
     @app.get("/dashboard.js", include_in_schema=False)
     def dashboard_script():
-        from pathlib import Path
-        from fastapi.responses import FileResponse
-
         return FileResponse(DASHBOARD / "dashboard.js", media_type="text/javascript",
-                            headers={"X-Content-Type-Options": "nosniff"})
+                            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+
+    async def _festive_json_body(request: Request) -> dict:
+        try:
+            body = await request.json()
+        except Exception:
+            return {}
+        return body if isinstance(body, dict) else {}
+
+    @app.get("/festive-audio/playlist", include_in_schema=False)
+    def festive_playlist(request: Request):
+        return JSONResponse(
+            request.app.state.festive.list_playlists(),
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
+
+    @app.get("/festive-audio/themes/{theme}/{filename}", include_in_schema=False)
+    def festive_audio_file(theme: str, filename: str):
+        resolved = resolve_safe_theme_file(AUDIO_THEMES, theme, filename)
+        if resolved is None:
+            return Response(status_code=404)
+        file_path, mime = resolved
+        return FileResponse(
+            file_path,
+            media_type=mime,
+            headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"},
+        )
+
+    @app.post("/festive-audio/lease", include_in_schema=False)
+    async def festive_lease(request: Request):
+        body = await _festive_json_body(request)
+        client_host = request.client.host if request.client else None
+        return JSONResponse(
+            request.app.state.festive.handle_lease(body, client_host=client_host),
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
+
+    @app.post("/festive-audio/release", include_in_schema=False)
+    async def festive_release(request: Request):
+        body = await _festive_json_body(request)
+        client_host = request.client.host if request.client else None
+        return JSONResponse(
+            request.app.state.festive.handle_release(body, client_host=client_host),
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
+
+    @app.post("/festive-audio/watch", include_in_schema=False)
+    async def festive_watch(request: Request):
+        body = await _festive_json_body(request)
+        since_ver = int(body.get("since_ver") or 0)
+        timeout = min(max(float(body.get("timeout_sec") or 12.0), 0.1), 30.0)
+        kind = str(body.get("kind") or "desktop")
+        client_id = str(body.get("client_id") or "")
+        client_host = request.client.host if request.client else None
+        festive = request.app.state.festive
+        await festive.wait_for_update_async(
+            since_ver,
+            timeout=timeout,
+            shutdown_ev=request.app.state.shutdown,
+        )
+        return JSONResponse(
+            festive.snapshot_for_client(kind=kind, client_id=client_id, client_host=client_host),
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
+
+    @app.get("/festive-audio/stream", include_in_schema=False)
+    async def festive_stream(request: Request, client_id: str = "", kind: str = "web"):
+        client_host = request.client.host if request.client else None
+        festive = request.app.state.festive
+        shutdown_ev = request.app.state.shutdown
+
+        async def event_gen():
+            last_ver = -1
+            while not await request.is_disconnected():
+                if shutdown_ev is not None and shutdown_ev.is_set():
+                    break
+                snap = festive.snapshot_for_client(kind=kind, client_id=client_id, client_host=client_host)
+                ver = int(snap.get("state_ver") or 0)
+                if ver != last_ver:
+                    last_ver = ver
+                    yield f"event: festive\ndata: {json.dumps(snap)}\n\n"
+                cont = await festive.wait_for_update_async(last_ver, timeout=15.0, shutdown_ev=shutdown_ev)
+                if not cont or festive._closed:
+                    break
+                await asyncio.sleep(0)
+
+        return StreamingResponse(
+            event_gen(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
 
     @app.get("/privacy", include_in_schema=False)
     @app.get("/privacy/child", include_in_schema=False)

@@ -227,3 +227,9 @@ Ngày 22/11/2026. Dashboard có ba mức kiểm soát khi tạo hoặc chỉnh h
 - Chrome qua Playwright với FastAPI và SQLite thử nghiệm đã chạy luồng tạo Chặt chẽ, tắt lọc và tải lại, đổi sang Cân bằng, đọc trạng thái tổng quan, mở báo cáo ở hai vai trò và kiểm tra CSV chỉ hiện phía phụ huynh. Không có cuộn ngang báo cáo ở 320, 390 hoặc 1440 px đã kiểm tra.
 - Đã kiểm tra báo cáo khi chưa có số liệu và khi có dữ liệu giả. Biểu đồ ngày/tuần, danh sách ứng dụng, tỷ lệ truy vấn theo danh mục và lượt chặn gần đây hiển thị ở hai vai trò.
 - Áp dụng các trường chính sách mới cần Windows Agent từ cùng bản mã. Kiểm tra thực thi DNS và tiến trình trên Windows guest còn chờ.
+
+## Giao diện Desktop pywebview & Chủ đề Lễ hội (2026-12-08)
+
+- Hoàn tất thay thế Trung tâm điều khiển Tkinter bằng shell `pywebview` (`Edge WebView2`) với `ui/` (`index.html`, `tokens.css`, `styles.css`, `components.js`, `festive.js`, `app.js`), đồng bộ thanh tiêu đề Windows DWM (`ctypes`), gộp log 55 ms và đầy đủ 23 hàm cầu nối `OpenGuardBridgeAPI`.
+- Cập nhật Web Dashboard (`dashboard/index.html`, `dashboard/dashboard.js`) hỗ trợ 4 bảng màu (Sáng/Tối × Mặc định/Giáng sinh), tuyết rơi canvas tự nghỉ khi ẩn trang hoặc giảm chuyển động, 14 biểu tượng Giáng sinh nội bộ, CSP nghiêm ngặt không phát sinh HTML sink, và đồng bộ âm thanh đa nguồn `FestiveAudioCoordinator` (`/festive-audio/*`).
+- Bộ kiểm thử tự động `pytest` toàn dự án đạt **232/232 ca PASS** (gồm **7 ca** mới trong `tests/test_festive_ui_bridge.py`). Hiển thị thực tế trên cửa sổ Windows Edge WebView2 chưa chạy tương tác trong phiên headless này.

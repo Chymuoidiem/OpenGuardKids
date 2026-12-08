@@ -1153,6 +1153,14 @@ def export_child_bundle(
     copied_files += 1
     copied_files += _copy_filtered_tree(source_root / "server" / "app", dest / "server" / "app", ())
 
+    ui_src = source_root / "ui"
+    if ui_src.is_dir():
+        copied_files += _copy_filtered_tree(
+            ui_src,
+            dest / "ui",
+            ("index.html", "tokens.css", "styles.css", "components.js", "festive.js", "app.js"),
+        )
+
     (dest / "scripts").mkdir(parents=True, exist_ok=True)
     for script_name in BUNDLE_SCRIPTS:
         shutil.copy2(source_root / "scripts" / script_name, dest / "scripts" / script_name)

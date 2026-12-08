@@ -487,3 +487,13 @@ Hồi quy toàn bộ trên bản sao Windows x64 đã đối chiếu hash với 
 Ô Tổng quan dùng tông xanh ngọc theo nhận diện phụ huynh. Nhãn chưa có thiết bị dùng màu trung tính và nhãn phiên bản có viền nhẹ. Kiểm tra với Chrome và dữ liệu giả ở giao diện sáng/tối, rộng 1240 và 390 px. Độ tương phản nhỏ nhất của phần chữ được đo là 5,78:1 và 6,82:1 tương ứng.
 
 Tinh chỉnh ô Tổng quan sang nền trắng xám ở chế độ sáng và xám than ở chế độ tối. Kiểm tra Chrome với ba thẻ số liệu bên dưới và khung nhìn 390 px. Độ tương phản chữ tối thiểu là 5,98:1 ở chế độ sáng và 6,33:1 ở chế độ tối.
+
+## Giao diện Desktop pywebview, Web Dashboard mới & hiệu ứng Giáng sinh đồng bộ (2026-12-08)
+
+Tích hợp hoàn chỉnh gói `OpenGuardKids-UI-Package` bằng kiến trúc thuần Python (không Rust, không Node bundler):
+
+- **Tài nguyên giao diện & âm thanh**: bổ sung `ui/` (`index.html`, `tokens.css`, `styles.css`, `components.js`, `festive.js`, `app.js` — đã gỡ liên kết Google Fonts ngoài mạng để bảo đảm chạy ngoại tuyến và tuân thủ NT5), cập nhật `dashboard/` (`index.html`, `dashboard.js`), `audio/themes/christmas/christmas-{1,2,3}.mp3`, `audio/themes/classic/README.txt`, và `svg/`.
+- **Desktop Control Center (`pywebview`)**: thêm [`server/app/desktop_shell.py`](../server/app/desktop_shell.py), [`server/app/desktop_bridge.py`](../server/app/desktop_bridge.py) và cập nhật [`start_openguardkids.py`](../start_openguardkids.py) cùng [`install_child_agent.py`](../install_child_agent.py), [`pyproject.toml`](../pyproject.toml) / `uv.lock` (`pywebview==6.2.1` trên Windows). Hỗ trợ đủ 4 bảng màu (Sáng/Tối × Mặc định/Giáng sinh), đồng bộ DWM caption Windows qua `ctypes`, 23 phương thức `BridgeAPI`, modal xác thực phụ huynh khi mở khóa hoặc nhấn `[X]` lúc khóa trẻ, và xuất `ui/` trong gói Máy Con.
+- **Đồng bộ Giáng sinh & Âm thanh (`/festive-audio/*`)**: thêm [`server/app/festive_sync.py`](../server/app/festive_sync.py) và gắn 6 route `/festive-audio/{playlist,themes/{theme}/{filename},lease,release,watch,stream}` vào [`server/app/main.py`](../server/app/main.py). Bảo vệ chống path traversal, đồng bộ `season_seq` hai chiều Web ↔ Desktop, và cơ chế ưu tiên một loa trên cùng máy.
+- **Kiểm thử & kết quả thực tế**: bổ sung [`tests/test_festive_ui_bridge.py`](../tests/test_festive_ui_bridge.py) (7 ca PASS); toàn bộ bộ kiểm thử `.\.venv\Scripts\python.exe -m pytest -q` đạt **232 ca PASS** (`232 passed in 421.92s`), 0 lỗi, 0 bỏ qua.
+- **Hạn chế đã biết**: tương tác chuột/WebView2 thực tế trên cửa sổ Windows Edge WebView2 (`launch_desktop_window` dùng mock trong unit test) và đồng bộ giữa hai máy vật lý trên mạng LAN vẫn chờ kiểm thử thủ công có màn hình hiển thị. Bước tiếp theo: chạy kiểm thử trực quan `run_app.bat` và `Chay_May_Con.bat` trên cặp máy lab.
