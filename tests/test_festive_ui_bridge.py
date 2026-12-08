@@ -525,3 +525,91 @@ def test_launch_gui_uses_pywebview_edgechromium_and_storage_path(tmp_path, monke
     assert captured["start_kwargs"]["private_mode"] is False
     assert captured["start_kwargs"]["storage_path"] == str((tmp_path / ".ogk-webview-cache").resolve())
     assert len(fake_win.events.closing) == 1
+
+
+def test_all_js_bridge_methods_and_festive_sync_over_pinned_tls(app, tmp_path, monkeypatch):
+    import socket
+    import ssl
+    from threading import Thread
+    import trustme
+    import uvicorn
+    import start_openguardkids as launcher
+    from agent.transport import spki_pin
+    from server.app.serve import tls_config
+
+    fake_root = tmp_path / "ws"
+    fake_root.mkdir()
+    monkeypatch.setattr(launcher, "ROOT", fake_root)
+    monkeypatch.setattr(launcher, "detect_lan_candidates_safe", lambda _r: [])
+    monkeypatch.setattr(launcher, "collect_system_status", lambda _r: {})
+
+    api = OpenGuardBridgeAPI(launcher, initial_mode="localhost", auto_open_browser=False)
+    try:
+        # 1. Every api.<method> invoked by ui/app.js or ui/festive.js must exist and be callable.
+        referenced: set[str] = set()
+        for rel in ("ui/app.js", "ui/festive.js"):
+            src = (ROOT / rel).read_text(encoding="utf-8")
+            for name in re.findall(r"\bapi\.([A-Za-z_][A-Za-z0-9_]*)\b", src):
+                if name != "apply":
+                    referenced.add(name)
+        assert "watch_festive_audio" in referenced and "sync_festive_audio" in referenced
+        for method_name in sorted(referenced):
+            assert callable(getattr(api, method_name, None)), f"Missing BridgeAPI method: {method_name}"
+
+        # 2. Offline watch + sync (closing unused port) returns standalone payload cleanly without AttributeError.
+        with socket.socket() as unused:
+            unused.bind(("127.0.0.1", 0))
+            dead_port = unused.getsockname()[1]
+        api.update_settings({"origin": f"https://localhost:{dead_port}", "port": dead_port})
+        offline_watch = api.watch_festive_audio(0, 1.0)
+        assert offline_watch["ok"] is True and offline_watch["standalone"] is True
+        offline_sync = api.sync_festive_audio({"action": "sync", "want_play": False})
+        assert offline_sync["ok"] is True and offline_sync["standalone"] is True
+
+        # 3. Real HTTPS + SPKI pinning against local FastAPI server.
+        ca = trustme.CA()
+        leaf = ca.issue_cert("localhost", "127.0.0.1")
+        ca_pem = tmp_path / "ca.pem"
+        cert_pem = tmp_path / "cert.pem"
+        key_pem = tmp_path / "key.pem"
+        ca.cert_pem.write_to_path(ca_pem)
+        leaf.cert_chain_pems[0].write_to_path(cert_pem)
+        leaf.private_key_pem.write_to_path(key_pem)
+        pin = spki_pin(ssl.PEM_cert_to_DER_cert(cert_pem.read_text(encoding="utf-8")))
+
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            _, port = listener.getsockname()
+            server = uvicorn.Server(tls_config(app, "127.0.0.1", port, cert_pem, key_pem))
+            worker = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+            worker.start()
+            try:
+                deadline = time.monotonic() + 8
+                while not server.started and worker.is_alive() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                assert server.started
+
+                with api._lock:
+                    api._state["server_proc"] = SimpleNamespace(poll=lambda: None)
+                    api._state["server_origin"] = f"https://localhost:{port}"
+                    api._state["server_pins"] = [pin]
+                    api._state["server_ca"] = ca_pem
+                    api._state["_festive_last_fail"] = 0.0
+                    api._apply_resolved_trust_locked()
+
+                synced = api.sync_festive_audio({"action": "set_season", "season": "christmas", "want_play": True})
+                assert synced["ok"] is True and synced["server_online"] is True
+                assert synced["season"] == "christmas"
+
+                watched = api.watch_festive_audio(0, 1.0)
+                assert watched["ok"] is True and watched["server_online"] is True
+                assert watched["season"] == "christmas"
+            finally:
+                server.should_exit = True
+                worker.join(timeout=8)
+                assert not worker.is_alive()
+    finally:
+        with api._lock:
+            api._state["server_proc"] = None
+        api.stop_services()
+        api.close_push()

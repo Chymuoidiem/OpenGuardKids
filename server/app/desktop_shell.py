@@ -362,7 +362,7 @@ class BaseBridgeAPI:
         return bridge_sync_festive_audio(self, origin, pins, ca_pem, payload)
 
     def watch_festive_audio(self, since_ver: int = 0, timeout_sec: float = 12.0) -> dict[str, Any]:
-        origin, pins, ca_pem = self._resolve_festive_audio()
+        origin, pins, ca_pem = self._resolve_festive_connection()
         return bridge_watch_festive_audio(self, origin, pins, ca_pem, since_ver, timeout_sec)
 
     def select_mode(self, mode: str, seq: int = 0) -> dict[str, Any]:

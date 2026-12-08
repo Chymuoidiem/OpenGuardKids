@@ -648,9 +648,9 @@ class FestiveAudioCoordinator:
 
 def _spki_pin_sha256_b64(cert_der: bytes) -> str:
     try:
-        from agent.transport import spki_pin_from_cert_bytes
+        from agent.transport import spki_pin
 
-        return spki_pin_from_cert_bytes(cert_der)
+        return spki_pin(cert_der)
     except Exception:
         return base64.b64encode(hashlib.sha256(cert_der).digest()).decode("ascii")
 
@@ -676,9 +676,10 @@ def _post_local_festive_https(
         if ca_path.is_file():
             ctx.load_verify_locations(cafile=str(ca_path))
 
-    raw_sock = socket.create_connection((dial_host, port), timeout=timeout)
+    raw_sock = socket.create_connection((dial_host, port), timeout=min(0.45, timeout))
     try:
         tls_sock = ctx.wrap_socket(raw_sock, server_hostname=host)
+        tls_sock.settimeout(timeout)
     except Exception:
         raw_sock.close()
         raise
