@@ -6,9 +6,9 @@ Cập nhật 2026-11-14 (Task 6). Quy tắc: chỉ ghi PASS cho bài đã chạy
 
 ```powershell
 uv sync --locked --no-install-project
-uv run --locked --no-install-project python -m pytest -q                         # toàn bộ
-uv run --locked --no-install-project python -m pytest -q tests/test_task6.py      # một nhóm
-uv run --locked --no-install-project python -m pytest -q --junitxml=docs/evidence/<tên>.xml
+uv run --locked --no-sync python -m pytest -q                         # toàn bộ
+uv run --locked --no-sync python -m pytest -q tests/test_task6.py      # một nhóm
+uv run --locked --no-sync python -m pytest -q -o junit_family=legacy --junitxml="$env:TEMP\ogk-results.xml"
 ```
 
 Suite chạy trên Windows (dùng DPAPI, named pipe, API đồng hồ Windows của chính tiến trình test) và cần quyền mở socket loopback. Bài `test_fractional_counter_one_hour...` mô phỏng một giờ, mất khoảng 3 phút.

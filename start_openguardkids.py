@@ -13,6 +13,7 @@ from datetime import datetime
 import hmac
 from http.cookies import SimpleCookie
 import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -266,6 +267,31 @@ def collect_system_status(root: Path = ROOT) -> dict:
         "child_service_state": agent_status["service_state"],
         "child_install_exists": agent_status["install_exists"],
     }
+
+
+def tailscale_ipv4() -> str:
+    """Read only the local Tailscale status. Never connect or change VPN settings."""
+    exe = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tailscale" / "tailscale.exe"
+    try:
+        result = subprocess.run(
+            [str(exe), "status", "--json", "--peers=false"], capture_output=True,
+            timeout=5, creationflags=child_inst.nowin_creationflags(), check=True,
+        )
+        status = json.loads(result.stdout)
+    except FileNotFoundError as exc:
+        raise ValueError("Chưa tìm thấy Tailscale. Cài từ https://tailscale.com/download/windows "
+                         "hoặc nhập IP Tailscale của Máy Mẹ vào ô địa chỉ.") from exc
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise ValueError("Không đọc được Tailscale. Mở Tailscale và kiểm tra kết nối.") from exc
+    if isinstance(status, dict) and status.get("BackendState") == "Running":
+        for raw in status.get("TailscaleIPs") or ():
+            try:
+                ip = ipaddress.IPv4Address(str(raw))
+            except ValueError:
+                continue
+            if ip in ipaddress.ip_network("100.64.0.0/10"):
+                return str(ip)
+    raise ValueError("Chưa có IPv4 Tailscale. Hãy đăng nhập, bật kết nối rồi thử lại.")
 
 
 def detect_lan_candidates_safe(root: Path = ROOT) -> list[dict[str, str]]:
@@ -590,6 +616,7 @@ def launch_server_process(
     *,
     mode: str,
     public_host: str = "localhost",
+    listen_host: str | None = None,
     port: int = 8443,
     root: Path = ROOT,
     stream_output: bool = False,
@@ -607,8 +634,8 @@ def launch_server_process(
         "-NoBrowser",
     ]
     if mode == "lan":
-        host_clean = public_host.strip("[]")
-        listen_host = "::" if ":" in host_clean else "0.0.0.0"
+        if not listen_host:
+            raise ValueError("Thiếu địa chỉ lắng nghe của Máy Mẹ.")
         ps_args.extend([
             "-ListenHost", listen_host,
             "-PublicHost", public_host,
@@ -700,6 +727,7 @@ def execute_mode_pipeline(
     open_browser: bool = True,
     root: Path = ROOT,
     stream_output: bool = False,
+    on_process=None,
     log_fn=None,
 ) -> dict:
     """Thực thi luồng 3 bước thống nhất: (1) Chế độ -> (2) Chuẩn bị & Khởi chạy -> (3) Mở Web."""
@@ -712,6 +740,8 @@ def execute_mode_pipeline(
         origin = f"https://localhost:{int(port)}"
         emit("[Bước 2] Đang khởi chạy Server cục bộ (127.0.0.1)...")
         proc = launch_server_process(mode="local", port=port, root=root, stream_output=stream_output)
+        if on_process:
+            on_process(proc)
         ready = wait_for_server_ready(
             origin,
             cert_path=_prefer_root_or_data(root, "lab-cert.pem"),
@@ -737,10 +767,13 @@ def execute_mode_pipeline(
         proc = launch_server_process(
             mode="lan",
             public_host=info["public_host"],
+            listen_host=info["listen_host"],
             port=info["port"],
             root=root,
             stream_output=stream_output,
         )
+        if on_process:
+            on_process(proc)
         ready = wait_for_server_ready(
             info["origin"],
             cert_path=Path(info["cert_path"]),
@@ -814,7 +847,7 @@ def export_child_zip_package(
 
 GUI_MODE_OPTIONS = (
     ("localhost", "Chạy đơn máy (Localhost)", "Chạy nhanh Server & mở Web Dashboard ngay trên máy này."),
-    ("lan-parent", "Máy Mẹ — LAN / VM", "Bật Server LAN, xuất gói .zip cho Máy Con rồi mở Web."),
+    ("lan-parent", "Máy Mẹ — LAN / VM", "Bật Server, xuất thư mục cài Máy Con rồi mở Web."),
     ("lan-child", "Máy Con — Windows Service", "Cài đặt dịch vụ và ghép đôi trong khay hệ thống."),
 )
 
@@ -1140,7 +1173,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
 
     CARD_META = {
         "localhost": ("💻", "Đơn máy (Localhost)", "Chạy nhanh Server & mở Web ngay trên máy này."),
-        "lan-parent": ("📡", "Máy Mẹ (LAN / VM)", "Bật Server LAN, tạo gói .zip cho Máy Con & mở Web."),
+        "lan-parent": ("📡", "Máy Mẹ (LAN / VM)", "Chọn IP LAN hoặc Tailscale và tạo thư mục cài Máy Con."),
         "lan-child": ("🛡️", "Máy Con (mô phỏng)" if demo_child else "Máy Con (Windows Service)",
                       "Thử bộ đếm với hồ sơ thử nghiệm." if demo_child else "Cài dịch vụ và ghép đôi trong khay hệ thống."),
     }
@@ -1236,7 +1269,20 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         row=0, column=0, sticky="w", pady=(0, 10),
     )
     host_combo = ttk.Combobox(lan_parent_panel, textvariable=lan_host_var, style="OGK.TCombobox", font=("Segoe UI", 10))
-    host_combo.grid(row=0, column=1, sticky="ew", padx=(10, 0), pady=(0, 10))
+    host_combo.grid(row=0, column=1, sticky="ew", padx=(10, 8), pady=(0, 10))
+
+    def select_tailscale():
+        try:
+            address = tailscale_ipv4()
+        except ValueError as exc:
+            messagebox.showerror("Tailscale", str(exc), parent=root)
+            return
+        lan_host_var.set(address)
+        sync_mode_panels()
+        log(f"Đã chọn Tailscale. Máy chủ sẽ chỉ lắng nghe trên {address}.")
+
+    btn_tailscale = StyledButton(lan_parent_panel, text="Dùng IP Tailscale", variant="compact", command=select_tailscale)
+    btn_tailscale.grid(row=0, column=2, sticky="e", pady=(0, 10))
 
     lan_btn_row = tk.Frame(lan_parent_panel, bg=SURFACE)
     lan_btn_row.grid(row=1, column=0, columnspan=2, sticky="w")
@@ -1852,6 +1898,8 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         state["server_running"] = running
         starting = state["starting"]
         child_running = child_runner.is_running()
+        host_combo.configure(state="disabled" if running or starting else "normal")
+        btn_tailscale.configure(state="disabled" if running or starting else "normal")
 
         if running != state.get("last_srv_btn_running"):
             state["last_srv_btn_running"] = running
@@ -2027,6 +2075,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                     open_browser=open_browser_var.get(),
                     root=ROOT,
                     stream_output=True,
+                    on_process=lambda proc: Thread(target=_stream_proc_output, args=(proc,), daemon=True).start(),
                     log_fn=lambda m: _schedule_ui(lambda msg=m: log(msg)),
                 )
             except Exception as exc:
@@ -2047,7 +2096,6 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                 state["starting"] = False
                 if res.get("proc") is not None:
                     state["server_proc"] = res["proc"]
-                    Thread(target=_stream_proc_output, args=(res["proc"],), daemon=True).start()
                 if res.get("origin"):
                     origin_var.set(res["origin"])
                 if res.get("pin"):
@@ -2575,6 +2623,14 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                 p = _parse_port(port_var.get())
             except ValueError as exc:
                 messagebox.showerror("OpenGuard Kids", str(exc), parent=_safe_parent(adv))
+                return
+            try:
+                address = ipaddress.ip_address(lan_host_var.get().strip())
+            except ValueError:
+                address = None
+            if address and address in ipaddress.ip_network("100.64.0.0/10"):
+                messagebox.showinfo("Tailscale", "Chỉ cho phép thiết bị tin cậy đến IP Tailscale của Máy Mẹ. "
+                                    "Xem docs/TAILSCALE.md.", parent=_safe_parent(adv))
                 return
             on_copy_text(firewall_hint_text(p), "lệnh mở Firewall")
 

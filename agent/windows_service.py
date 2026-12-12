@@ -25,6 +25,7 @@ import win32ts
 from server.app.json_input import parse_json
 
 from . import ipc
+from .ipc import TRAY_START_TIMEOUT
 from .browser_study import BrowserStudy, StudySignalServer
 from .connection_cutter import ConnectionCutter, allow_quic, block_quic
 from .dns_proxy import DNSListeners, DNSProxy, Resolver, flush_system_cache
@@ -37,7 +38,6 @@ from .activity_windows import Identity, elapsed_clock
 
 LOG = logging.getLogger("ogk.agent")
 WTS_LOCK, WTS_UNLOCK = 7, 8
-TRAY_START_TIMEOUT = 10
 
 
 class Console:

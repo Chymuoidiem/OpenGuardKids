@@ -1,5 +1,18 @@
 # Ma trận yêu cầu OpenGuard Kids
 
+## Đối chiếu ngày 13/12/2026
+
+Nguồn là [đề bài Word](requirements/DoAn_UD_QL_SD_PC_TreEm.docx). Kết quả dưới đây cập nhật các mốc cũ trong bảng chi tiết. 267 ca tự động đạt trên Windows, không có ca bỏ qua. [Nhật ký chạy](PROGRESS.md)
+
+| Phạm vi | Đã kiểm tra | Còn cần kiểm tra trực tiếp |
+|---|---|---|
+| NT1–NT6, F1 | Bộ đếm, 180 giây, 336 ô lịch, cảnh báo, offline và hạn mức chung. Giả lập Tray xuất hiện sau 20 giây và mất tín hiệu sau khi đã chạy. | Đăng nhập lần đầu trên máy sạch, biểu tượng và thông báo thật, khóa Windows, sai số một giờ, nhiều máy. |
+| F2 | DNS loopback với máy phân giải mô phỏng cho kết quả đúng 50/50, chặn 13/13, cho phép 37/37, chặn nhầm 0/20 miền giáo dục. Đúng 10/10 ca bổ sung. Danh mục 229 mục, 9 nhóm, 168 mục còn chờ rà soát nguồn. | DNS cổng 53, SafeSearch trong trình duyệt, DoH, đổi DNS, kết nối đang mở, giới hạn của VPN và khôi phục sau gỡ. |
+| F3 | Schema 7 trường, 9 loại, báo cáo, CSV, lưu 90 ngày và xử lý yêu cầu xóa. | Theo dõi máy ngoại tuyến kết nối lại, xác nhận xóa trên Agent thật và giao diện trẻ. |
+| F4, F5 | HTTPS/WSS, ghép đôi, pin, chữ ký chính sách, phân quyền, phiên, nhật ký và IPC. Migration đến 0006. | ACL, DPAPI của LocalSystem, gỡ có xác thực, đo chính sách trong 60 giây và lệnh khẩn dưới 5 giây. |
+| M1–M6 và bàn giao | Có công cụ đo, kiểm thử xử lý lỗi và đồng hồ mô phỏng. README hướng dẫn hai máy. | Cần bằng chứng VM, bắt gói, so sánh kỹ thuật, đo tối thiểu 30 mẫu mỗi chỉ số và thử cài trong 15 phút. Báo cáo và video để giai đoạn bàn giao. |
+| Tailscale | Đã thử nút trên giao diện, lắng nghe riêng IP VPN, dashboard HTTP 200, đăng nhập, tạo mã, CA và pin gói Máy Con ngay trên máy chủ. | [Dùng thiết bị thứ hai và điện thoại 4G/5G](TAILSCALE.md#kiểm-tra-trên-wi-fi-và-mạng-di-động). |
+
 Ngày lập: 2026-11-12. Phạm vi gồm toàn bộ DOCX gốc, các bổ sung MASTER_PROMPT và ràng buộc AGENTS. Mọi yêu cầu được phép đều trong kế hoạch triển khai; mức NÊN CÓ/CÓ THÌ TỐT giữ nguyên mức gốc để truy vết, không phải lý do bỏ tính năng.
 
 ## Nguồn và quy ước
@@ -327,7 +340,7 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | F202 | B | Kết thúc tiến trình + giải thích | activity_windows.block_group, runtime | test_f2.py::test_process_dispatch_needs_verified_identity_and_success | PASS | BLOCKED (W-F2-APP) | — |
 | F203 | B | DNS 127.0.0.1:53 UDP/TCP, tên miền con | agent/dns_proxy.py | test_f2.py (UDP/TCP, nhãn) | PASS | BLOCKED (W-F2-DNS) | — |
 | F204 | B | ≥ 95% bộ 50, 0 FP giáo dục | domain_catalog.csv, DomainFilter | test_f2.py::test_domain_case (60 ca) | PASS: chính 50/50 (37 allow, 13 block), FP giáo dục 0/20, bổ sung 10/10 | BLOCKED (browser) | — |
-| F205 | B | Sáu nhóm, ≥ 200 mục | agent/domain_catalog.csv (226 mục) | test_f2.py::test_catalog_safety_and_metadata | PASS | PASS | — |
+| F205 | B | Sáu nhóm, ≥ 200 mục | agent/domain_catalog.csv (229 mục) | test_f2.py::test_catalog_safety_and_metadata | PASS | PASS | — |
 | F205 (mở rộng UI) | Theo yêu cầu | Ba danh mục bổ sung, công tắc và gán danh mục theo tên miền | agent/filter_policy.py, server/app/schemas.py, dashboard | test_profile_presets.py, test_f2.py | PASS (API và ra quyết định) | Chrome qua HTTPS loopback | DNS Proxy trên Windows guest còn chờ |
 | F206 | B | SafeSearch bằng DNS | filter_policy.SAFE_SEARCH, DNSProxy.rewrite | test_f2.py::test_dns_safesearch_warm_cache | PASS | BLOCKED (W-F2-SAFE) | Chỉ Google/Bing/YouTube |
 | F207 | N | DoH: endpoint, canary, chính sách browser | filter_policy.DOH_*, Set-F2LabNetwork.ps1 | test_f2.py | PASS | BLOCKED (W-F2-DOH) | DoH tùy chỉnh/VPN |
@@ -335,7 +348,7 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | F209 | T | Proxy HTTPS lọc đường dẫn (lab) | agent/lab_https.py | test_f2.py::test_lab_https_connect_tls_and_privacy | PASS | BLOCKED (W-F2-HTTPS) | Proxy/CA cấu hình và gỡ thủ công |
 | F210 | B | Thứ tự an toàn > hash > tên > nhóm > mặc định | filter_policy, activity_windows (Task 6: chủ sở hữu tệp) | test_f2.py::test_app_priority_and_safety, test_task6.py | PASS | BLOCKED (W-T6-04) | — |
 | F211 | B | Khôi phục DNS, giới hạn DoH | Set-F2LabNetwork.ps1, Install (RemoveService) | Kiểm tra cú pháp PowerShell | NOT TESTED | BLOCKED (W-T5-05) | — |
-| F2-TTL | B (từ F106/F204) | Quota trò chơi web hết khi đã có cache DNS | dns_proxy.clamp_ttl (Task 6) | test_task6.py::test_budgeted_categories_get_short_dns_ttl | PASS | BLOCKED (W-T6-05) | Kết nối đã mở không bị cắt |
+| F2-TTL | B (từ F106/F204) | Quota trò chơi web hết khi đã có cache DNS | dns_proxy.clamp_ttl (Task 6) | test_task6.py::test_budgeted_categories_get_short_dns_ttl | PASS | BLOCKED (W-T6-05) | Có xử lý TCP IPv4 theo D68, cần đo trên VM |
 | DATA01 | B | Bộ 50 + 10 domain an toàn | tests/f2_domains.csv | test_f2.py::test_domain_suite_sizes | PASS | PASS | — |
 
 ### F3, F4, F5
@@ -380,7 +393,7 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | M05 | B | Mất mạng, server down, agent bị kết thúc | Hành vi đã thiết kế và có test mô phỏng; chưa đo thời gian phục hồi thật | BLOCKED |
 | M06 | B | Monotonic, server time, ngưỡng | Có hiện thực và test giả lập (120 s, 72 h) | BLOCKED (W-F1-05) |
 | DEL01 | B | Agent + requirements.txt + hướng dẫn | `agent/requirements.txt` (Task 6), WINDOWS_AGENT.md | BLOCKED (cài máy sạch) |
-| DEL02 | B | Server, migration, seed, tài khoản demo | Migration 0004 qua upgrade/downgrade trên DB sạch | PASS |
+| DEL02 | B | Server, migration, seed, tài khoản demo | Migration 0006 qua upgrade/downgrade trên DB sạch | PASS |
 | DEL03 | B | `/dashboard` dùng được trên điện thoại | Thư mục `/dashboard` (Task 6); 390 px ở Task 5 | PASS |
 | DEL04 | B | ≥ 15 unit + 5 tích hợp, ảnh kết quả | Bộ test tự động và JUnit trong docs/evidence | PASS (ảnh chụp do nhóm tạo khi nộp) |
 | DEL05 | B | PRIVACY (+ bản trẻ), THREATMODEL, AI_USAGE | Có đủ; AI_USAGE cần nhóm bổ sung tên công cụ các phiên trước | PASS (nội dung kỹ thuật) |

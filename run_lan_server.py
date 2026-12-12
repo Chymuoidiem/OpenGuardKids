@@ -198,10 +198,21 @@ def prepare_lan_environment(
     port: int = DEFAULT_PORT,
     root: Path = ROOT,
     export_dir: Path | None = DEFAULT_EXPORT_DIR,
+    bind_ip: bool = False,
 ) -> dict:
     """Chuẩn bị chứng chỉ đa SAN, SPKI pin và tùy chọn xuất gói cài đặt sạch cho máy trẻ."""
     origin = build_lan_origin(public_host, port)
     normalized = normalize_public_host(public_host)
+    listen_host = "::" if ":" in normalized else "0.0.0.0"
+    try:
+        address = ipaddress.ip_address(normalized)
+    except ValueError as exc:
+        if bind_ip:
+            raise ValueError("--bind-ip yêu cầu --host là địa chỉ IP của máy chủ.") from exc
+    else:
+        # Keep private overlay traffic on its interface even for a pasted IP.
+        if bind_ip or address in ipaddress.ip_network("100.64.0.0/10"):
+            listen_host = str(address)
     ca_path = root / DEFAULT_CA_NAME
     cert_path = root / DEFAULT_CERT_NAME
     key_path = root / DEFAULT_KEY_NAME
@@ -219,7 +230,6 @@ def prepare_lan_environment(
             overwrite=True,
         )
 
-    listen_host = "::" if ":" in normalized else "0.0.0.0"
     return {
         "origin": origin,
         "public_host": normalized,
@@ -322,12 +332,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="Cổng HTTPS (mặc định 8443).")
     parser.add_argument("--export-dir", help="Thư mục đích chứa gói cài đặt sạch cho máy trẻ.")
     parser.add_argument("--no-export", action="store_true", help="Không xuất gói cài đặt cho máy trẻ.")
+    parser.add_argument("--bind-ip", action="store_true", help="Chỉ nghe trên địa chỉ IP đã chọn, ví dụ IP Tailscale.")
     parser.add_argument("--prepare-only", action="store_true", help="Chỉ tạo chứng chỉ/gói cài đặt rồi thoát (không bật server).")
     parser.add_argument("--no-browser", action="store_true", help="Không tự mở trình duyệt trên máy chủ.")
     args = parser.parse_args(argv)
 
     if args.host:
-        public_host = normalize_public_host(args.host)
+        public_host = args.host
         port = args.port
         export_dir = None if args.no_export else (Path(args.export_dir) if args.export_dir else DEFAULT_EXPORT_DIR)
     else:
@@ -337,7 +348,10 @@ def main(argv: list[str] | None = None) -> int:
         elif args.export_dir:
             export_dir = Path(args.export_dir)
 
-    info = prepare_lan_environment(public_host, port=port, root=ROOT, export_dir=export_dir)
+    try:
+        info = prepare_lan_environment(public_host, port=port, root=ROOT, export_dir=export_dir, bind_ip=args.bind_ip)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     if args.prepare_only:
         print(json.dumps(info, ensure_ascii=False, indent=2))
@@ -352,8 +366,11 @@ def main(argv: list[str] | None = None) -> int:
         print(" -> Hãy chép thư mục này sang máy trẻ (hoặc VM), rồi chạy 'install_child_agent.bat'.")
     print("\n[Lưu ý Firewall]")
     print("Chương trình KHÔNG tự thay đổi Windows Firewall của bạn.")
-    print(f"Nếu máy trẻ không kết nối được tới cổng {info['port']}, mở PowerShell (Admin) trên máy chủ và chạy:")
-    print(f"  {firewall_hint_command(info['port'])}")
+    if info["listen_host"] == info["public_host"]:
+        print(f"Chỉ lắng nghe trên {info['listen_host']}. Kiểm tra quyền truy cập từ các thiết bị được phép.")
+    else:
+        print(f"Nếu máy trẻ không kết nối được tới cổng {info['port']}, mở PowerShell (Admin) trên máy chủ và chạy:")
+        print(f"  {firewall_hint_command(info['port'])}")
     print("----------------------------------------------------\n")
 
     cmd = build_run_app_ps_args(info, root=ROOT, no_browser=args.no_browser)

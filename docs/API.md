@@ -1,15 +1,15 @@
 # Chạy backend và dùng API
 
-Chạy tại thư mục gốc với Python 3.11+ và uv. Dùng cơ sở dữ liệu demo riêng. Các lệnh sau dùng PowerShell.
+Chạy tại thư mục gốc với Python 3.11+ và uv. Dùng thư mục mã nguồn thử nghiệm riêng, chưa chứa dữ liệu hoặc chứng chỉ của launcher. Các lệnh dưới tạo khóa mới. Các lệnh sau dùng PowerShell.
 
 ```powershell
 uv sync --locked --no-install-project
-$env:OGK_DATABASE_URL = 'sqlite:///demo.sqlite3'
-$env:OGK_MASTER_KEY = uv run --locked --no-install-project python -c "import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
+$env:OGK_DATABASE_URL = 'sqlite:///api-demo.sqlite3'
+$env:OGK_MASTER_KEY = uv run --locked --no-sync python -c "import base64,secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
 $env:OGK_ORIGIN = 'https://localhost:8443'
 $env:OGK_DEMO = '1'
-uv run --locked --no-install-project alembic upgrade head
-uv run --locked --no-install-project python -m server.seed
+uv run --locked --no-sync alembic upgrade head
+uv run --locked --no-sync python -m server.seed
 ```
 
 Seed yêu cầu nhập mật khẩu demo tối thiểu 10 ký tự. Đăng nhập bằng `demo.parent` và mật khẩu đã nhập. Chạy lại seed giữ mật khẩu và hồ sơ hiện có. Giữ nguyên `OGK_MASTER_KEY` khi mở lại cùng database vì khóa dùng để giải mã dữ liệu đã lưu. Đăng ký parent qua API mặc định tắt, bật bằng `OGK_ALLOW_REGISTRATION=1` khi cần môi trường lab.
@@ -17,9 +17,11 @@ Seed yêu cầu nhập mật khẩu demo tối thiểu 10 ký tự. Đăng nhậ
 Để thử HTTPS loopback, tạo CA/chứng chỉ lab riêng hoặc dùng PEM của lab có SAN `localhost`. Lệnh mẫu dưới đây tạo khóa và CA ngay trong thư mục hiện tại. Cấu hình client tin CA ở cấp ứng dụng, ví dụ `curl.exe --cacert .\lab-ca.pem https://localhost:8443/openapi.json` với client có hỗ trợ tùy chọn đó.
 
 ```powershell
-uv run --locked --no-install-project python -c "import trustme; ca=trustme.CA(); leaf=ca.issue_cert('localhost'); ca.cert_pem.write_to_path('lab-ca.pem'); leaf.cert_chain_pems[0].write_to_path('lab-cert.pem'); leaf.private_key_pem.write_to_path('lab.key')"
-uv run --locked --no-install-project python -m server.app.serve --cert lab-cert.pem --key lab.key
-uv run --locked --no-install-project python -m pytest -q
+uv run --locked --no-sync python -c "import trustme; ca=trustme.CA(); leaf=ca.issue_cert('localhost'); ca.cert_pem.write_to_path('lab-ca.pem'); leaf.cert_chain_pems[0].write_to_path('lab-cert.pem'); leaf.private_key_pem.write_to_path('lab.key')"
+uv run --locked --no-sync python -m server.app.serve --cert lab-cert.pem --key lab.key
+
+# Dừng server bằng Ctrl+C trước khi chạy kiểm thử.
+uv run --locked --no-sync python -m pytest -q
 ```
 
 OpenAPI có ở `/openapi.json`. Mọi đường dẫn trong bảng dùng tiền tố `/api/v1`. Browser lấy cookie và token CSRF từ `GET /auth/csrf`, gửi lại cookie cùng header `Origin` trùng `OGK_ORIGIN` và `X-CSRF-Token` cho các thao tác ghi. Đăng nhập hoặc chuyển child-view cấp token CSRF mới.

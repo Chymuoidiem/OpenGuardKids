@@ -304,8 +304,8 @@ def test_legacy_activity_subject_migration_preserves_batch_replay(client, config
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows tray supervisor")
-@pytest.mark.parametrize("first_pulse", [False, True], ids=["no-icon-at-start", "tray-lease-lost"])
-def test_console_stops_when_tray_is_unavailable(monkeypatch, first_pulse):
+@pytest.mark.parametrize("pulse_at", [None, 1, 2], ids=["no-icon-at-start", "tray-lease-lost", "slow-sign-in"])
+def test_console_stops_when_tray_is_unavailable(monkeypatch, pulse_at):
     from agent import windows_service
 
     class Handle:
@@ -328,17 +328,46 @@ def test_console_stops_when_tray_is_unavailable(monkeypatch, first_pulse):
     def serve_once(_pipe, _pid, _sid, session, _capability, dispatch):
         nonlocal stamp, attempts
         attempts += 1
-        if first_pulse and attempts == 1:
+        if attempts == 1 and pulse_at == 2:
+            assert not console.ready.is_set()
+            stamp += 20
+        elif attempts == pulse_at:
             dispatch(session, {"op": "pulse"})
         else:
-            stamp += max(windows_service.TRAY_START_TIMEOUT, TRAY_LEASE_SECONDS)
+            stamp += TRAY_LEASE_SECONDS if pulse_at else windows_service.TRAY_START_TIMEOUT
 
     monkeypatch.setattr(windows_service.ipc, "serve_once", serve_once)
     console.run()
     assert stop.is_set() and console.unavailable.is_set()
-    assert console.ready.is_set() == first_pulse
-    assert attempts == (2 if first_pulse else 1)
+    assert console.ready.is_set() == bool(pulse_at)
+    assert attempts == (pulse_at or 0) + 1
     assert bridge.presence() == (False, False, None)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows notification area")
+def test_tray_waits_for_explorer_before_ipc(monkeypatch):
+    from agent import tray
+
+    callbacks, started = [], []
+    icon = tray.Tray.__new__(tray.Tray)
+    icon.session, icon.visible, icon.start_deadline = 9, Event(), 60
+    icon.root = SimpleNamespace(after=lambda delay, fn: callbacks.append((delay, fn)), quit=lambda: None)
+    icon.install_icon = lambda: None
+    icon.balloon = lambda message: started.append(message)
+    monkeypatch.setattr(tray, "time", SimpleNamespace(monotonic=lambda: 20))
+    monkeypatch.setattr(tray.win32ts, "WTSGetActiveConsoleSessionId", lambda: 9)
+    monkeypatch.setattr(tray, "Thread", lambda **kw: SimpleNamespace(start=lambda: started.append(kw["target"])))
+    icon.start_when_visible()
+    assert callbacks.pop() == (500, icon.start_when_visible)
+    assert not started
+    icon.install_icon = icon.visible.set
+    icon.start_when_visible()
+    assert icon.last_reply == 20
+    assert started == [tray.STARTUP, icon.ipc_loop]
+    assert callbacks.pop() == (100, icon.update)
+    icon.start_deadline = 20
+    icon.start_when_visible()
+    assert callbacks == [(0, icon.root.quit)]
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows service module needs pywin32")

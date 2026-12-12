@@ -1,198 +1,104 @@
 # OpenGuard Kids
 
-OpenGuard Kids giúp phụ huynh đặt hạn mức và lịch dùng máy, quản lý ứng dụng và website, rồi cùng trẻ xem báo cáo hoạt động. Bạn có thể mở dashboard demo trên Windows. Để thử áp dụng quy tắc và gửi lệnh từ xa, hãy ghép đôi Windows Agent trong máy ảo lab.
+Phụ huynh đặt giờ dùng máy, quản lý ứng dụng, lọc website và duyệt yêu cầu của con trên trình duyệt. Trẻ xem thời gian còn lại, lý do bị chặn và báo cáo của mình qua biểu tượng khiên cạnh đồng hồ Windows.
 
-Phụ huynh có thể chọn **Chặt chẽ**, **Cân bằng** hoặc **Nới lỏng** khi tạo hồ sơ và đổi mức sau đó. Dashboard hiển thị thời gian còn lại theo giờ:phút, trạng thái các danh mục web và báo cáo theo tuần có thể tải dưới dạng CSV. Bộ lọc áp dụng theo tên miền đã phân loại hoặc do phụ huynh gán nhóm. Danh mục tích hợp dùng tên miền mô phỏng cho các nhóm nội dung người lớn, cờ bạc và bạo lực.
+**Muốn xem nhanh trên một máy?** Làm bước 1, mở `run_app.bat`, chọn **Đơn máy (Localhost) → Bắt đầu & Mở Web**. Dùng [hướng dẫn HTTPS](docs/TAILSCALE.md#tin-cậy-chứng-chỉ-trên-windows) với `lab-ca.pem`, rồi mở [dashboard cục bộ](https://localhost:8443). Trên cơ sở dữ liệu demo mới, đăng nhập bằng `demo.parent` và `DemoPassword123!`. Chế độ này dùng `demo.sqlite3` và chỉ phục vụ máy đang chạy.
 
-## Yêu cầu
+**Muốn dùng hai máy hoặc mở từ điện thoại?** Làm lần lượt các bước dưới đây. Hãy thử trước bằng hồ sơ giả trên máy được phép. Đọc [thông báo dành cho trẻ](docs/PRIVACY_CHILD.md) cùng con và thống nhất quy tắc trước khi ghép đôi. Đây là bản đồ án dùng chứng chỉ thử nghiệm.
 
-- Windows 10 hoặc 11, Python 3.11 trở lên, PowerShell và trình duyệt web.
-- `uv` để đồng bộ thư viện. Trình khởi chạy có thể cài `uv` qua pip nếu máy chưa có.
-
-## Tải mã nguồn
-
-Nếu dùng Git, mở PowerShell tại thư mục bạn muốn lưu dự án rồi chạy:
-
-```powershell
-git clone https://github.com/Chymuoidiem/OpenGuardKids.git
-Set-Location -LiteralPath '.\OpenGuardKids'
-```
-
-Nếu đã tải ZIP, giải nén và mở thư mục chứa `pyproject.toml` và `alembic.ini`. Chạy các lệnh bên dưới từ thư mục này.
-
-## Chạy nhanh trên Windows
-
-| Tệp | Chức năng |
+| Thiết bị | Cần làm |
 |---|---|
-| [`run_app.bat`](run_app.bat) | Nhấp đúp để chạy `run_app.ps1` và mở dashboard. |
-| [`run_app.ps1`](run_app.ps1) | Đồng bộ thư viện, chuẩn bị khóa và chứng chỉ HTTPS lab, cập nhật SQLite, tạo dữ liệu demo và chạy server (hỗ trợ tham số LAN). |
-| [`run_lan_server.bat`](run_lan_server.bat) | Nhấp đúp trên máy chủ để chọn IP LAN/VM, tạo chứng chỉ đa SAN (`lan-*.pem`), xuất sẵn gói cài máy trẻ và chạy server HTTPS cho máy khác trong LAN/VM. |
-| [`install_child_agent.bat`](install_child_agent.bat) | Nhấp đúp trên máy trẻ để mở [`install_child_agent.py`](install_child_agent.py) cài đặt Agent, kiểm tra kết nối hoặc xuất gói cài sạch. |
-| [`run_python_test.bat`](run_python_test.bat) | Nhấp đúp để mở menu Python. Ưu tiên trình thông dịch trong `.venv`. |
-| [`run_openguardkids.py`](run_openguardkids.py) | Menu để mở dashboard, chạy pytest hoặc chạy test rồi mở dashboard. |
+| **Máy Mẹ** (máy chủ) | Máy Windows của phụ huynh chạy OpenGuard Kids. Giữ máy bật, có mạng và tránh để máy ngủ khi cần truy cập. |
+| **Máy Con** | Máy Windows khác hoặc máy ảo được phép. Quản trị viên cài dịch vụ một lần. Trẻ dùng tài khoản Windows **Standard User** riêng. |
+| **Điện thoại** (tùy chọn) | Cài Tailscale và dùng trình duyệt. Điện thoại không chạy máy chủ. |
 
-1. Nhấp đúp **`run_app.bat`**. Nếu trình duyệt mở trước khi server sẵn sàng, đợi dòng báo server khởi động rồi tải lại [https://localhost:8443](https://localhost:8443/).
-2. Đăng nhập bằng **`demo.parent`**. Với cơ sở dữ liệu mới, dùng mật khẩu mẫu in trong cửa sổ khởi chạy. Nếu hồ sơ demo đã có, dùng mật khẩu đã đặt cho cơ sở dữ liệu đó. Mật khẩu mẫu chỉ dùng cho demo cục bộ.
-3. Nhấn **Ctrl+C** trong cửa sổ chạy server để dừng.
+## 1. Chuẩn bị hai máy Windows
 
-`run_app.ps1` sẽ dừng tiến trình Python đang nghe trên cổng `8443`. Nếu bạn đang dùng cổng này cho ứng dụng Python khác, hãy kiểm tra tiến trình trước khi chạy launcher.
+1. Dùng Windows 10/11 x64 có Internet. Trên cả hai máy, tải [Python cho Windows](https://www.python.org/downloads/windows/), chọn bộ cài **Windows installer (64-bit)**, ví dụ Python 3.14. Chọn **Add python.exe to PATH → Customize installation**, giữ **pip** và **Tcl/Tk**. Trên Máy Con, bắt buộc chọn **Install for all users** và cài trong `C:\Program Files\`.
+2. Mở PowerShell trên từng máy và chạy ba dòng sau. [uv](https://docs.astral.sh/uv/getting-started/installation/) là công cụ tải thư viện cho dự án.
 
-## Chạy thủ công trong PowerShell
-
-### Cài thư viện
-
-```powershell
-python --version
-uv --version
-uv sync --locked --no-install-project
-```
-
-### Chuẩn bị dữ liệu demo
-
-Tạo khóa mã hóa một lần và nạp cấu hình vào PowerShell. Tệp `demo-master.key` được Git bỏ qua. Giữ khóa riêng tư và dùng lại với cùng `demo.sqlite3`.
-
-```powershell
-if (-not (Test-Path -LiteralPath '.\demo-master.key')) {
-    if (Test-Path -LiteralPath '.\demo.sqlite3') {
-        throw 'Database demo đã tồn tại. Hãy khôi phục khóa gốc hoặc dùng thư mục demo mới.'
-    }
-    uv run --locked --no-install-project python -c "import base64, pathlib, secrets; pathlib.Path('demo-master.key').write_bytes(base64.urlsafe_b64encode(secrets.token_bytes(32)))"
-    if ($LASTEXITCODE -ne 0) { throw 'Không tạo được khóa demo.' }
-}
-
-$env:OGK_MASTER_KEY = (Get-Content -Raw -LiteralPath '.\demo-master.key').Trim()
-$env:OGK_DATABASE_URL = 'sqlite:///demo.sqlite3'
-$env:OGK_ORIGIN = 'https://localhost:8443'
-$env:OGK_DEMO = '1'
-
-uv run --locked --no-install-project alembic upgrade head
-uv run --locked --no-install-project python -m server.seed
-```
-
-Nếu chưa đặt biến `OGK_DEMO_PASSWORD`, seed sẽ hỏi mật khẩu. Nhập từ 10 đến 128 ký tự. Với SQLite mới, seed tạo tài khoản **`demo.parent`** và hai hồ sơ trẻ giả. Nếu tài khoản đã tồn tại, dùng mật khẩu hiện tại.
-
-### Khởi động dashboard
-
-Nếu chưa có chứng chỉ lab cho `localhost`, tạo một bộ mới:
-
-```powershell
-uv run --locked --no-install-project python -c "import trustme; ca=trustme.CA(); leaf=ca.issue_cert('localhost'); ca.cert_pem.write_to_path('lab-ca.pem'); leaf.cert_chain_pems[0].write_to_path('lab-cert.pem'); leaf.private_key_pem.write_to_path('lab.key')"
-```
-
-Giữ cửa sổ PowerShell đang mở và chạy:
-
-```powershell
-uv run --locked --no-install-project python -m server.app.serve --cert lab-cert.pem --key lab.key
-```
-
-Mở **[https://localhost:8443](https://localhost:8443/)** và đăng nhập bằng `demo.parent`. Bạn có thể chỉnh hạn mức và lịch, chuyển sang chế độ xem của trẻ, thử TOTP và tải báo cáo tuần. Báo cáo bắt đầu có dữ liệu sử dụng sau khi Agent ghép đôi và đồng bộ hoạt động.
-
-Nếu trình duyệt báo chứng chỉ chưa được tin cậy, hãy cấu hình trình duyệt trong môi trường lab tin CA công khai `lab-ca.pem`, hoặc dùng chứng chỉ có SAN `localhost` do CA đã được trình duyệt tin cậy cấp. Để kiểm tra backend với CA lab, mở PowerShell thứ hai trong thư mục dự án và chạy:
-
-```powershell
-curl.exe --cacert .\lab-ca.pem https://localhost:8443/openapi.json
-```
-
-Nhấn `Ctrl+C` để dừng server. Lần sau, nạp lại bốn biến môi trường ở trên và chạy lệnh khởi động với bộ chứng chỉ hiện có. Sau khi cập nhật mã, chạy lại migration trước khi khởi động.
-
-## Thành phần
-
-| Thư mục | Nội dung |
-|---|---|
-| `server/` | FastAPI, SQLAlchemy, migration Alembic (`server/migrations`), seed demo (`server/seed`) |
-| `dashboard/` | Giao diện phụ huynh và màn hình "Hôm nay em đã dùng gì" cho trẻ, server phục vụ tại `/` |
-| `agent/` | Windows Service, Tray, DNS proxy, proxy HTTPS lab; `agent/requirements.txt` sinh từ `uv.lock` |
-| `scripts/` | Cài/gỡ agent, cấu hình DNS lab, kiểm tra VM, đo M4 (`benchmark_m4.py`) |
-| `tests/` | Pytest unit, tích hợp, bảo mật, mạng loopback |
-| `docs/` | [Quyền riêng tư](docs/PRIVACY.md), [STRIDE/ASVS](docs/THREATMODEL.md), [kế hoạch kiểm thử](docs/TEST_PLAN.md), [khai báo AI](docs/AI_USAGE.md) |
-
-Các biến môi trường được giải thích trong [`.env.example`](.env.example).
-
-## Kiểm thử
-
-Mở **`run_python_test.bat`** rồi chọn **2** để chạy toàn bộ `pytest -v`. Lựa chọn **3** chạy test rồi mở dashboard kể cả khi test thất bại. Xem dòng tổng kết của pytest để biết kết quả.
-
-Có thể chạy toàn bộ bộ kiểm thử từ PowerShell.
-
-```powershell
-uv run --locked --no-install-project python -m pytest -q
-```
-
-Lệnh sau chạy riêng ca thu mẫu M4 sau khi sửa lỗi chọn cổng UDP/TCP.
-
-```powershell
-uv run --locked --no-install-project python -m pytest -q tests/test_task6.py::test_m4_collectors_record_raw_samples
-```
-
-Lần kiểm tra đầy đủ gần nhất trên Windows đạt **176 ca** trong khoảng 5 phút 47 giây. [Tiến độ](docs/PROGRESS.md#sửa-cổng-dns-thử-nghiệm-của-m4-2026-11-23) · [Kế hoạch kiểm thử](docs/TEST_PLAN.md)
-
-## Chạy server cho máy ảo hoặc máy trẻ trong mạng LAN/lab
-
-Mặc định `run_app.bat` chỉ nghe `127.0.0.1` (`https://localhost:8443`). Để máy trẻ hoặc VM kết nối từ máy khác:
-
-- **Cách nhanh:** nhấp đúp **[`run_lan_server.bat`](run_lan_server.bat)** (hoặc chạy `run_lan_server.py`) trên máy chủ, chọn IP LAN/VM hiển thị sẵn (ví dụ `192.168.x.x` hoặc tên `ogk-lab.local`). Chương trình tự tạo/kiểm tra chứng chỉ đa SAN (`lan-ca.pem`, `lan-cert.pem`, `lan.key`), tự cập nhật thư mục gói cài sạch `OpenGuardKids-ChildInstaller` với sẵn `origin`, `SPKI pin` và `lab-ca.pem`, rồi khởi động server trên IPv4 hoặc IPv6 theo địa chỉ đã chọn và mở dashboard đúng địa chỉ đó.
-- **Tài khoản LAN.** Chế độ LAN dùng `lan.sqlite3` và `lan-master.key` riêng. Lần đầu chạy, cửa sổ in mật khẩu mới cho `demo.parent`. Lưu mật khẩu đó để đăng nhập các lần sau. Có thể đặt `OGK_DEMO_PASSWORD` với mật khẩu riêng trước lần chạy đầu tiên.
-- **Cách thủ công:** tạo chứng chỉ có SAN đúng tên máy/IP mà VM/máy trẻ dùng, chạy migration/seed với `OGK_ORIGIN='https://localhost:8443'`, sau đó đổi `OGK_ORIGIN` khớp tên LAN và chạy:
-
-```powershell
-uv run --locked --no-install-project python -c "import trustme; ca=trustme.CA(); leaf=ca.issue_cert('localhost', '127.0.0.1', 'ogk-lab.local'); ca.cert_pem.write_to_path('lab-ca.pem'); leaf.cert_chain_pems[0].write_to_path('lab-cert.pem'); leaf.private_key_pem.write_to_path('lab.key')"
-$env:OGK_ORIGIN = 'https://ogk-lab.local:8443'
-uv run --locked --no-install-project python -m server.app.serve --host 0.0.0.0 --cert lab-cert.pem --key lab.key
-```
-
-Chỉ mở cổng 8443 trong mạng LAN/lab (trình khởi chạy **không** tự sửa Windows Firewall). Không đưa `lab.key`, `lan.key`, `demo-master.key` hoặc `lan-master.key` ra khỏi máy chủ.
-
-## Windows Agent (trong VM được ủy quyền)
-
-Tóm tắt; chi tiết và cách lấy SPKI pin ở [WINDOWS_AGENT.md](docs/WINDOWS_AGENT.md).
-
-1. Trong guest, cài Python x64 **cho mọi người dùng** vào `Program Files` (có Tcl/Tk) và `uv`. Tạo một tài khoản **Standard User** cho trẻ.
-2. **Cách nhanh (khuyên dùng):** trên máy chủ có thể chạy `install_child_agent.bat export-bundle --dest <thư_mục_đích> --origin https://ogk-lab.local:8443 --cert lab-cert.pem --ca lab-ca.pem` (hoặc mở `install_child_agent.bat` rồi bấm **Tạo gói cài đặt sạch cho máy trẻ**) để đóng gói chỉ các tệp Agent và chứng chỉ công khai (không có khóa bí mật). Chép thư mục đó sang máy trẻ, nhấp đúp **`install_child_agent.bat`** (hoặc chạy với quyền Administrator) để tự nhận diện Python, `uv`, SPKI pin, kiểm tra kết nối tới server và bấm **Cài đặt Agent lên máy trẻ**.
-   Hoặc mở Windows PowerShell 5.1 **nâng quyền** trong thư mục mã nguồn, xem trước rồi cài thủ công:
    ```powershell
-   .\scripts\Install-WindowsAgent.ps1
-   .\scripts\Install-WindowsAgent.ps1 -Apply -Origin $origin -Pins @($pin) -ChildAccount $childAccount -CaPem $caFile -PythonExe $pythonAllUsers -UvExe $uvExe
-   .\scripts\Test-WindowsAgentVm.ps1 -Stage CheckService
+   python --version
+   python -m pip install uv
+   uv --version
    ```
-   Nếu cài thất bại giữa chừng, script tự gỡ service và thư mục do lần chạy đó tạo; sửa nguyên nhân rồi chạy lại.
-3. **Tray:** đăng nhập console bằng tài khoản trẻ. Service tự mở Tray (biểu tượng chiếc khiên) và thông báo khởi động rồi mới chạy agent. Khi Tray không thể hiển thị hoặc mất tín hiệu, Service dừng. Khởi động lại bằng quyền quản trị sau khi đã khắc phục vấn đề hiển thị. Dùng console thay cho RDP.
-4. **Ghép đôi:** trên dashboard chọn hồ sơ → tạo mã 8 ký tự (hết hạn sau 10 phút) → nhập mã trong Tray.
-5. **Lọc website:** tick **Bật lọc website** khi cài (hoặc `install_child_agent.bat web-filter --enable --apply` sau khi cài). Service tự đổi DNS của card mạng chính sang Agent khi trẻ đăng nhập và khôi phục khi dừng ([chi tiết](docs/F2_FILTERING.md#lọc-website-tự-động-trên-máy-con)). Cách thủ công cho lab: giữ Tray hoạt động trong console của trẻ, chạy `.\scripts\Set-F2LabNetwork.ps1 -Apply -InterfaceAlias <tên card> -Upstream <IP resolver lab> [-ManageBrowserDns]` bằng quyền quản trị. Script sao lưu DNS gốc trước khi đổi. Service dùng bản sao lưu này để khôi phục DNS nếu Tray không còn hoạt động.
+
+   Nếu lệnh cuối chưa chạy được, mở lại PowerShell. Kiểm tra Python từ 3.11 trở lên. Trên Máy Con, vào **Settings → Accounts → Other users**, tạo hoặc chọn tài khoản tiêu chuẩn cho trẻ. Giữ một tài khoản quản trị riêng để cài và gỡ dịch vụ.
+3. **Chỉ trên Máy Mẹ**, [tải mã nguồn ZIP từ nhánh main](https://github.com/Chymuoidiem/OpenGuardKids/archive/refs/heads/main.zip), chọn **Extract All** và mở thư mục chứa `run_app.bat` cùng `pyproject.toml`. Dùng thư mục riêng có quyền ghi. Nếu đã có Git, có thể dùng `git clone https://github.com/Chymuoidiem/OpenGuardKids.git`.
+
+## 2. Kết nối Tailscale
+
+Tailscale tạo mạng riêng để Máy Con và điện thoại tìm được Máy Mẹ ngay cả khi khác Wi-Fi. **Nếu hai máy luôn cùng LAN**, có thể bỏ qua bước này và chọn IPv4 LAN của Máy Mẹ ở bước 3.
+
+1. Trên cả hai máy, [tải Tailscale cho Windows](https://tailscale.com/download/windows), chạy tệp `.exe`, bấm mũi tên **^** cạnh đồng hồ, nhấp phải biểu tượng Tailscale → **Log in** rồi đăng nhập trong trình duyệt. [Hướng dẫn Windows](https://tailscale.com/docs/install/windows)
+2. Đưa các thiết bị vào **cùng mạng Tailscale** (tailnet). Nếu dùng hai tài khoản, quản trị viên mạng vào **Users → Invite external users**, nhập email của thành viên và gửi lời mời. Người nhận chấp nhận rồi chọn đúng mạng. Không chia sẻ mật khẩu phụ huynh. [Cách mời thành viên](https://tailscale.com/docs/features/sharing/how-to/invite-any-user)
+3. Kiểm tra cả hai máy trong [Machines](https://login.tailscale.com/admin/machines). Ghi lại IPv4 **của Máy Mẹ**, ví dụ `100.101.102.103`. Giữ **Exit Node** ở **None**. Nếu đổi tài khoản Windows làm Máy Con mất kết nối, quản trị viên có thể bật **Preferences → Run unattended** trên máy đó sau khi xem [phạm vi của tùy chọn này](https://tailscale.com/docs/how-to/run-unattended).
+4. Trên điện thoại, tải [Tailscale cho Android](https://tailscale.com/download/android) hoặc [Tailscale cho iPhone](https://tailscale.com/download/ios). Mở ứng dụng, cho phép cấu hình VPN, đăng nhập cùng mạng và kiểm tra trạng thái **Connected**.
+
+## 3. Bật máy chủ trong OpenGuard Kids
+
+1. Trên Máy Mẹ, nhấp đúp **`run_app.bat` → Máy Mẹ (LAN / VM) → Dùng IP Tailscale**. Kiểm tra ô địa chỉ trùng IPv4 ở bước 2. Nếu cài Tailscale ở thư mục khác, nhập trực tiếp IPv4 đó, không kèm `https://` hay cổng.
+2. Bấm **Bật Server LAN & Mở Web**. Lần đầu, ứng dụng tải thư viện, tạo cơ sở dữ liệu `lan.sqlite3`, chứng chỉ và thư mục `OpenGuardKids-ChildInstaller`. Khi chọn IPv4 Tailscale mặc định, máy chủ chỉ lắng nghe tại IP này. Giữ cửa sổ điều khiển mở.
+3. Bấm **Xem nhật ký** và lưu dòng **Mật khẩu LAN mới** vào nơi an toàn. Mật khẩu ngẫu nhiên này chỉ hiện khi tạo tài khoản lần đầu. Tài khoản đăng nhập OpenGuard Kids là **`demo.parent`**, độc lập với tài khoản Tailscale.
+4. Bấm **Sao chép** bên cạnh địa chỉ Web. Ví dụ `https://100.101.102.103:8443`. Nếu trình duyệt cảnh báo chứng chỉ, **dừng trước khi đăng nhập**. Làm theo [cách xác minh và cài CA trên Windows hoặc điện thoại](docs/TAILSCALE.md#tin-cậy-chứng-chỉ-trên-windows) bằng `lan-ca.pem` do chính Máy Mẹ vừa tạo. Mở lại đúng địa chỉ đã sao chép.
+5. Đăng nhập và chọn hồ sơ mẫu **Sao Mai** hoặc **Mây**. Điện thoại mở cùng địa chỉ này khi Tailscale đang kết nối. Bạn không cần mở cổng trên router.
+
+> **Chỉ chuyển gói Máy Con.** Giữ cơ sở dữ liệu, các tệp `.key` và mật khẩu ở Máy Mẹ. Đừng chép cả thư mục dự án hoặc gửi ảnh nhật ký có mật khẩu.
+
+## 4. Cài Máy Con và ghép đôi
+
+1. Chép **cả thư mục** `OpenGuardKids-ChildInstaller` từ Máy Mẹ sang Máy Con bằng USB hoặc kênh riêng tin cậy. Nếu muốn một tệp ZIP, trên Máy Mẹ chọn **Nâng cao → Đóng gói, VM & Kiểm thử → Xuất gói .zip cho máy khác**. Giải nén trước khi dùng.
+2. Trên Máy Con, mở **`install_child_agent.bat`** trong thư mục đã chép. Nếu dùng bản ZIP, chạy **`Chay_May_Con.bat` → Mở trình cài đặt Máy Con**. Chọn **Tài khoản Windows (Standard User)** của trẻ. Gói đã điền sẵn địa chỉ máy chủ và thông tin xác thực chứng chỉ. Bấm **Kiểm tra kết nối** và chờ thông báo **HTTP 200, TLS + SPKI pin khớp**.
+3. Giữ **Bật lọc website** ở trạng thái tắt cho lần thử đầu. Bấm **Cài đặt lên máy trẻ**, xác nhận quyền Administrator và kiểm tra lại tài khoản nếu cửa sổ mở lại. Chờ cài xong.
+4. Đăng nhập trực tiếp vào Windows bằng tài khoản của trẻ. Đợi biểu tượng khiên **OpenGuard Kids** xuất hiện cạnh đồng hồ hoặc trong menu **^**. Lần đầu có thể mất tới một phút. Không dùng Remote Desktop cho bước này.
+5. Trên dashboard Máy Mẹ, chọn đúng hồ sơ → **Thiết bị → Ghép đôi thiết bị**. Đọc và đánh dấu đồng ý, bấm **Tạo mã ghép đôi**. Trên Máy Con, mở biểu tượng khiên → **Ghép đôi với phụ huynh**, nhập mã **8 ký tự trong 10 phút**.
+6. Trên Máy Mẹ, chọn **Cập nhật thiết bị**. Khi máy hiện trực tuyến, thử **Xin thêm giờ** trên Máy Con. Vào **Yêu cầu của trẻ → Duyệt** trên Máy Mẹ, xác nhận và kiểm tra phản hồi trên Máy Con. Duyệt yêu cầu này cộng **15 phút** vào hạn mức chung hôm nay.
+
+## 5. Đặt quy tắc và sử dụng hằng ngày
+
+| Bạn muốn | Thao tác trên dashboard của đúng hồ sơ |
+|---|---|
+| Đặt thời gian | Mở **Thời gian & Lịch tuần**, nhập số phút ngày thường và cuối tuần → **Lưu hạn mức**. Để trống nếu không giới hạn. Mức 0 là hết giờ. Chỉnh các ô 30 phút và bấm **Lưu lịch tuần** riêng. |
+| Quản lý ứng dụng và web | Mở **Ứng dụng** hoặc **Lọc website**, đặt quy tắc rồi lưu. Với website, bấm **Lưu bộ lọc** và kiểm tra Máy Con đã bật lọc. |
+| Duyệt phản hồi, thưởng giờ | Dùng **Yêu cầu của trẻ** cho xin giờ hoặc báo chặn nhầm. Dùng **Nhiệm vụ & Thưởng giờ** để giao và duyệt bài. |
+| Kiểm tra kết quả | Mở **Báo cáo** để xem theo ngày, tuần hoặc xuất CSV. **Nhật ký thay đổi** cho biết ai đã sửa quy tắc. |
+| Gửi lệnh | Vào **Điều khiển từ xa**, chọn đúng máy. Lệnh mở khóa của ứng dụng vẫn yêu cầu người dùng đăng nhập Windows. |
+
+**Lọc web là tùy chọn.** Trên Máy Con được phép thử, mở trình cài → **Nâng cao → Bật lọc website (tự động)**. Xem lại card mạng trước khi xác nhận. Khi Tray sẵn sàng, dịch vụ đổi DNS của card đã chọn và chặn QUIC (UDP 443) trong lúc lọc. VPN, card khác hoặc DNS riêng của trình duyệt có thể ảnh hưởng kết quả. Chọn **Tắt lọc website (tự động)** để hoàn nguyên. Xem [cách kiểm tra và khôi phục mạng](docs/F2_FILTERING.md#lọc-website-tự-động-trên-máy-con).
+
+**Lần dùng sau**, mở Tailscale trên hai máy, chạy lại bước 3 trong cùng thư mục, dùng địa chỉ và mật khẩu đã lưu. Trẻ đăng nhập đúng tài khoản Windows. Không cần ghép lại nếu thiết bị vẫn còn liên kết. Bấm **Dừng Server** khi kết thúc. Khi mất mạng, Agent dùng quy tắc đã lưu và ngân sách đã được cấp. Sau 72 giờ không có xác nhận hợp lệ, Agent tạm ngừng kiểm soát cho đến khi đồng bộ lại. Xem [cách tính hạn mức chung và giờ học](docs/F1_TIME_QUOTA.md).
 
 ### Giờ học riêng cho website trên Windows
 
-1. Dùng bản Windows Agent có tiện ích **OpenGuard Kids · Giờ học** và cài Chrome hoặc Edge cho mọi người dùng trong `Program Files`.
-2. Trong hồ sơ trình duyệt của trẻ, mở `chrome://extensions` hoặc `edge://extensions`. Bật **Chế độ nhà phát triển**, chọn **Tải tiện ích đã giải nén** và chọn thư mục `C:\Program Files\OpenGuardKids\agent\study_extension`. Với bản mã nguồn, thư mục là `agent/study_extension`.
-3. Trong dashboard phụ huynh, vào **Ứng dụng → Hạn mức học tập và trò chơi**, bật **Học tập dùng hạn mức riêng**, nhập số phút và lưu. Để thêm một trang HTTPS vào nhóm Học tập, dùng quy tắc **Lọc theo danh mục** trong **Lọc web**.
+1. Trên Máy Con, dùng Chrome hoặc Edge cài cho mọi người dùng trong `Program Files`. Đăng nhập tài khoản trẻ và mở `chrome://extensions` hoặc `edge://extensions`.
+2. Bật **Chế độ nhà phát triển → Tải tiện ích đã giải nén** và chọn `C:\Program Files\OpenGuardKids\agent\study_extension` từ bản cài đã xác minh.
+3. Trên dashboard, vào **Ứng dụng → Hạn mức học tập và giải trí → Học tập dùng hạn mức riêng**. Đặt số phút và bấm **Lưu hạn mức nhóm**. Trong **Lọc website**, xếp trang HTTPS cần học vào nhóm Học tập. Chỉ tab học đang xem được tính riêng. Khi chuyển tab, thu nhỏ hoặc dùng chế độ ẩn danh, máy tính theo hạn mức chung.
 
-Máy tính giờ học riêng khi ứng dụng học đã duyệt là cửa sổ đang sử dụng hoặc tab học trong Chrome/Edge là tab đang xem ở tiền cảnh. Khi chuyển sang nội dung khác, máy dùng hạn mức chung. Khi tab học nằm nền, cửa sổ học thu nhỏ hoặc tiện ích không xác nhận được tab, hoạt động đang ở tiền cảnh dùng hạn mức chung. Trình duyệt ẩn danh cũng dùng hạn mức chung. Tiện ích chỉ truyền tên miền tạm thời đến Agent trên cùng máy. Quy tắc theo tên miền, khung giờ và số dư học riêng vẫn áp dụng.
+## Khi gặp sự cố
 
-## Gỡ cài đặt và khôi phục mạng
+| Hiện tượng | Cách xử lý |
+|---|---|
+| Thiếu Python hoặc `uv` | Mở lại PowerShell và chạy các lệnh bước 1. Trên Máy Con kiểm tra Python x64 trong `Program Files`, có Tcl/Tk. |
+| Không thấy IP Tailscale hoặc điện thoại không mở được Web | Kiểm tra cùng mạng, đúng IP Máy Mẹ và cổng, máy chủ còn bật. Xem [kiểm tra kết nối](docs/TAILSCALE.md#kiểm-tra-kết-nối). |
+| Cổng 8443 đang bận | Dừng đúng phiên OpenGuard Kids đang chạy hoặc đổi cổng trong **Nâng cao**. Nếu đổi cổng, dùng URL và gói Máy Con mới. |
+| Lỗi chứng chỉ, sai pin hoặc HTTP 403 | So khớp IP, cổng và CA với địa chỉ Máy Mẹ. Không bỏ qua kiểm tra TLS. Nếu đổi IP hoặc cấp lại chứng chỉ, [cập nhật thông tin tin cậy](docs/WINDOWS_AGENT.md) cho Agent đã cài. |
+| Không thấy mật khẩu mới | Chỉ lần tạo `demo.parent` mới in mật khẩu. Kiểm tra đúng chế độ đơn máy hay LAN. Khởi động lại không đặt lại mật khẩu. |
+| Không thấy biểu tượng khiên | Kiểm tra menu **^**, đúng tài khoản và đăng nhập trực tiếp. Sau khi Tray thoát hoặc trẻ đăng xuất, dịch vụ có thể tự dừng. Quản trị viên chạy `Get-Service OpenGuardKids` trong PowerShell nâng quyền, rồi `Start-Service OpenGuardKids` nếu đang dừng. Xem `C:\ProgramData\OpenGuardKids\agent.log`. |
+| Mã hết hạn hoặc sai hồ sơ | Chọn lại đúng hồ sơ và tạo mã mới. Nếu máy đã ghép nhầm, thu hồi liên kết cũ trước khi ghép lại. |
+
+## Sao lưu và gỡ cài đặt
+
+- **Sao lưu** sau khi dừng máy chủ. Bảo vệ `lan.sqlite3`, `lan-master.key`, `lan.key`, `lan-ca.pem` và `lan-cert.pem`. Khi phục hồi, giữ nhật ký xóa hiện hành để tránh khôi phục dữ liệu đã xóa. [Chính sách lưu và xóa dữ liệu](docs/PRIVACY.md#báo-cáo-và-yêu-cầu-xóa)
+- **Gỡ Máy Con** khi máy chủ còn kết nối. Mở trình cài → **Gỡ cài đặt → Yes**, xác thực phụ huynh rồi kiểm tra thiết bị đã thu hồi và DNS đã khôi phục. [Gỡ ngoại tuyến và các bước kiểm tra](docs/WINDOWS_AGENT.md#gỡ-cài-đặt-có-xác-thực)
+- **Kết thúc thử nghiệm** bằng cách dừng máy chủ và gỡ đúng chứng chỉ thử nghiệm đã cài trên từng thiết bị. Gỡ Agent không tự xóa hồ sơ trên máy chủ. Chỉ dùng **Bảo mật & Quyền riêng tư → Xóa dữ liệu hồ sơ này** khi muốn xóa vĩnh viễn.
+
+## Dành cho người kiểm thử
+
+Launcher tự tạo môi trường `.venv` theo `uv.lock`, chạy Alembic, tạo dữ liệu mẫu và khởi động FastAPI cùng dashboard HTTPS. Quy trình thông thường không cần tạo `.env`. [Biến môi trường](.env.example) dành cho [chạy thủ công](docs/API.md). [Lệnh Tailscale bằng PowerShell](docs/TAILSCALE.md#chạy-bằng-powershell) dùng cùng dữ liệu với chế độ Máy Mẹ.
 
 ```powershell
-.\scripts\Install-WindowsAgent.ps1 -Action RemoveService -Apply            # xác thực phụ huynh tại máy trẻ
-.\scripts\Install-WindowsAgent.ps1 -Action RemoveService -OfflineAdminRecovery -Apply   # khi server không truy cập được
+uv sync --locked --no-install-project
+uv run --locked --no-sync python -m pytest -q
 ```
 
-Gỡ cài đặt thu hồi thiết bị, dừng service, khôi phục DNS/DoH từ bản sao lưu và xóa dữ liệu cục bộ. Nếu đã thêm tiện ích học tập, gỡ tiện ích trong trang quản lý tiện ích của Chrome hoặc Edge. Chỉ khôi phục DNS mà không gỡ: `.\scripts\Set-F2LabNetwork.ps1 -Action Restore -Apply`. Proxy và CA của lab HTTPS được cấu hình thủ công nên phải gỡ thủ công (đặt lại proxy trình duyệt, xóa CA theo thumbprint trong `certmgr.msc`) trước khi xác nhận ở script. Sau gỡ offline, phụ huynh thu hồi thiết bị trên dashboard khi server hoạt động lại.
-
-## Sao lưu và khôi phục server
-
-Sao lưu database bằng SQLite backup khi server dừng. **Không** sao lưu/khôi phục tệp nhật ký xóa (`<database>.deletions.jsonl`). Khi khôi phục: dừng server → chép database → giữ nguyên nhật ký → khởi động server. Server tự áp lại các yêu cầu xóa phát sinh sau thời điểm sao lưu ([chi tiết](docs/PRIVACY.md)).
-
-## Xử lý sự cố
-
-| Triệu chứng | Cách xử lý |
-|---|---|
-| `uv: command not found` | Cài `uv` (ví dụ `python -m pip install uv`) rồi mở lại PowerShell |
-| Server báo thiếu `OGK_MASTER_KEY` | Nạp lại bốn biến môi trường ở phần "Chuẩn bị dữ liệu demo" trong cửa sổ hiện tại |
-| Trình duyệt báo chứng chỉ không tin cậy | Tin CA lab `lab-ca.pem` trong profile trình duyệt lab, hoặc dùng chứng chỉ do CA đã tin cấp |
-| API trả `origin` / `csrf` 403 | Mở dashboard đúng địa chỉ trong `OGK_ORIGIN` (cả tên máy và cổng) |
-| Server từ chối khởi động vì nhật ký xóa hỏng | Không xóa tệp; khôi phục bản đúng của nhật ký rồi khởi động lại |
-| Tray không hiện | Đăng nhập console bằng đúng tài khoản trẻ đã cài; kiểm tra `Get-Service OpenGuardKids`; xem `C:\ProgramData\OpenGuardKids\agent.log` bằng Administrator |
-| Agent không kết nối | Kiểm tra pin SPKI, `ca.pem`, hostname trong `OGK_ORIGIN`, tường lửa cổng 8443 |
-| Mất mạng sau thử DNS | `Set-F2LabNetwork.ps1 -Action Restore -Apply` hoặc gỡ cài đặt; dừng service khiến DNS loopback ngừng trả lời |
-
-## Trạng thái
-
-Windows E2E **chưa thực hiện** (thiếu VM). Chưa đo thời gian cài trên máy sạch, nên chưa khẳng định đạt mục tiêu 15 phút. [Tiến độ](docs/PROGRESS.md) · [danh sách bài Windows còn chờ](docs/WINDOWS_E2E_CHECKLIST.md) · [API](docs/API.md)
+Mã nguồn nằm trong `server/`, `dashboard/`, `agent/`. Thư mục `scripts/` chứa công cụ Windows và đo hiệu năng, `tests/` chứa các ca tự động. Xem [kiến trúc](docs/ARCHITECTURE.md), [ma trận yêu cầu](docs/REQUIREMENTS_MATRIX.md), [kế hoạch kiểm thử](docs/TEST_PLAN.md), [nghiệm thu Windows](docs/WINDOWS_E2E_CHECKLIST.md) và [tiến độ](docs/PROGRESS.md). Kiểm thử tự động chưa xác nhận được toàn bộ thao tác trên máy Windows sạch, thời gian cài trong 15 phút hay kết nối từ điện thoại qua 4G/5G.

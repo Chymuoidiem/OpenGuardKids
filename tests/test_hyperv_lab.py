@@ -133,4 +133,5 @@ def test_failed_powershell_run_reports_its_error(tmp_path):
     assert lines and lines[-1].startswith("[LỖI] ")
     [run] = list(tmp_path.iterdir())
     transcript = (run / "transcript.txt").read_text(encoding="utf-8-sig", errors="replace")
-    assert "ogk-test-missing-vm" in transcript or "Get-VM" in transcript
+    assert "ogk-test-missing-vm" in transcript
+    assert result.message in transcript

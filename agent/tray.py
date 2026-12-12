@@ -15,7 +15,7 @@ import win32con
 import win32gui
 import win32ts
 
-from .ipc import exchange
+from .ipc import TRAY_START_TIMEOUT, exchange
 from .notices import PRIVACY, STARTUP, block_message, friendly_notice
 from .protocol import normalize_domain
 from .activity_windows import tray_sample
@@ -120,7 +120,22 @@ class Tray:
         self.atom = win32gui.RegisterClass(cls)
         self.hwnd = win32gui.CreateWindowEx(0, self.atom, TITLE, 0, 0, 0, 0, 0, 0, 0, cls.hInstance, None)
         self.icon = win32gui.LoadIcon(0, 32518)
-        self.install_icon()
+        self.start_deadline = time.monotonic() + TRAY_START_TIMEOUT
+        self.start_when_visible()
+
+    def start_when_visible(self):
+        # Explorer may not have created the notification area yet. Never send
+        # a pulse or sample activity while waiting for the first visible icon.
+        if (time.monotonic() >= self.start_deadline
+                or win32ts.WTSGetActiveConsoleSessionId() != self.session):
+            self.root.after(0, self.root.quit)
+            return
+        if not self.visible.is_set():
+            self.install_icon()
+        if not self.visible.is_set():
+            self.root.after(500, self.start_when_visible)
+            return
+        self.last_reply = time.monotonic()
         self.balloon(STARTUP)
         self.root.after(100, self.update)
         Thread(target=self.ipc_loop, name="ogk-tray-ipc", daemon=True).start()

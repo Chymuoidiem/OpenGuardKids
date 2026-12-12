@@ -285,6 +285,7 @@ def build_action_script(
             + "} catch {\n"
             + "    $exitCode = 1\n"
             + "    $failure = $_.Exception.Message\n"
+            + "    Write-Host ('[LỖI] VM ' + $VmName + ' - ' + $failure)\n"
             + "    try { Say ('[LỖI] ' + $failure) } catch {}\n"
             + "    try { Write-Result $false $failure } catch {\n"
             + "        $fallback = [ordered]@{ ok = $false; message = ($failure + ' | ' + $_.Exception.Message) }\n"

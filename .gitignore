@@ -10,3 +10,7 @@ __pycache__/
 .uv-cache/
 /OpenGuardKids-ChildInstaller/
 /.ogk-child-runtime/
+/OpenGuardKids-ChildPC.zip
+/OpenGuardKids-ChildPC.zip.tmp
+/OpenGuardKids-CA.cer
+*.py[co]

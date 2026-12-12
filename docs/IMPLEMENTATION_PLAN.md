@@ -1,5 +1,14 @@
 # Kế hoạch triển khai OpenGuard Kids
 
+## Kiểm tra còn lại sau ngày 13/12/2026
+
+1. Trên VM sạch, đo thời gian cài theo README. Thử phiên đăng nhập Standard User đầu tiên khi Explorer tải chậm, kiểm tra biểu tượng, khởi động lại, gỡ và hoàn nguyên mạng.
+2. Chạy [checklist E2E](WINDOWS_E2E_CHECKLIST.md) trên các máy được phép. Đo khóa thực, độ trễ, phục hồi, kiểm tra DNS trong trình duyệt và thu dữ liệu M1–M6 theo [kế hoạch kiểm thử](TEST_PLAN.md).
+
+### Nghiệm thu Tailscale ngoài mạng nhà
+
+Dùng cùng địa chỉ HTTPS của máy chủ cho dashboard và Agent. Đăng nhập Tailscale trên máy chủ, điện thoại và máy Windows thử nghiệm. Bấm **Dùng IP Tailscale** hoặc chạy launcher với `--bind-ip`, xác nhận Agent online, rồi duyệt yêu cầu xin giờ khi điện thoại dùng Wi-Fi ngoài nhà hoặc 4G/5G. [Các bước nghiệm thu](TAILSCALE.md#kiểm-tra-trên-wi-fi-và-mạng-di-động)
+
 Ngày lập: 2026-11-12. Đây là thiết kế giai đoạn 0 cho toàn bộ sản phẩm được phép trong DOCX và MASTER_PROMPT. Tại mốc P00 chưa có feature code, migration, service hoặc test runtime; trạng thái hiện tại nằm ở mục cập nhật bên dưới. [Ma trận](REQUIREMENTS_MATRIX.md) giữ mọi yêu cầu và mức gốc; [quyết định](DECISIONS.md) ghi diễn giải/mâu thuẫn; [tiến độ](PROGRESS.md) ghi bằng chứng thực tế.
 
 ## Trạng thái triển khai ngày 2026-11-13

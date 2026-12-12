@@ -1,5 +1,14 @@
 # Tiến độ OpenGuard Kids
 
+## Kiểm tra toàn dự án và hướng dẫn hai máy (13/12/2026)
+
+- Đồng bộ main đến `4fa5f9d`, gộp hai phần nhật ký. Đối chiếu [đề bài Word](requirements/DoAn_UD_QL_SD_PC_TreEm.docx) với [ma trận yêu cầu](REQUIREMENTS_MATRIX.md).
+- Windows x64, Python 3.14.3, uv 0.11.2. Lần đầu đạt 259/260 ca. `hyperv_lab.py` đã ghi lỗi vào tệp kết quả nhưng thiếu lỗi trong transcript khi không có Get-VM. Đã sửa và tăng yêu cầu kiểm tra tên VM lẫn nguyên nhân trong `tests/test_hyperv_lab.py`.
+- `agent/ipc.py`, `agent/tray.py`, `agent/windows_service.py`, `tests/test_windows_agent.py` xử lý tình huống đăng nhập lần đầu ở mục 12/12. Mô phỏng Explorer chậm và mất tín hiệu đã đạt. Chưa tái kiểm trên VM.
+- `run_lan_server.py`, `start_openguardkids.py`, `run_app.ps1`, `tests/test_child_installer.py` bổ sung chọn IP Tailscale, kiểm tra địa chỉ lắng nghe, đọc log ngay khi bật server và giữ nguyên tiến trình khác khi cổng bận. Trong thư mục tạm với môi trường mới từ uv.lock, dùng IP Tailscale thật của chính máy chủ và cổng trống. Trang chủ trả 200, loopback không nhận kết nối trên cổng đó, đăng nhập thành công, có hai hồ sơ mẫu, tạo được mã 8 ký tự, gói Agent xác thực TLS và pin, ZIP không có khóa riêng hay SQLite. Kiểm tra riêng nút Tk trên giao diện ẩn cũng lấy đúng IP.
+- Chạy `uv run --locked --no-sync python -m pytest -q` kèm xuất XML, **267 đạt, 0 lỗi, 0 bỏ qua trong 288,40 giây**. Có 60 cảnh báo xuất thuộc tính XML xunit2. Chạy lại nhóm DNS với `-o junit_family=legacy` đạt 60/60, đủ thuộc tính, hết cảnh báo. `node --check` đạt cho dashboard và tiện ích giờ học.
+- Cập nhật [README](../README.md), [Tailscale](TAILSCALE.md), lệnh uv, các tài liệu vận hành và theo dõi. Còn thiếu Hyper-V trên máy này, máy Windows thứ hai và điện thoại ngoài mạng. Xem [bước tiếp theo](IMPLEMENTATION_PLAN.md).
+
 ## Ngắt kết nối tới trang vừa bị chặn (12/12/2026)
 
 - Mới [`agent/connection_cutter.py`](../agent/connection_cutter.py) ([D68](DECISIONS.md#chặn-website-đang-mở-mà-không-cần-mở-lại-trình-duyệt-2026-12-12)): `ConnectionCutter` nhận địa chỉ từ DNS proxy, đánh giá lại tên miền mỗi giây bằng `Agent.domain_decision` (chỉ đọc hạn mức) và đóng kết nối của phiên trẻ tới trang vừa bị chặn trong 90 giây. `DNSProxy` có tham số `resolved`; khi bật, không trả AAAA cho tên miền đang lọc. Service tạo cutter cùng listener DNS và bật/gỡ quy tắc tường lửa chặn QUIC; `Install-WindowsAgent.ps1 -Action RemoveService` xóa quy tắc còn sót.
@@ -7,6 +16,12 @@
 - Kiểm thử: 10 ca mới trong [`test_connection_cutter.py`](../tests/test_connection_cutter.py) (bảng kết nối, lệnh đóng và tường lửa giả lập; thứ tự byte của `MIB_TCPROW`; proxy trả IPv4 và giữ lại AAAA; Agent đóng kết nối wikipedia khi phụ huynh chặn) đạt. Toàn bộ pytest: **260 passed** (289 giây).
 - Nghiệm thu VM Hyper-V OGK-Child-A (Windows 11 Pro, 12/12/2026): Service LocalSystem đổi DNS card sang `127.0.0.1` và tạo quy tắc QUIC khi `ogk.child` đăng nhập; phụ huynh chặn wikipedia.org trên dashboard ("Lưu bộ lọc") thì tab Edge đang mở ngừng tải mà không cần mở lại trình duyệt; "Ngưng chặn" cho vào lại (người dùng xác nhận). Chưa đo số giây cụ thể; chưa thử YouTube/QUIC.
 - Phát hiện khi nghiệm thu (có từ trước, chưa sửa): lần đăng nhập ĐẦU TIÊN của tài khoản trẻ, Tray chậm hơn `TRAY_START_TIMEOUT` 10 giây nên Service tự dừng ("tray is unavailable") và cần quản trị viên khởi động lại.
+
+## Kết nối qua Tailscale
+
+- Hoàn tác các tệp thử nghiệm triển khai VPS. Tailscale đã được cài trên máy Windows chạy checkout Bright. Launcher thêm tùy chọn `--bind-ip`, và gói cài Agent tiếp tục có origin, CA lab và SPKI pin tương ứng.
+- Kiểm thử installer, HTTPS và ghép đôi qua HTTPS/WSS đạt 20 ca. Máy chủ đã kết nối Tailscale và dashboard trả HTTP 200 qua IP VPN thực tế. Kiểm tra CA, hostname và SPKI pin của Agent đều đạt. Gói ZIP máy trẻ đã được xác minh. Còn cần thử từ điện thoại 4G/5G và ghép đôi máy Windows thử nghiệm ngoài máy chủ.
+- README tách cài đặt lần đầu trên hai máy và cách dùng lại sau khi ghép đôi. Dọn thư mục installer sinh tự động sau khi đối chiếu với gói ZIP. Đã kiểm tra 16 liên kết/mục nội bộ, chạy lại 3 ca TLS/ghép đôi và xác nhận dashboard Tailscale vẫn phản hồi sau khi dọn.
 
 ## Lọc website tự động trên Máy Con (27/11/2026)
 
@@ -476,7 +491,7 @@ Chrome trên HTTPS loopback với hồ sơ demo kiểm tra bố cục ở 320, 3
 
 ## Tích hợp server LAN/VM với giao diện trẻ (2026-11-25)
 
-Tích hợp trình khởi chạy LAN, tham số PowerShell, tài liệu và kiểm thử từ nhánh Adding-Lan-Conection-Suport vào bản có giao diện trẻ 7485280. Chế độ LAN hỗ trợ HTTPS IPv4/IPv6, gói cài đặt cho máy trẻ cùng SPKI pin, cơ sở dữ liệu và mật khẩu demo riêng. [Hướng dẫn LAN](../README.md#chạy-server-cho-máy-ảo-hoặc-máy-trẻ-trong-mạng-lanlab)
+Tích hợp trình khởi chạy LAN, tham số PowerShell, tài liệu và kiểm thử từ nhánh Adding-Lan-Conection-Suport vào bản có giao diện trẻ 7485280. Chế độ LAN hỗ trợ HTTPS IPv4/IPv6, gói cài đặt cho máy trẻ cùng SPKI pin, cơ sở dữ liệu và mật khẩu demo riêng. [Hướng dẫn LAN](../README.md#3-bật-máy-chủ-trong-openguard-kids)
 
 Kiểm thử trên Windows với HTTPS loopback đã xác minh chứng chỉ đa SAN, xuất gói cài đặt, ghép đôi hai client mô phỏng, đồng bộ hạn mức và hành vi hiện tại của giao diện trẻ. Kết nối từ máy trẻ qua mạng LAN vật lý vẫn chờ thử với hai thiết bị.
 

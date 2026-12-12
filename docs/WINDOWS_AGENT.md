@@ -8,7 +8,7 @@ Nút **Mở bản mô phỏng** và tùy chọn `start_openguardkids.py --demo-c
 
 1. Chuẩn bị CA/chứng chỉ lab có SAN đúng hostname của backend. Đặt `OGK_ORIGIN` đúng origin đó và dùng `alembic upgrade head` trước khi khởi động HTTPS. Tính pin từ **chứng chỉ đã nhận qua kênh tin cậy**:
    ```powershell
-   uv run --locked --no-install-project python -c "import ssl; from pathlib import Path; from agent.transport import spki_pin; print(spki_pin(ssl.PEM_cert_to_DER_cert(Path('lab-cert.pem').read_text())))"
+   uv run --locked --no-sync python -c "import ssl; from pathlib import Path; from agent.transport import spki_pin; print(spki_pin(ssl.PEM_cert_to_DER_cert(Path('lab-cert.pem').read_text())))"
    ```
 2. Bạn có thể nhấp đúp **`install_child_agent.bat`** (chạy [`install_child_agent.py`](../install_child_agent.py) bằng giao diện đồ họa, hoặc thêm `--cli` cho menu dòng lệnh) để tự dò Python x64 trong `Program Files`, `uv.exe`, tài khoản Standard User của trẻ, tính SPKI pin từ `lab-cert.pem`, kiểm tra kết nối TLS tới server và chạy cài đặt/kiểm tra/gỡ dịch vụ. Hoặc trong **Windows PowerShell 5.1 nâng quyền** ở VM, xem trước bằng `powershell.exe -NoProfile -File .\scripts\Install-WindowsAgent.ps1`. Sau đó chạy lệnh cài đặt với các đường dẫn thật:
    ```powershell
@@ -19,14 +19,14 @@ Nút **Mở bản mô phỏng** và tùy chọn `start_openguardkids.py --demo-c
 4. Từ máy quản trị có thể đến backend, dùng API hoặc script lab. Mật khẩu chỉ nhập ở prompt. Trước hết dùng `--child-id` của hồ sơ giả trong backend, hoặc `GET /children` để tìm hồ sơ trong một phiên parent đã đăng nhập. Ví dụ PowerShell:
    ```powershell
    $vmArgs = @('--authorized-vm','--origin',$origin,'--ca',$caFile,'--pin',$pin,'--login','demo.parent')
-   uv run --locked --no-install-project python scripts/test_agent_vm_backend.py @vmArgs --mode pair-code --child-id $childId
-   uv run --locked --no-install-project python scripts/test_agent_vm_backend.py @vmArgs --mode devices
+   uv run --locked --no-sync python scripts/test_agent_vm_backend.py @vmArgs --mode pair-code --child-id $childId
+   uv run --locked --no-sync python scripts/test_agent_vm_backend.py @vmArgs --mode devices
    ```
    Nhập mã vào Tray và lấy Device ID của lần ghép đôi. Dùng `--otp` nếu parent đã bật TOTP. Các lệnh sau dùng ID của thiết bị VM:
    ```powershell
-   uv run --locked --no-install-project python scripts/test_agent_vm_backend.py @vmArgs --mode heartbeat --device-id $deviceId
-   uv run --locked --no-install-project python scripts/test_agent_vm_backend.py @vmArgs --mode lock --device-id $deviceId
-   uv run --locked --no-install-project python scripts/test_agent_vm_backend.py @vmArgs --mode unlock --device-id $deviceId
+   uv run --locked --no-sync python scripts/test_agent_vm_backend.py @vmArgs --mode heartbeat --device-id $deviceId
+   uv run --locked --no-sync python scripts/test_agent_vm_backend.py @vmArgs --mode lock --device-id $deviceId
+   uv run --locked --no-sync python scripts/test_agent_vm_backend.py @vmArgs --mode unlock --device-id $deviceId
    ```
 
 Các ca **chưa nghiệm thu trên VM** phải ghi kết quả thực tế riêng:
@@ -38,7 +38,7 @@ Các ca **chưa nghiệm thu trên VM** phải ghi kết quả thực tế riên
 | V-AG03 | Đo nhịp tim 60 s và đối chiếu `quota_used_sec` với số giây hạn mức chung đã ghi nhận trên thiết bị. Gửi Khóa ngay từ phiên tương tác và xác nhận thông báo rồi tới màn hình khóa. Đăng nhập lại trong TTL trước khi gỡ lệnh phải khóa lại. Gửi Gỡ khóa và xác nhận Windows vẫn yêu cầu đăng nhập. Script đo từ lúc gửi đến ACK. Agent chỉ ghi ACK khóa sau thông báo khóa của SCM. |
 | V-AG04 | Sau khi Tray hoạt động, đóng hoặc treo Tray trong VM rồi kiểm tra SCM đã dừng, DNS lab đã khôi phục và `--mode expect-no-tray` không thấy heartbeat mới. Thử riêng không đăng ký được icon lúc khởi động và chuyển sang SID không được ghép đôi. Sau khi sửa lý do không hiển thị được icon, khởi động lại Service từ tài khoản quản trị. |
 
-Khi Service mới khởi động, nó đợi phiên console của SID đã cài và pulse xác thực từ Tray trước khi mở Agent, bộ đếm, kết nối server hoặc listener DNS. Khi Tray không thể mở, mất lease, thoát hoặc phiên đã quản lý kết thúc, Service dừng có chủ đích. Nếu đã bật DNS qua script lab, Service khôi phục cấu hình đã sao lưu. Qua lần đăng nhập tiếp theo, quản trị viên có thể khởi động lại Service và bật lại DNS lab nếu cần. SCM Recovery vẫn dành cho sự cố Service bị kết thúc bất ngờ.
+Sau khi gọi tiến trình Tray, Service chờ tối đa 60 giây để Windows tạo vùng thông báo. Service đợi phiên console của SID đã cài và pulse xác thực từ Tray trước khi mở Agent, bộ đếm, kết nối server hoặc listener DNS. Khi Tray không thể mở, mất lease, thoát hoặc phiên đã quản lý kết thúc, Service dừng có chủ đích. Nếu đã bật DNS qua script lab, Service khôi phục cấu hình đã sao lưu. Qua lần đăng nhập tiếp theo, quản trị viên có thể khởi động lại Service và bật lại DNS lab nếu cần. SCM Recovery vẫn dành cho sự cố Service bị kết thúc bất ngờ.
 | V-AG05 | Với kiểm soát có sẵn, tắt backend lab và giữ Tray; kiểm tra fail-open khi mất mốc sau restart và giới hạn thời gian từ lần heartbeat tin cậy. Khởi động lại backend kiểm tra tải lại policy và đồng bộ sự kiện. Dùng fixture đồng hồ để kiểm ranh giới 72 giờ; không chỉnh giờ hệ điều hành thật. |
 | V-AG06 | Test pin sai qua pytest; trên VM cập nhật pin theo quy trình bên dưới. Giữ CA và hostname đúng, xoay chứng chỉ với pin mới, rồi bỏ pin cũ. Kiểm tra trường hợp IPC đối tác sai bằng bài named pipe cục bộ và kiểm tra ACL thực ở VM. |
 | V-AG07 | Dùng `Install-WindowsAgent.ps1 -Action RemoveService -Apply` từ thư mục nguồn trong VM. Xác thực parent tại máy. Kiểm tra audit, credential thu hồi, Tray/SCM dừng, DNS trở về giá trị ban đầu và dữ liệu cục bộ đã xóa. Ca này còn BLOCKED. |
@@ -51,6 +51,6 @@ Policy ACK xác nhận cache đã được kiểm tra và hoạt động trong A
 
 ## Gỡ cài đặt có xác thực
 
-Chạy từ thư mục nguồn trên VM bằng Windows PowerShell 5.1 nâng quyền. Xem kế hoạch với `-Action RemoveService`. Thêm `-Apply` khi sẵn sàng. Người quản lý nhập tài khoản, mật khẩu và TOTP hoặc mã khôi phục ngay trên máy trẻ. Sau khi server ghi audit và thu hồi, script dừng enforcement/SCM, phục hồi DNS và cấu hình DoH đã sao lưu, rồi xóa dữ liệu và bộ cài. Các phiên bản cấu hình lab dùng proxy hoặc CA thủ công phải được trả về truy cập trực tiếp và gỡ đúng CA theo thumbprint trước khi xác nhận. Installer hiện không tạo firewall rule.
+Chạy từ thư mục nguồn trên VM bằng Windows PowerShell 5.1 nâng quyền. Xem kế hoạch với `-Action RemoveService`. Thêm `-Apply` khi sẵn sàng. Người quản lý nhập tài khoản, mật khẩu và TOTP hoặc mã khôi phục ngay trên máy trẻ. Sau khi server ghi audit và thu hồi, script dừng enforcement/SCM, phục hồi DNS và cấu hình DoH đã sao lưu, rồi xóa dữ liệu và bộ cài. Các phiên bản cấu hình lab dùng proxy hoặc CA thủ công phải được trả về truy cập trực tiếp và gỡ đúng CA theo thumbprint trước khi xác nhận. Khi lọc web hoạt động, Service chặn QUIC qua UDP 443. Khi dừng hoặc gỡ, quy tắc này được dọn.
 
 Nếu server không truy cập được, Administrator được phép dùng `-Action RemoveService -OfflineAdminRecovery -Apply` và nhập xác nhận tại máy. Sau khi server hoạt động trở lại, phụ huynh cần thu hồi thiết bị trong dashboard. Nếu hồ sơ đã xóa và agent chưa ACK, hãy cho agent kết nối để gửi ACK trước khi gỡ. [Các ca VM còn chờ](WINDOWS_E2E_CHECKLIST.md)

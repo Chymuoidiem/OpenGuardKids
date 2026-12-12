@@ -38,6 +38,12 @@ Write-Host "====================================================" -ForegroundCol
 Write-Host "       KHỞI CHẠY HỆ THỐNG OPENGUARD KIDS            " -ForegroundColor Cyan
 Write-Host "====================================================" -ForegroundColor Cyan
 
+$PortOwners = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique
+if ($PortOwners) {
+    Write-Host "LỖI: Cổng $Port đang được sử dụng (PID $PortOwners). Hãy dừng server cũ hoặc chọn cổng khác." -ForegroundColor Red
+    exit 1
+}
+
 Write-Host "[1/6] Kiểm tra môi trường & đồng bộ thư viện..." -ForegroundColor Yellow
 
 $UvExe = $null
@@ -167,19 +173,6 @@ if ($LanMode -and $SeedResult -contains "Created: demo.parent") {
 }
 Remove-Item Env:OGK_DEMO_PASSWORD -ErrorAction SilentlyContinue
 $env:OGK_ORIGIN = $OriginUrl
-
-$PortOwners = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique
-foreach ($OwnerPid in $PortOwners) {
-    $Proc = Get-Process -Id $OwnerPid -ErrorAction SilentlyContinue
-    if ($Proc -and -not $LanMode -and $Port -eq 8443 -and $Proc.ProcessName -like "python*") {
-        Write-Host " -> Phát hiện server cũ (PID $OwnerPid), đang đóng để giải phóng cổng $Port..." -ForegroundColor DarkYellow
-        Stop-Process -Id $OwnerPid -Force
-        Start-Sleep -Seconds 1
-    } elseif ($Proc) {
-        Write-Host "LỖI: Cổng $Port đang bị chiếm bởi '$($Proc.ProcessName)' (PID $OwnerPid). Hãy tắt ứng dụng này trước." -ForegroundColor Red
-        exit 1
-    }
-}
 
 Write-Host "[5/6] Lên lịch tự động mở Web Dashboard..." -ForegroundColor Yellow
 if (-not $NoBrowser) {

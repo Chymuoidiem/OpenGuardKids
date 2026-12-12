@@ -585,6 +585,56 @@ print(json.dumps({"bonus_seconds_today": transparency["bonus_seconds_today"], "l
         assert expect(client.get(f"{API}/commands/{cmd_body['operation_id']}"), 200)["status"] == "applied"
 
 
+@pytest.mark.parametrize("status", [
+    {"BackendState": "Stopped", "TailscaleIPs": ["100.101.102.103"]},
+    {"BackendState": "Running", "TailscaleIPs": ["fd00::1", "0.0.0.0", "192.168.1.10"]},
+    {"BackendState": "NeedsLogin"},
+    None,
+])
+def test_tailscale_rejects_missing_or_inactive_vpn(monkeypatch, status):
+    import start_openguardkids as launcher
+
+    def run(args, **kwargs):
+        if status is None:
+            raise FileNotFoundError
+        return subprocess.CompletedProcess(args, 0, json.dumps(status))
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(ValueError, match="Tailscale"):
+        launcher.tailscale_ipv4()
+
+
+def test_tailscale_parent_binds_only_selected_ip(monkeypatch, tmp_path):
+    import run_lan_server as lan
+    import start_openguardkids as launcher
+
+    ip = "100.101.102.103"
+    status = {"BackendState": "Running", "TailscaleIPs": ["fd00::1", ip]}
+
+    def run(args, **kwargs):
+        assert args[1:] == ["status", "--json", "--peers=false"]
+        return subprocess.CompletedProcess(args, 0, json.dumps(status))
+
+    monkeypatch.setattr(subprocess, "run", run)
+    host = launcher.tailscale_ipv4()
+    assert host == ip
+    bundle = tmp_path / "bundle"
+    info = lan.prepare_lan_environment(host, root=tmp_path, export_dir=bundle)
+    defaults = installer.detect_local_defaults(bundle)
+    assert defaults["origin"] == info["origin"] == f"https://{ip}:8443"
+    assert defaults["pins"] == [info["pin"]]
+    monkeypatch.setattr(launcher, "prepare_parent_lan_via_subprocess", lambda *args, **kwargs: info)
+    monkeypatch.setattr(launcher, "wait_for_server_ready", lambda origin, **kwargs: {"origin": origin})
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **kwargs: args)
+    readers = []
+    result = launcher.execute_mode_pipeline("lan-parent", host=host, root=tmp_path, open_browser=False,
+                                            stream_output=True, on_process=readers.append)
+    args = result["proc"]
+    assert readers == [args]
+    assert args[args.index("-ListenHost") + 1] == args[args.index("-PublicHost") + 1] == ip
+    assert "0.0.0.0" not in args
+
+
 def test_lan_server_prep_multi_san_reuse_and_bundle_tls(app, tmp_path):
     import uvicorn
     from threading import Thread
@@ -597,6 +647,16 @@ def test_lan_server_prep_multi_san_reuse_and_bundle_tls(app, tmp_path):
     ipv6 = lan.prepare_lan_environment("fd00::50", root=tmp_path / "ipv6", export_dir=None)
     assert ipv6["listen_host"] == "::"
     assert "fd00::50" in ipv6["sans"]
+
+    vpn = lan.prepare_lan_environment("100.100.101.102", root=tmp_path / "vpn",
+                                      export_dir=tmp_path / "vpn-child", bind_ip=True)
+    assert vpn["listen_host"] == vpn["public_host"] == "100.100.101.102"
+    assert vpn["origin"] == "https://100.100.101.102:8443"
+    assert "100.100.101.102" in vpn["sans"]
+    vpn_args = lan.build_run_app_ps_args(vpn)
+    assert vpn_args[vpn_args.index("-ListenHost") + 1] == "100.100.101.102"
+    with pytest.raises(ValueError, match="--bind-ip"):
+        lan.prepare_lan_environment("ogk-lab.local", root=tmp_path, export_dir=None, bind_ip=True)
     for bad in ("", "https://192.168.1.50", "192.168.1.50:8443", "0.0.0.0"):
         with pytest.raises(ValueError):
             lan.normalize_public_host(bad)
