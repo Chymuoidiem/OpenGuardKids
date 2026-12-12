@@ -69,6 +69,9 @@ class Resolver:
 
 TIMED_CATEGORIES = frozenset({"entertainment", "games"})
 TIMED_TTL = 30
+# Every other answer is capped too, so a parent's newly added block reaches the OS/browser
+# cache within a minute even when the system cache could not be flushed.
+ANSWER_TTL = 60
 
 
 def clamp_ttl(response, limit):
@@ -78,10 +81,22 @@ def clamp_ttl(response, limit):
     return response
 
 
+def flush_system_cache():
+    """Drop the Windows DNS client cache so a new policy applies to the next lookup
+    (including names that were answered NXDOMAIN before a parent unblocked them)."""
+    import ctypes
+
+    if not ctypes.WinDLL("dnsapi").DnsFlushResolverCache():
+        raise OSError("DnsFlushResolverCache failed")
+
+
 class DNSProxy:
-    def __init__(self, upstream, decide, blocked, queried=None):
+    def __init__(self, upstream, decide, blocked, queried=None, resolved=None):
         self.upstream = upstream
         self.decide, self.blocked, self.queried = decide, blocked, queried
+        # resolved(domain, ipv4_addresses): lets the agent reset connections once a site turns blocked.
+        # With it set, filtered names get no AAAA answers, because only IPv4 connections can be reset.
+        self.resolved = resolved
 
     @staticmethod
     def error(request, code):
@@ -152,6 +167,8 @@ class DNSProxy:
                         self.blocked(domain, decision)
                     elif decision and decision.action == "rewrite":
                         response = self.rewrite(request, response, decision.target)
+                    elif decision and self.resolved and q.rdtype == dns.rdatatype.AAAA:
+                        pass  # NOERROR without records: the browser connects over IPv4.
                     else:
                         upstream = self.upstream.resolve(request)
                         response.set_rcode(upstream.rcode())
@@ -159,8 +176,13 @@ class DNSProxy:
                         response.answer = upstream.answer
                         response.authority = upstream.authority
                         response.additional = upstream.additional
+                        if decision and self.resolved and q.rdtype == dns.rdatatype.A:
+                            self.resolved(domain, [item.address for rrset in response.answer
+                                                   if rrset.rdtype == dns.rdatatype.A for item in rrset])
                     if decision and decision.action != "block" and (decision.timed or decision.category in TIMED_CATEGORIES):
                         clamp_ttl(response, TIMED_TTL)
+                    else:
+                        clamp_ttl(response, ANSWER_TTL)
             except (OSError, EOFError, ValueError, dns.exception.DNSException):
                 response = self.error(request, dns.rcode.SERVFAIL)
         limit = 65535 if tcp else max(512, min(request.payload, 1232))

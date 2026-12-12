@@ -44,6 +44,17 @@ def test_ui5_commands_distinguish_receipt_acknowledgment_and_expiry(client, cloc
     clock.advance(60)
     assert expect(client.get(API + f"/commands/{command['id']}"), 200)["status"] == "expired"
 
+    # "Hủy khóa máy ngay" replaces a Lock now that the device has not applied yet.
+    assert "cancel_lock:{title:'Hủy khóa máy ngay'" in client.get("/dashboard.js").text
+    lock = issue("lock_now")
+    cancel = issue("cancel_lock")
+    superseded = expect(client.get(API + f"/commands/{lock['id']}"), 200)
+    assert (superseded["status"], superseded["result"]) == ("expired", "superseded")
+    assert [row["kind"] for row in control()["commands"]] == ["cancel_lock"]
+    ack = expect(client.post(API + f"/commands/{cancel['id']}/ack", headers=bearer(device),
+                             json={"result": "applied"}), 200)
+    assert ack["status"] == "applied"
+
 
 def test_ui5_pause_and_audit_remain_scoped(client, clock):
     parent(client)

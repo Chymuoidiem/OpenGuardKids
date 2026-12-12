@@ -37,6 +37,42 @@ def test_ui4_website_policy_round_trip_keeps_other_f2_settings(client):
     assert stored["schedule"] == original["schedule"]
 
 
+def test_ui4_website_rule_toggle_unblocks_and_blocks_again(client):
+    # The dashboard's "Ngưng chặn" / "Chặn" buttons resend the saved policy with one rule's action flipped.
+    assert "'Ngưng chặn'" in client.get("/dashboard.js").text
+    parent(client)
+    profile = child(client)
+    path = f"/policy/{profile['id']}"
+
+    def save(update):
+        current = client.get(API + path)
+        payload = draft(expect(current, 200)["payload"])
+        update(payload)
+        for rule in payload["domain_rules"]:
+            rule.pop("actor", None)
+        headers = {"If-Match": current.headers["etag"], "Idempotency-Key": str(uuid4())}
+        expect(mutation(client, "PUT", path, payload, headers=headers), 200)
+        return expect(client.get(API + path), 200)["payload"]["domain_rules"]
+
+    rule_id = str(uuid4())
+    other = {"id": str(uuid4()), "domain": "learn.example", "action": "allow", "include_subdomains": True}
+    stored = save(lambda p: p.__setitem__("domain_rules", [
+        {"id": rule_id, "domain": "wikipedia.org", "action": "block", "include_subdomains": True,
+         "category": "education"}, other]))
+    assert {row["domain"]: row["action"] for row in stored} == {"wikipedia.org": "block", "learn.example": "allow"}
+
+    def flip(target):
+        def update(payload):
+            next(row for row in payload["domain_rules"] if row["id"] == rule_id)["action"] = target
+        return update
+
+    stored = save(flip("allow"))
+    assert {row["domain"]: (row["action"], row["include_subdomains"]) for row in stored} == {
+        "wikipedia.org": ("allow", True), "learn.example": ("allow", True)}
+    stored = save(flip("block"))
+    assert {row["domain"]: row["action"] for row in stored} == {"wikipedia.org": "block", "learn.example": "allow"}
+
+
 def test_ui4_review_and_task_history_preserve_scope_and_single_reward(client, app, clock):
     parent(client, "ui4.owner")
     profile = child(client)

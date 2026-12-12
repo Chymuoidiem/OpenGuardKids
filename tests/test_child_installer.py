@@ -194,6 +194,32 @@ def test_web_filter_defaults_prefer_real_adapter_and_its_resolver():
     assert installer.choose_web_filter_defaults([]) is None
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="pywin32 service host")
+def test_install_warms_the_service_up_before_the_scm_30_second_start():
+    # A cold first start compiles ~500 modules; under antivirus in a VM it missed the SCM limit.
+    script = (ROOT / "scripts" / "Install-WindowsAgent.ps1").read_text(encoding="utf-8")
+    assert "--compile-bytecode" in script and "$bootstrap warmup" in script
+    assert script.index("$bootstrap warmup") < script.index("New-Service @parameters")
+    result = subprocess.run([sys.executable, "-I", "-S", str(ROOT / "agent_bootstrap.py"), "warmup"],
+                            capture_output=True, text=True, timeout=180)
+    assert result.returncode == 0, result.stderr
+
+
+def test_web_filter_defaults_accept_hyperv_guest_adapter_but_not_host_switch():
+    # Inside a Hyper-V VM the only NIC is the synthetic "Microsoft Hyper-V Network Adapter".
+    guest = {"name": "Ethernet", "description": "Microsoft Hyper-V Network Adapter",
+             "gateway": "192.168.2.1", "metric": 15, "dns": ["192.168.2.1"]}
+    assert installer.choose_web_filter_defaults([guest]) == {
+        "interface": "Ethernet", "upstream": "192.168.2.1", "source": "dns", "others": []}
+    assert installer.choose_web_filter_defaults([{**guest, "description": "Microsoft Hyper-V Network Adapter #2"}])
+    # On a Hyper-V host the switch adapters stay excluded.
+    host_switch = {"name": "vEthernet (OGK-LAN)", "description": "Hyper-V Virtual Ethernet Adapter",
+                   "gateway": "192.168.2.1", "metric": 15, "dns": ["192.168.2.1"]}
+    assert installer.choose_web_filter_defaults([host_switch]) is None
+    assert installer.choose_web_filter_defaults(
+        [{**host_switch, "description": "Microsoft Hyper-V Network Adapter"}]) is None
+
+
 def test_web_filter_status_reads_intent_and_backup(tmp_path):
     missing = installer.read_web_filter_status(tmp_path)
     assert missing["known"] is False
@@ -779,3 +805,27 @@ def test_launcher_reauth_checks_parent_role_and_paired_device(monkeypatch):
 
     monkeypatch.setattr(launcher, "PinnedParentClient", unavailable)
     assert not launcher.verify_parent_unlock(**arguments)[0]
+
+
+def test_clean_ps_lines_keeps_clixml_errors_and_warnings():
+    # powershell.exe -EncodedCommand with redirected stderr reports `throw` only as CLIXML.
+    stderr = (
+        "#< CLIXML\r\n"
+        '<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">'
+        '<Obj S="progress" RefId="0"><TN RefId="0"><T>System.Management.Automation.PSCustomObject</T></TN></Obj>'
+        '<S S="warning">Ki&#7875;m tra m&#7841;ng_x000D__x000A_</S>'
+        '<S S="Error">Kh&#244;ng t&#236;m th&#7845;y t&#224;i kho&#7843;n ogk.child_x000D__x000A_</S>'
+        '<S S="Error">At line:1 char:200_x000D__x000A_</S>'
+        '<S S="Error">+ ... throw _x000D__x000A_</S>'
+        '<S S="Error">    + CategoryInfo          : OperationStopped_x000D__x000A_</S>'
+        "</Objs>\r\n"
+    )
+    assert installer._clean_ps_lines("Đang cài\r\n" + stderr) == [
+        "Đang cài", "[CẢNH BÁO] Kiểm tra mạng", "[LỖI] Không tìm thấy tài khoản ogk.child"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell only")
+def test_run_ps_encoded_reports_throw_message():
+    code, out = installer.run_ps_encoded("throw 'Use a standard local or domain Windows account.'", timeout=60)
+    assert code != 0
+    assert "[LỖI] Use a standard local or domain Windows account." in out

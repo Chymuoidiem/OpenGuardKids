@@ -115,6 +115,8 @@ if ($Action -eq 'RemoveService') {
     if (Test-Path -LiteralPath (Join-Path $data 'f2-network-backup.json')) {
         & (Join-Path $PSScriptRoot 'Set-F2LabNetwork.ps1') -Action Restore -Apply
     }
+    # The service removes its QUIC rule when it stops; this covers a service that crashed.
+    & netsh.exe advfirewall firewall delete rule 'name=OpenGuard Kids - QUIC (UDP 443)' | Out-Null
     if (Test-Path -LiteralPath (Join-Path $data 'config.json')) {
         $currentSettings = Get-Content -Raw -LiteralPath (Join-Path $data 'config.json') | ConvertFrom-Json
         if ($currentSettings.https_lab) {
@@ -196,7 +198,7 @@ try {
         $env:UV_PROJECT_ENVIRONMENT = Join-Path $install '.venv'
         Push-Location $install
         try {
-            & $uv sync --locked --no-install-project --no-dev --no-managed-python --python $python --link-mode copy
+            & $uv sync --locked --no-install-project --no-dev --no-managed-python --python $python --link-mode copy --compile-bytecode
             Assert-NativeSuccess 'Dependency install'
         } finally { Pop-Location }
     } finally { $env:UV_PROJECT_ENVIRONMENT = $previousVenv }
@@ -204,6 +206,12 @@ try {
     $bootstrap = Join-Path $install 'agent_bootstrap.py'
     & $hostExe -I -c 'import servicemanager,win32ts,tkinter'
     Assert-NativeSuccess 'Installed runtime check'
+    # The SCM allows a new service 30 s to connect. Compile the agent and import it once with
+    # the service's own interpreter now, so the first start does not compile or scan ~500 files.
+    & $python -I -m compileall -q (Join-Path $install 'agent') (Join-Path $install 'server')
+    Assert-NativeSuccess 'Bytecode compile'
+    & $python -I -S $bootstrap warmup
+    Assert-NativeSuccess 'Service warm-up'
 
     $binPath = '"' + $python + '" -I -S "' + $bootstrap + '" service'
     $parameters = @{
@@ -216,7 +224,14 @@ try {
     Assert-NativeSuccess 'SCM recovery setup'
     & sc.exe failureflag $name 1
     Assert-NativeSuccess 'SCM recovery failure flag'
-    Start-Service -Name $name
+    try {
+        Start-Service -Name $name
+    } catch {
+        # A slow first start (antivirus, cold disk) can exceed the SCM's 30 s; the second is warm.
+        Write-Warning ('Service did not start in time; retrying once. ' + $_.Exception.Message)
+        Start-Sleep -Seconds 3
+        Start-Service -Name $name
+    }
 } catch {
     Write-Warning 'Installation failed; removing the service and directories created by this run.'
     if ($serviceCreated) {
