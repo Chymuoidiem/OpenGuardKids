@@ -43,7 +43,7 @@ Chạy PowerShell 5.1 với quyền Administrator **trong VM được ủy quy�
 
 ### Lọc website tự động trên Máy Con
 
-Trình cài Máy Con có ô **Bật lọc website** (mặc định tắt). Có thể bật sau khi cài bằng **Nâng cao → Bật lọc website (tự động)** hoặc lệnh:
+Trình cài Máy Con có ô **Bật lọc website** (mặc định tắt). Có thể bật sau khi cài bằng **Nâng cao → Bật lọc website (tự động)** hoặc chạy các lệnh dưới trong thư mục Máy Con đã xuất. Nếu thao tác từ mã nguồn, thay `.\install_child_agent.bat` bằng `.\run_app.bat --child`.
 
 ```powershell
 .\install_child_agent.bat web-filter --enable            # xem trước card mạng và upstream tự nhận
@@ -52,7 +52,7 @@ Trình cài Máy Con có ô **Bật lọc website** (mặc định tắt). Có t
 .\install_child_agent.bat web-filter --disable --apply   # xóa dns_auto và khôi phục DNS gốc
 ```
 
-Chế độ này gọi `Set-F2LabNetwork.ps1 -Action Auto`, chỉ lưu `dns_auto` vào `config.json` và không đổi DNS ngay. Mỗi lần Tray của trẻ sẵn sàng, Service mở listener `127.0.0.1:53` rồi gọi `-Action Enable -SkipRestart` cho card đã lưu. Khi Service dừng vì bất kỳ lý do nào, nó khôi phục DNS từ bản sao lưu. Khi khởi động, nó khôi phục bản sao lưu còn sót sau mất điện trước khi chờ Tray. Với máy có nhiều card (VPN, máy ảo), `-AllowAdditionalAdapters` chỉ lọc card đã chọn và trình cài liệt kê các card không được lọc. Danh mục mặc định chỉ chứa tên miền mô phỏng, nên phụ huynh cần thêm quy tắc cho tên miền cụ thể. Đóng hẳn Chrome/Edge để chính sách tắt DoH có hiệu lực.
+Chế độ này gọi `Set-F2LabNetwork.ps1 -Action Auto`, chỉ lưu `dns_auto` vào `config.json` và không đổi DNS ngay. Mỗi lần Tray của trẻ sẵn sàng, Service mở listener `127.0.0.1:53` rồi gọi `-Action Enable -SkipRestart` cho card đã lưu. Khi Service dừng vì bất kỳ lý do nào, nó khôi phục DNS từ bản sao lưu. Khi khởi động, nó khôi phục bản sao lưu còn sót sau mất điện trước khi chờ Tray. Với máy có nhiều card (VPN, máy ảo), `-AllowAdditionalAdapters` chỉ lọc card đã chọn và trình cài liệt kê các card không được lọc. Các mục nhạy cảm trong danh mục mặc định dùng tên miền mô phỏng. Đóng hẳn Chrome/Edge để chính sách tắt DoH có hiệu lực.
 
 Restore được gọi khi `Install-WindowsAgent.ps1 -Action RemoveService -Apply`. Manifest trong thư mục ProgramData có ACL của Service. Ghi lại hiện trạng DHCP/static và DNS registration của NIC trước bài thử để đối chiếu. Khi SCM hết số lần restart sau sự cố, quản trị viên chạy Restore từ console để phục hồi DNS. Script mặc định in kế hoạch khi thiếu `-Apply`.
 
@@ -65,5 +65,5 @@ Trong Windows guest, nhập **chứng chỉ công khai** của CA test vào Trus
 ## Bằng chứng kiểm thử
 
 - [Đầu vào 50 + 10 ca](../tests/f2_domains.csv) và [kết quả theo từng ca](evidence/f2-domain-results.csv).
-- [Pytest F2](../tests/test_f2.py) và [JUnit toàn kho](evidence/f2-regression-final.xml). Các bài loopback dùng upstream mô phỏng và CA tạm. Nghiệm thu SCM, Tray thật, thay đổi DNS và browser thuộc checklist VM.
+- [Pytest F2](../tests/test_f2.py) và [JUnit toàn kho](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/f2-regression-final.xml). Các bài loopback dùng upstream mô phỏng và CA tạm. Nghiệm thu SCM, Tray thật, thay đổi DNS và browser thuộc checklist VM.
 

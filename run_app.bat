@@ -8,7 +8,7 @@ cd /d "%~dp0"
 
 if /i "%~1"=="--lan" goto :MODE_LAN
 if /i "%~1"=="--child" goto :MODE_CHILD
-if /i "%~1"=="--test" goto :MODE_TEST
+if /i "%~1"=="--test" goto :PROJECT_PYTHON
 
 set "DIRECT_MODE="
 set "PS_ARGS="
@@ -75,60 +75,30 @@ echo ========================================================
 echo     OPENGUARD KIDS - KHOI CHAY SERVER QUA LAN / VM
 echo ========================================================
 if not exist "run_lan_server.py" goto :NO_LAN_SCRIPT
-if exist ".venv\Scripts\python.exe" goto :LAN_RUN_VENV
 
+:PROJECT_PYTHON
+if exist ".venv\Scripts\python.exe" goto :RUN_PROJECT
+set "UV_EXE=uv"
 where uv >nul 2>nul
-if not errorlevel 1 goto :LAN_SYNC_UV
-if exist "%USERPROFILE%\.local\bin\uv.exe" goto :LAN_SYNC_LOCAL_UV
-echo [LOI] Chua co .venv va khong tim thay uv. Hay chay run_app.bat mot lan truoc de cai thu vien.
-pause
+if not errorlevel 1 goto :SYNC_PROJECT
+set "UV_EXE=%USERPROFILE%\.local\bin\uv.exe"
+if exist "%UV_EXE%" goto :SYNC_PROJECT
+echo [LOI] Khong tim thay uv. Hay chay python -m pip install uv.
 exit /b 1
 
-:LAN_SYNC_UV
-uv sync --locked --no-install-project
-if errorlevel 1 goto :CHECK_ERR
-goto :LAN_RUN_VENV
+:SYNC_PROJECT
+"%UV_EXE%" sync --locked --no-install-project
+if errorlevel 1 exit /b %ERRORLEVEL%
 
-:LAN_SYNC_LOCAL_UV
-"%USERPROFILE%\.local\bin\uv.exe" sync --locked --no-install-project
-if errorlevel 1 goto :CHECK_ERR
-
-:LAN_RUN_VENV
+:RUN_PROJECT
 if not exist ".venv\Scripts\python.exe" goto :NO_VENV
+if /i "%~1"=="--test" goto :RUN_TEST
 ".venv\Scripts\python.exe" "run_lan_server.py"%LAN_ARGS%
 goto :CHECK_ERR
 
-:MODE_TEST
-shift
-set "TEST_ARGS="
-:COLLECT_TEST_ARGS
-if "%~1"=="" goto :RUN_TEST
-set "TEST_ARGS=%TEST_ARGS% %1"
-shift
-goto :COLLECT_TEST_ARGS
-
 :RUN_TEST
-if not defined TEST_ARGS set "TEST_ARGS= -q"
-if exist ".venv\Scripts\python.exe" goto :TEST_RUN_VENV
-
-where uv >nul 2>nul
-if not errorlevel 1 goto :TEST_SYNC_UV
-if exist "%USERPROFILE%\.local\bin\uv.exe" goto :TEST_SYNC_LOCAL_UV
-echo [LOI] Chua co .venv va khong tim thay uv. Hay chay run_app.bat mot lan truoc de cai thu vien.
-exit /b 1
-
-:TEST_SYNC_UV
-uv sync --locked --no-install-project
-if errorlevel 1 exit /b %ERRORLEVEL%
-goto :TEST_RUN_VENV
-
-:TEST_SYNC_LOCAL_UV
-"%USERPROFILE%\.local\bin\uv.exe" sync --locked --no-install-project
-if errorlevel 1 exit /b %ERRORLEVEL%
-
-:TEST_RUN_VENV
-if not exist ".venv\Scripts\python.exe" goto :NO_VENV_CLI
-".venv\Scripts\python.exe" -m pytest%TEST_ARGS%
+rem Forward the original command line so cmd's SHIFT does not split option=value.
+".venv\Scripts\python.exe" -c "import sys, pytest; sys.exit(pytest.main(sys.argv[2:] or ['-q']))" %*
 exit /b %ERRORLEVEL%
 
 :FIND_STDLIB_PYTHON
@@ -243,10 +213,6 @@ exit /b 1
 :NO_VENV
 echo [LOI] Khong tim thay Python trong .venv\Scripts\python.exe.
 pause
-exit /b 1
-
-:NO_VENV_CLI
-echo [LOI] Khong tim thay Python trong .venv\Scripts\python.exe.
 exit /b 1
 
 :NO_PYTHON

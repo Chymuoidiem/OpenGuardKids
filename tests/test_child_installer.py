@@ -335,9 +335,9 @@ def test_batch_launcher_cli_pin_and_bundle(tmp_path):
     ca.cert_pem.write_to_path(ca_file)
     expected_pin = spki_pin(ssl.PEM_cert_to_DER_cert(cert_file.read_text(encoding="utf-8")))
 
-    bat = ROOT / "install_child_agent.bat"
+    bat = ROOT / "run_app.bat"
     proc = subprocess.run(
-        ["cmd.exe", "/c", str(bat), "pin", "--cert", str(cert_file)],
+        ["cmd.exe", "/c", str(bat), "--child", "pin", "--cert", str(cert_file)],
         cwd=str(ROOT),
         capture_output=True,
         text=True,
@@ -354,6 +354,7 @@ def test_batch_launcher_cli_pin_and_bundle(tmp_path):
             "cmd.exe",
             "/c",
             str(bat),
+            "--child",
             "export-bundle",
             "--dest",
             str(bundle_dir),
@@ -635,6 +636,22 @@ def test_tailscale_parent_binds_only_selected_ip(monkeypatch, tmp_path):
     assert "0.0.0.0" not in args
 
 
+def test_lan_certificates_use_data_and_reuse_legacy_paths(tmp_path):
+    import run_lan_server as lan
+    import start_openguardkids as launcher
+
+    host = "100.100.101.102"
+    first = lan.prepare_lan_environment(host, root=tmp_path, export_dir=None)
+    for field in ("ca_path", "cert_path", "key_path"):
+        path = Path(first[field])
+        assert path.parent == tmp_path / "data"
+        assert launcher._prefer_root_or_data(tmp_path, path.name) == path
+        path.rename(tmp_path / path.name)
+    old = lan.prepare_lan_environment(host, root=tmp_path, export_dir=None)
+    assert old["reused_cert"] and old["pin"] == first["pin"]
+    assert Path(old["cert_path"]).parent == tmp_path
+
+
 def test_lan_server_prep_multi_san_reuse_and_bundle_tls(app, tmp_path):
     import uvicorn
     from threading import Thread
@@ -712,7 +729,7 @@ def test_lan_server_prep_multi_san_reuse_and_bundle_tls(app, tmp_path):
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows launcher and PowerShell syntax check")
 def test_lan_launcher_bat_and_run_app_ps1_syntax():
     proc = subprocess.run(
-        ["cmd.exe", "/c", str(ROOT / "run_lan_server.bat"), "--help"],
+        ["cmd.exe", "/c", str(ROOT / "run_app.bat"), "--lan", "--help"],
         cwd=str(ROOT),
         capture_output=True,
         text=True,
@@ -736,11 +753,10 @@ def test_lan_launcher_bat_and_run_app_ps1_syntax():
 def test_startup_cmd_and_powershell_utf8_encoding(tmp_path):
     import start_openguardkids as launcher
 
-    for bat_name in ("run_app.bat", "run_lan_server.bat", "run_python_test.bat", "install_child_agent.bat"):
-        text = (ROOT / bat_name).read_text(encoding="utf-8")
-        assert "chcp 65001" in text, bat_name
-        assert "PYTHONUTF8=1" in text, bat_name
-        assert "PYTHONIOENCODING=utf-8" in text, bat_name
+    for text in ((ROOT / "run_app.bat").read_text(encoding="utf-8"), installer.CHILD_LAUNCHER_BAT):
+        assert "chcp 65001" in text
+        assert "PYTHONUTF8=1" in text
+        assert "PYTHONIOENCODING=utf-8" in text
     assert "chcp 65001" in installer.CHAY_MAY_CON_BAT
     assert "PYTHONIOENCODING=utf-8" in installer.CHAY_MAY_CON_BAT
 

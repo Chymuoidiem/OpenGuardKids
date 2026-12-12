@@ -82,7 +82,7 @@ def _first_existing_path(root: Path, *rel_paths: str) -> Path | None:
 
 
 def _prefer_root_or_data(root: Path, filename: str) -> Path:
-    return _first_existing_path(root, filename, f"data/{filename}") or (root / filename)
+    return _first_existing_path(root, filename, f"data/{filename}") or (root / "data" / filename)
 
 
 def _parse_port(raw: str) -> int:
@@ -257,6 +257,7 @@ def collect_system_status(root: Path = ROOT) -> dict:
             (root / "demo.sqlite3").is_file()
             or (root / "lan.sqlite3").is_file()
             or (root / "data" / "demo.sqlite3").is_file()
+            or (root / "data" / "lan.sqlite3").is_file()
         ),
         "lan_cert_ready": lan_ready,
         "lab_cert_ready": lab_ready,

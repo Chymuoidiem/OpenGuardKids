@@ -2,7 +2,7 @@
 
 ## Kiểm tra còn lại sau ngày 13/12/2026
 
-1. Trên VM sạch, đo thời gian cài theo README. Thử phiên đăng nhập Standard User đầu tiên khi Explorer tải chậm, kiểm tra biểu tượng, khởi động lại, gỡ và hoàn nguyên mạng.
+1. Trên VM sạch, đo thời gian cài theo README. Kiểm tra bản cài mới dùng `data/` và Máy Con chỉ cần gói đã xuất. Thử phiên đăng nhập Standard User đầu tiên khi Explorer tải chậm, kiểm tra biểu tượng, khởi động lại, gỡ và hoàn nguyên mạng.
 2. Chạy [checklist E2E](WINDOWS_E2E_CHECKLIST.md) trên các máy được phép. Đo khóa thực, độ trễ, phục hồi, kiểm tra DNS trong trình duyệt và thu dữ liệu M1–M6 theo [kế hoạch kiểm thử](TEST_PLAN.md).
 
 ### Nghiệm thu Tailscale ngoài mạng nhà

@@ -6,9 +6,9 @@ Tài liệu này khai báo phần nào của dự án có sự hỗ trợ của 
 
 | Giai đoạn | Công cụ | Phần được hỗ trợ | Cách kiểm chứng | Ghi chú |
 |---|---|---|---|---|
-| P00 → Task 5 (2026-11-12 → 2026-11-13) | Agent lập trình AI làm việc theo `AGENTS.md` và `docs/MASTER_PROMPT.md` | Phân tích DOCX, ma trận yêu cầu, kế hoạch, mã server/agent/dashboard, test, script và tài liệu | Pytest (regression cuối Task 5: 142 PASS), JUnit trong `docs/evidence/`, migration trên DB sạch, kiểm tra Chrome với API thật | **Nhóm cần ghi rõ tên công cụ/phiên bản đã dùng ở các phiên này**; repository không lưu thông tin đó |
+| P00 → Task 5 (2026-11-12 → 2026-11-13) | Agent lập trình AI làm việc theo `AGENTS.md` và `docs/MASTER_PROMPT.md` | Phân tích DOCX, ma trận yêu cầu, kế hoạch, mã server/agent/dashboard, test, script và tài liệu | Pytest (regression cuối Task 5: 142 PASS), [JUnit của lần chạy trước](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/task5-regression.xml), migration trên DB sạch, kiểm tra Chrome với API thật | **Nhóm cần ghi rõ tên công cụ/phiên bản đã dùng ở các phiên này**; repository không lưu thông tin đó |
 | Task 6 — tổng kiểm tra (2026-11-14) | Claude Code (mô hình Claude Opus 5.5, Anthropic) | Rà soát mã và kiến trúc, đối chiếu yêu cầu, tìm và sửa lỗi, viết test bổ sung, công cụ đo M4, cập nhật tài liệu | Chạy lại toàn bộ test trên môi trường cài từ `uv.lock`; mỗi bản sửa có test riêng trong `tests/test_task6.py`; bản sửa nhật ký xóa được kiểm tra ngược (tắt bản sửa thì test thất bại) | Không chạy được Windows E2E vì máy làm việc không có VM |
-| 13/12/2026 | OpenAI Codex | Đối chiếu đề bài, xử lý lỗi khởi động Tray và nhật ký Hyper-V, tích hợp chọn IP Tailscale, sửa hướng dẫn cài đặt và kiểm thử | 267 ca pytest đạt, thử nút Tk và HTTPS qua IP Tailscale cục bộ trên bản cài tạm | Chưa nghiệm thu lại VM, máy thứ hai hay 4G/5G |
+| 13/12/2026 | OpenAI Codex | Đối chiếu đề bài, xử lý lỗi khởi động Tray và nhật ký Hyper-V, tích hợp chọn IP Tailscale, gộp launcher, tách thư mục dữ liệu, sửa hướng dẫn cài đặt và kiểm thử | 268 ca pytest đạt, thử nút Tk và HTTPS qua IP Tailscale cục bộ trên bản cài tạm | Chưa nghiệm thu lại VM, máy thứ hai hay 4G/5G |
 
 ## Những gì AI không được dùng để làm
 

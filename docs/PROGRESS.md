@@ -1,5 +1,12 @@
 # Tiến độ OpenGuard Kids
 
+## Dọn thư mục và gộp launcher (13/12/2026)
+
+- Gộp các lệnh chạy, cài và kiểm thử vào `run_app.bat`. Chuyển phần xử lý ngắt kết nối Windows của `serve_quiet.py` vào `server/app/serve.py`. Bỏ 5 tệp khởi chạy trùng chức năng và 9 kết quả kiểm thử cũ. Các liên kết lịch sử trỏ về commit `8d2e435`. Vẫn giữ kết quả DNS từng miền, phép đo thời gian sau sửa và dữ liệu chuẩn bị VM.
+- `run_app.ps1`, `run_lan_server.py` và `start_openguardkids.py` hỗ trợ thư mục `data/` và đường dẫn cũ. Đã kiểm tra SHA-256 khi chuyển 13 tệp cục bộ. Trên bản sao tạm, đăng nhập HTTPS bằng hồ sơ mẫu với cả hai cách bố trí, xác nhận hồ sơ và pin giữ nguyên, thử từ chối hai bộ dữ liệu trùng nhau. Tailscale trên máy chủ trả HTTP 200, tạo mã và xuất bộ cài thành công.
+- Pytest đạt **268/268 trong 286,48 giây**. Khi launcher được sửa giữa lượt chạy, cmd báo lỗi sau khi pytest kết thúc. Đã kiểm tra lại bản batch cuối trong thư mục tạm có dấu tiếng Việt, tạo môi trường mới và chạy 28/28 ca installer. Kiểm tra riêng đầu ra lỗi trống và mã thoát đúng cho chạy thử, thu thập đủ 268 ca và bộ lọc không khớp ca nào.
+- Nghiệm thu máy Windows thứ hai và điện thoại vẫn theo [kế hoạch](IMPLEMENTATION_PLAN.md). Xem [hướng dẫn mới](../README.md).
+
 ## Kiểm tra toàn dự án và hướng dẫn hai máy (13/12/2026)
 
 - Đồng bộ main đến `4fa5f9d`, gộp hai phần nhật ký. Đối chiếu [đề bài Word](requirements/DoAn_UD_QL_SD_PC_TreEm.docx) với [ma trận yêu cầu](REQUIREMENTS_MATRIX.md).
@@ -100,7 +107,7 @@
 
 ## Trình cài đặt và file `.bat` riêng cho máy trẻ (25/11/2026)
 
-- Bổ sung [`install_child_agent.py`](../install_child_agent.py) và [`install_child_agent.bat`](../install_child_agent.bat) để hỗ trợ cài đặt và kiểm tra OpenGuard Kids Agent trên máy của trẻ (Windows 10/11 x64).
+- Bổ sung [`install_child_agent.py`](../install_child_agent.py) và [`install_child_agent.bat`](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/install_child_agent.bat) để hỗ trợ cài đặt và kiểm tra OpenGuard Kids Agent trên máy của trẻ (Windows 10/11 x64).
 - Chương trình chỉ dùng thư viện chuẩn Python 3.11+ (cùng `tkinter` ở chế độ đồ họa, tự chuyển sang `--cli` khi không có giao diện): tự dò Python x64 cài cho mọi người dùng trong `Program Files`, `uv.exe`, tài khoản Windows Standard User, tính SPKI SHA-256 pin từ tệp chứng chỉ X.509 (RSA/ECDSA/PEM/DER), kiểm tra kết nối TLS + SPKI pin tới `/api/v1/auth/csrf`, xuất gói cài đặt sạch `export-bundle` (loại trừ `lab.key`, `demo-master.key`, `demo.sqlite3`), và bọc các script [`Install-WindowsAgent.ps1`](../scripts/Install-WindowsAgent.ps1), [`Test-WindowsAgentVm.ps1`](../scripts/Test-WindowsAgentVm.ps1), [`Set-F2LabNetwork.ps1`](../scripts/Set-F2LabNetwork.ps1) bằng PowerShell `-EncodedCommand` có xem trước và xác nhận trước khi `-Apply`.
 - Tệp thay đổi: `install_child_agent.py`, `install_child_agent.bat`, `tests/test_child_installer.py`, `README.md`, `docs/WINDOWS_AGENT.md`, `docs/PROGRESS.md`.
 - Kiểm thử: kiểm tra cú pháp/AST stdlib-only, trích xuất SPKI pin, kiểm tra tham số và PowerShell dry-run, kiểm tra TLS + SPKI pin với server thật, xuất gói sạch, chạy `.bat` từ gói không có `.venv`, và smoke test giao diện Tkinter. Việc chạy cài đặt `-Apply` và ghép đôi thực tế trên máy trẻ/VM tách biệt vẫn chờ kiểm thử trên guest Windows thật.
@@ -191,7 +198,7 @@ Quét mã thực thi, data flow, schema và log: không có hook bàn phím, đ�
 
 ### Kết quả kiểm thử cuối
 
-**159 PASS / 0 FAIL / 0 ERROR / 0 SKIPPED**, 240,29 giây — `python -B -m pytest -q -p no:cacheprovider -o faulthandler_timeout=300 -rA --junitxml=docs/evidence/task6-regression.xml`. [JUnit](evidence/task6-regression.xml). Gồm 142 test cũ + 17 test mới trong [`tests/test_task6.py`](../tests/test_task6.py). Bộ DNS chính **50/50** (37/37 cho phép, 13/13 chặn, 0/20 dương tính giả giáo dục), bổ sung **10/10**.
+**159 PASS / 0 FAIL / 0 ERROR / 0 SKIPPED**, 240,29 giây — `python -B -m pytest -q -p no:cacheprovider -o faulthandler_timeout=300 -rA --junitxml=docs/evidence/task6-regression.xml`. [JUnit](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/task6-regression.xml). Gồm 142 test cũ + 17 test mới trong [`tests/test_task6.py`](../tests/test_task6.py). Bộ DNS chính **50/50** (37/37 cho phép, 13/13 chặn, 0/20 dương tính giả giáo dục), bổ sung **10/10**.
 
 ### Windows E2E và M1–M6
 
@@ -217,7 +224,7 @@ Chuẩn bị một máy có hypervisor và hai guest Windows cài xong, rồi ch
 - **F4.** Dùng ghép đôi, policy HMAC, heartbeat/WSS và pause 2 giờ hiện có. Dashboard có trạng thái thiết bị, phiên bản và lệnh khẩn. Cộng giờ ghi entitlement một lần, trạng thái applied chờ ACK. Child-view gửi yêu cầu và xem phản hồi. Audit lưu giá trị cũ/mới và mã hóa IP. Gỡ có xác thực parent, thu hồi, audit, dừng SCM và phục hồi DNS/DoH được quản lý. Proxy/CA cấu hình thủ công trong lab cần hoàn nguyên thủ công trước khi xác nhận. Installer hiện không tạo firewall rule.
 - **F5.** Giữ cơ chế Argon2id, session, CSRF, TLS/SPKI, AES-GCM, DPAPI và phân quyền của backend. Bổ sung QR TOTP sinh nội bộ, luồng UI và rate limit IP cho xác thực lại/OTP setup. [Quyền riêng tư](PRIVACY.md) · [Bản dành cho trẻ](PRIVACY_CHILD.md) · [STRIDE và ASVS](THREATMODEL.md)
 
-**Regression cuối 142 PASS / 0 FAIL / 0 ERROR / 0 SKIPPED**, 248,65 giây, gồm 6 bài Task 5. DNS chính **50/50**, bổ sung **10/10**. Một lần trước đó timeout bắt tay WSS trong lúc chạy Chrome song song. Ca riêng và hai lần regression sau đều đạt. Migration `0004` qua upgrade/check/downgrade/upgrade/check trên SQLite sạch. Đã kiểm tra JavaScript/PowerShell, dependency lock và `git diff --check`. [JUnit](evidence/task5-regression.xml)
+**Regression cuối 142 PASS / 0 FAIL / 0 ERROR / 0 SKIPPED**, 248,65 giây, gồm 6 bài Task 5. DNS chính **50/50**, bổ sung **10/10**. Một lần trước đó timeout bắt tay WSS trong lúc chạy Chrome song song. Ca riêng và hai lần regression sau đều đạt. Migration `0004` qua upgrade/check/downgrade/upgrade/check trên SQLite sạch. Đã kiểm tra JavaScript/PowerShell, dependency lock và `git diff --check`. [JUnit](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/task5-regression.xml)
 
 Chrome với API và SQLite thật xác minh đăng nhập, tạo hồ sơ, CSV, mã ghép đôi, QR TOTP, child-view gửi yêu cầu, phụ huynh duyệt và cộng 900 giây, xóa có xác thực lại và hiển thị một thiết bị offline đang chờ. Parent/child đều vừa chiều rộng 390 px. Chrome dùng cầu nối HTTP chỉ trên localhost cho CA tạm. Kết nối từ cầu nối đến backend xác minh CA/hostname. HTTPS/WSS và pinning của agent được kiểm thử riêng trong pytest.
 
@@ -229,7 +236,7 @@ Chrome với API và SQLite thật xác minh đăng nhập, tạo hồ sơ, CSV,
 
 Dashboard cập nhật bằng cùng policy API, ETag, MAC, heartbeat, audit và cache hiện có. Yêu cầu báo chặn nhầm và phản hồi dùng bảng nghiệp vụ riêng. F1 tiếp tục cấp và đối soát quota qua ledger cũ. Quyết định DNS theo lịch/số dư tại thời điểm truy vấn; cache trình duyệt và kết nối đang mở có thể tiếp tục.
 
-Regression toàn kho trên snapshot Bright dùng để phát triển và kiểm tra **136 PASS / 0 FAIL / 0 ERROR / 0 SKIPPED**, 349,57 giây, gồm 80 F2, 30 F1 và 26 test còn lại. Các file F2 được đối chiếu SHA-256 sau khi chép vào Bright. [JUnit](evidence/f2-regression-final.xml)
+Regression toàn kho trên snapshot Bright dùng để phát triển và kiểm tra **136 PASS / 0 FAIL / 0 ERROR / 0 SKIPPED**, 349,57 giây, gồm 80 F2, 30 F1 và 26 test còn lại. Các file F2 được đối chiếu SHA-256 sau khi chép vào Bright. [JUnit](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/f2-regression-final.xml)
 
 Bộ 50 chính đạt **50/50**, gồm 37/37 ca cho phép và 13/13 ca chặn. Dương tính giả giáo dục **0/20**. Bộ bổ sung đạt **10/10**, gồm năm DoH và năm domain mô phỏng. Các ca thực sự gửi DNS qua loopback đến resolver thử nghiệm, với danh mục 226 mục được lưu riêng. [Kết quả từng ca](evidence/f2-domain-results.csv) · [Danh mục](../agent/domain_catalog.csv)
 
@@ -255,20 +262,20 @@ PyHANDLE cần đóng qua managed_handle; precise awake clock phải nạp API-s
 
 ### Kết quả cuối trên mã Bright
 
-**56 PASS / 0 FAIL / 0 ERROR / 0 SKIPPED**, 337,70 giây; gồm **30 test F1 + 26 test hiện có**. JUnit của lần chạy cuối: [all-bright-final.xml](evidence/all-bright-final.xml); [tóm tắt máy đọc được](evidence/f1-test-summary.json). Không cộng các lần chạy lại vào tổng 56. Đã xác minh lại JUnit còn nguyên và 20 file F1 khớp Bright sau yêu cầu tiếp tục; không sửa code sau lần chạy này, nên giữ kết quả hợp lệ, không lặp lại bài một giờ giả lập hoặc probe180s. [SHA-256 mã/test/dependency](evidence/f1-source-sha256.json) ghi trạng thái bàn giao.
+**56 PASS / 0 FAIL / 0 ERROR / 0 SKIPPED**, 337,70 giây; gồm **30 test F1 + 26 test hiện có**. JUnit của lần chạy cuối: [all-bright-final.xml](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/all-bright-final.xml); [tóm tắt máy đọc được](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/f1-test-summary.json). Không cộng các lần chạy lại vào tổng 56. Đã xác minh lại JUnit còn nguyên và 20 file F1 khớp Bright sau yêu cầu tiếp tục; không sửa code sau lần chạy này, nên giữ kết quả hợp lệ, không lặp lại bài một giờ giả lập hoặc probe180s. [SHA-256 mã/test/dependency](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/f1-source-sha256.json) ghi trạng thái bàn giao.
 
 Lệnh: `python -B -m pytest -q -p no:cacheprovider -o faulthandler_timeout=300 --durations=6 --junitxml=<output>/all-bright-final.xml`, chạy trực tiếp tại Bright bằng môi trường `.venv` đã khóa dependency. Trước đó chạy riêng toàn F1 29/29 sau sửa Win32, rồi 9/9 bài chịu ảnh hưởng bởi bản sửa jitter; lần toàn repository cuối bao gồm cả test jitter mới, tổng F1 30/30.
 
 Kiểm tra cuối bổ sung: `uv lock --check --offline` đạt (42 packages resolved), `uv pip check` đạt (40 packages tương thích), 12 module server/F1/Service/Tray import thành công; không khởi động Service. `git diff --check` đạt.
 
-Migration riêng: **1 PASS**, 0,43 giây, trên database mới; upgrade head, alembic check, WAL/FK/schema event, downgrade base, upgrade head, check lại. Bài này cũng nằm trong tổng 56. [JUnit migration](evidence/migration-bright-final.xml).
+Migration riêng: **1 PASS**, 0,43 giây, trên database mới; upgrade head, alembic check, WAL/FK/schema event, downgrade base, upgrade head, check lại. Bài này cũng nằm trong tổng 56. [JUnit migration](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/migration-bright-final.xml).
 
 Coverage thực tế: transaction với independent SQLite connections, concurrency/double spending, nhiều pool, reward approval concurrent, idempotency/conflicting retry, mất response/ACK, crash/reboot ví, hai ví offline, reconnect, midnight/weekday/weekend, rollback clock, 72h freshness, grace/10–5–1, idle/lock/sleep, group-only dispatch, network bị treo không chặn counter, HTTPS agent↔server thật. Những ca crash/reboot/sleep/72h/RTC này dùng harness/fake clock, **không phải reboot/sleep/đổi RTC Windows thật**.
 
 ### Đo thời gian và kiểm tra Windows đã chạy
 
 - Windows 11 build 26300 / Python 3.14.3: DPAPI current-user, named pipe Win32; đọc SID/session/executable của **chính tiến trình test**, GetTickCount64 và QueryUnbiasedInterruptTimePrecise thật; TLS/WSS pinning, transport, migration SQLite thật.
-- Phép đo QPC 180 giây với activity giả, counter thread/DPAPI/SQLite/pinned HTTPS thật: lần trước sửa dispatch **181,719496s**, warning **121,217625s** ([dữ liệu trước sửa](evidence/f1-realtime-180.json)); sau sửa dispatch **180,020375s**, warning **120,037149s**, C=180/R=0/A=0 ([dữ liệu sau sửa](evidence/f1-realtime-180-v2.json)). **Không gọi LockWorkStation**, không chứng minh thời điểm WTS locked hoặc SLA khóa Windows. Script tái lập: [measure_f1_counter.py](../scripts/measure_f1_counter.py), chỉ loopback lab có grant mới; giữ ví để đối soát kể cả khi probe lỗi.
+- Phép đo QPC 180 giây với activity giả, counter thread/DPAPI/SQLite/pinned HTTPS thật: lần trước sửa dispatch **181,719496s**, warning **121,217625s** ([dữ liệu trước sửa](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/f1-realtime-180.json)); sau sửa dispatch **180,020375s**, warning **120,037149s**, C=180/R=0/A=0 ([dữ liệu sau sửa](evidence/f1-realtime-180-v2.json)). **Không gọi LockWorkStation**, không chứng minh thời điểm WTS locked hoặc SLA khóa Windows. Script tái lập: [measure_f1_counter.py](../scripts/measure_f1_counter.py), chỉ loopback lab có grant mới; giữ ví để đối soát kể cả khi probe lỗi.
 - Bài một giờ: 14.400 khoảng 0,25 giây, 14.401 điểm đầu/cuối, foreground đổi liên tục, DPAPI/SQLite thật nhưng **đồng hồ giả lập**; common sai khác ≤1 giây theo quantum và có ba eye reminder. Không tuyên bố đạt ±30 giây/giờ trên Windows thực.
 - Chrome `/f1` qua HTTPS/database tạm thật: login, lưu quota/group, cấp offline180, đủ 336 checkbox, preset và copy thứ Hai sang Chủ nhật, đọc lại policy từ API; task tạo trên UI→submit bằng device API→parent approve có đúng reward900; pause TTL7200 và hủy. Viewport390 không tràn body (scrollWidth390), lịch/bảng cuộn nội bộ. Console chỉ có 401 trước đăng nhập, không lỗi JavaScript. DB integrity=ok/FK không vi phạm. Hồ sơ hoàn toàn giả; không sao chép token, CA/key hoặc DB lab vào repository.
 
@@ -413,7 +420,7 @@ Bước tiếp theo được ghi nhận ở cuối P00 là P01: scaffold và dep
 
 **E2E BLOCKED tại mốc chuẩn bị.** VirtualBox 7.2.22 đã cài sau khi người dùng xác nhận. Hai VM x64 `OGK-F1-A` và `OGK-F1-B` đã được tạo với UEFI/TPM 2.0, 2 vCPU, 6 GiB RAM, đĩa động 80 GiB và snapshot `empty-before-windows`. VM A đã khởi động thử với đĩa trống. Backend lab qua HTTPS loopback và CA cấp ứng dụng trả HTTP 200. Windows guest đang chờ hoàn tất bộ cài.
 
-Regression tại Bright đạt **56 PASS / 0 FAIL / 0 SKIPPED** trong 191,35 giây. Mã trong manifest vẫn khớp. Script QA `observe_f1_vm.py` đã qua kiểm tra timestamp/đọc idle trên host. Chưa có phép đo khóa WTS, 1 giờ active hay kết quả SCM/Tray trên guest. [JUnit](evidence/f1-vm-preflight-regression.xml), [trạng thái môi trường](evidence/f1-vm-preflight.json).
+Regression tại Bright đạt **56 PASS / 0 FAIL / 0 SKIPPED** trong 191,35 giây. Mã trong manifest vẫn khớp. Script QA `observe_f1_vm.py` đã qua kiểm tra timestamp/đọc idle trên host. Chưa có phép đo khóa WTS, 1 giờ active hay kết quả SCM/Tray trên guest. [JUnit](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/f1-vm-preflight-regression.xml), [trạng thái môi trường](evidence/f1-vm-preflight.json).
 
 ## Khôi phục nghiệm thu VM F1 (2026-11-13, 21:07 UTC+7)
 

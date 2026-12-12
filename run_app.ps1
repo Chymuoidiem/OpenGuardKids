@@ -114,8 +114,17 @@ Write-Host "[2/6] Thiết lập khóa mã hóa (Master Key)..." -ForegroundColor
 $DataName = if ($LanMode) { "lan" } else { "demo" }
 $KeyName = "$DataName-master.key"
 $DbName = "$DataName.sqlite3"
-$KeyFile = Join-Path $ProjectRoot $KeyName
-$DbFile = Join-Path $ProjectRoot $DbName
+$DataDir = Join-Path $ProjectRoot "data"
+$LegacyDb = (Test-Path -LiteralPath $DbName) -or (Test-Path -LiteralPath $KeyName) -or (Test-Path -LiteralPath "$DbName.deletions.jsonl")
+if ($LegacyDb -and ((Test-Path -LiteralPath (Join-Path $DataDir $DbName)) -or (Test-Path -LiteralPath (Join-Path $DataDir $KeyName)) -or (Test-Path -LiteralPath (Join-Path $DataDir "$DbName.deletions.jsonl")))) {
+    throw "Dữ liệu $DataName nằm ở cả thư mục gốc và data. Hãy kiểm tra bản sao lưu trước khi chạy."
+}
+if (-not (Test-Path -LiteralPath $DataDir -PathType Container)) {
+    New-Item -ItemType Directory -Path $DataDir | Out-Null
+}
+$DbDir = if ($LegacyDb) { $ProjectRoot } else { $DataDir }
+$KeyFile = Join-Path $DbDir $KeyName
+$DbFile = Join-Path $DbDir $DbName
 
 if (-not (Test-Path -LiteralPath $KeyFile)) {
     if (Test-Path -LiteralPath $DbFile) {
@@ -128,7 +137,7 @@ if (-not (Test-Path -LiteralPath $KeyFile)) {
 }
 
 $env:OGK_MASTER_KEY = (Get-Content -Raw -LiteralPath $KeyFile).Trim()
-$env:OGK_DATABASE_URL = "sqlite:///$DbName"
+$env:OGK_DATABASE_URL = if ($LegacyDb) { "sqlite:///$DbName" } else { "sqlite:///data/$DbName" }
 $env:OGK_ORIGIN = $LoopbackOrigin
 $env:OGK_DEMO = "1"
 $LoopbackDemoPassword = "DemoPassword123!"
@@ -146,6 +155,13 @@ if ($LanMode) {
 }
 
 Write-Host "[3/6] Kiểm tra chứng chỉ HTTPS (TLS)..." -ForegroundColor Yellow
+# Use data/ for a new local certificate. Honor custom paths and old installations.
+if ($CertFile -eq "lab-cert.pem" -and $KeyFilePem -eq "lab.key" -and $CaFile -eq "lab-ca.pem" -and
+    !(Test-Path -LiteralPath $CertFile) -and !(Test-Path -LiteralPath $KeyFilePem) -and !(Test-Path -LiteralPath $CaFile)) {
+    $CertFile = Join-Path $DataDir $CertFile
+    $KeyFilePem = Join-Path $DataDir $KeyFilePem
+    $CaFile = Join-Path $DataDir $CaFile
+}
 $CertPath = Resolve-ProjectFile $CertFile
 $KeyPath = Resolve-ProjectFile $KeyFilePem
 $CaPath = Resolve-ProjectFile $CaFile
@@ -193,10 +209,5 @@ if (-not $LanMode) {
 Write-Host "(Nhấn Ctrl+C để dừng server)" -ForegroundColor Gray
 Write-Host "----------------------------------------------------" -ForegroundColor Gray
 
-$QuietServe = Join-Path $ProjectRoot "serve_quiet.py"
-if (Test-Path -LiteralPath $QuietServe) {
-    & $VenvPython $QuietServe --host $ListenHost --port $Port --cert $CertPath --key $KeyPath
-} else {
-    & $VenvPython -m server.app.serve --host $ListenHost --port $Port --cert $CertPath --key $KeyPath
-}
+& $VenvPython -m server.app.serve --host $ListenHost --port $Port --cert $CertPath --key $KeyPath
 exit $LASTEXITCODE

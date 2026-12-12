@@ -2,7 +2,7 @@
 
 ## Đối chiếu ngày 13/12/2026
 
-Nguồn là [đề bài Word](requirements/DoAn_UD_QL_SD_PC_TreEm.docx). Kết quả dưới đây cập nhật các mốc cũ trong bảng chi tiết. 267 ca tự động đạt trên Windows, không có ca bỏ qua. [Nhật ký chạy](PROGRESS.md)
+Nguồn là [đề bài Word](requirements/DoAn_UD_QL_SD_PC_TreEm.docx). Kết quả dưới đây cập nhật các mốc cũ trong bảng chi tiết. 268 ca tự động đạt trên Windows, không có ca bỏ qua. [Nhật ký chạy](PROGRESS.md)
 
 | Phạm vi | Đã kiểm tra | Còn cần kiểm tra trực tiếp |
 |---|---|---|
@@ -228,7 +228,7 @@ Các đoạn ngoài bảng LO1–6, danh mục cấm, sơ đồ kiến trúc, v�
 
 ## Bằng chứng F1 ngày 2026-11-13
 
-Mã ở Bright; [test F1](../tests/test_f1.py), [giao thức và runbook VM](F1_TIME_QUOTA.md), [kết quả cuối](PROGRESS.md). Không dùng bảng này để coi Windows E2E là PASS. [JUnit cuối](evidence/all-bright-final.xml), [phép đo dispatch QPC](evidence/f1-realtime-180-v2.json) (không gọi khóa Windows).
+Mã ở Bright; [test F1](../tests/test_f1.py), [giao thức và runbook VM](F1_TIME_QUOTA.md), [kết quả cuối](PROGRESS.md). Không dùng bảng này để coi Windows E2E là PASS. [JUnit cuối](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/all-bright-final.xml), [phép đo dispatch QPC](evidence/f1-realtime-180-v2.json) (không gọi khóa Windows).
 
 | Yêu cầu | Implementation và bằng chứng tự động | Nghiệm thu Windows còn lại |
 |---|---|---|
@@ -254,7 +254,7 @@ Mốc khôi phục 21:07 UTC+7: W-F1-01 đến W-F1-07 vẫn **BLOCKED** vì cà
 
 ## Bằng chứng F2
 
-[Hướng dẫn và checklist VM](F2_FILTERING.md) · [JUnit regression](evidence/f2-regression-final.xml) · [Kết quả từng domain](evidence/f2-domain-results.csv).
+[Hướng dẫn và checklist VM](F2_FILTERING.md) · [JUnit regression](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/f2-regression-final.xml) · [Kết quả từng domain](evidence/f2-domain-results.csv).
 
 | Yêu cầu | Bằng chứng tự động hoặc kiểm tra mã | Nghiệm thu Windows |
 |---|---|---|
@@ -286,7 +286,7 @@ Bài kiểm thử mới nằm trong [test_task5.py](../tests/test_task5.py). Xem
 
 ## Task 6 — Bảng truy vết tổng hợp (2026-11-14)
 
-Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phiên trước. Cột **Tự động** là kết quả pytest của lần regression cuối Task 6 ([JUnit](evidence/task6-regression.xml)); cột **Nghiệm thu** là trạng thái theo tiêu chí của đề. Trạng thái chỉ dùng PASS / FAIL / NOT TESTED / BLOCKED / NOT APPLICABLE. Mọi tiêu chí cần Windows thật đều **BLOCKED** vì chưa có VM ([danh sách](WINDOWS_E2E_CHECKLIST.md)).
+Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phiên trước. Cột **Tự động** là kết quả pytest của lần regression cuối Task 6 ([JUnit](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/task6-regression.xml)); cột **Nghiệm thu** là trạng thái theo tiêu chí của đề. Trạng thái chỉ dùng PASS / FAIL / NOT TESTED / BLOCKED / NOT APPLICABLE. Mọi tiêu chí cần Windows thật đều **BLOCKED** vì chưa có VM ([danh sách](WINDOWS_E2E_CHECKLIST.md)).
 
 ### Kiến trúc, giao thức, NT1–NT6
 
@@ -395,9 +395,9 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | DEL01 | B | Agent + requirements.txt + hướng dẫn | `agent/requirements.txt` (Task 6), WINDOWS_AGENT.md | BLOCKED (cài máy sạch) |
 | DEL02 | B | Server, migration, seed, tài khoản demo | Migration 0006 qua upgrade/downgrade trên DB sạch | PASS |
 | DEL03 | B | `/dashboard` dùng được trên điện thoại | Thư mục `/dashboard` (Task 6); 390 px ở Task 5 | PASS |
-| DEL04 | B | ≥ 15 unit + 5 tích hợp, ảnh kết quả | Bộ test tự động và JUnit trong docs/evidence | PASS (ảnh chụp do nhóm tạo khi nộp) |
+| DEL04 | B | ≥ 15 unit + 5 tích hợp, ảnh kết quả | Bộ test tự động và [lệnh xuất JUnit](TEST_PLAN.md) | PASS (ảnh chụp do nhóm tạo khi nộp) |
 | DEL05 | B | PRIVACY (+ bản trẻ), THREATMODEL, AI_USAGE | Có đủ; AI_USAGE cần nhóm bổ sung tên công cụ các phiên trước | PASS (nội dung kỹ thuật) |
-| DEL06 | B | README cài trong 15 phút | README mở rộng ở Task 6; chưa đo thời gian trên máy sạch | NOT TESTED |
+| DEL06 | B | README cài trong 15 phút | Một launcher chung, tách dữ liệu vào data/, giữ launcher riêng trong gói Máy Con; chưa đo thời gian trên máy sạch | NOT TESTED |
 | DEL07 | B | ARCHITECTURE/API/POLICY_PROTOCOL/TEST_PLAN, .env.example | Có đủ (TEST_PLAN, .env.example thêm ở Task 6) | PASS |
 | DEL08 | B | Checklist demo D1 | demo/demo_checklist.md (Task 6) | PASS (chưa quay) |
 | FNL01–03 | B | BaoCao.docx, BaoCaoKyThuatMang.pdf, video | Hoãn theo yêu cầu đợt phát triển | NOT TESTED (hoãn) |

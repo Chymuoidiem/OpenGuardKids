@@ -213,9 +213,10 @@ def prepare_lan_environment(
         # Keep private overlay traffic on its interface even for a pasted IP.
         if bind_ip or address in ipaddress.ip_network("100.64.0.0/10"):
             listen_host = str(address)
-    ca_path = root / DEFAULT_CA_NAME
-    cert_path = root / DEFAULT_CERT_NAME
-    key_path = root / DEFAULT_KEY_NAME
+    # Keep the original trust chain for installations made before data/ existed.
+    names = (DEFAULT_CA_NAME, DEFAULT_CERT_NAME, DEFAULT_KEY_NAME)
+    cert_dir = root if any((root / name).is_file() for name in names) else root / "data"
+    ca_path, cert_path, key_path = (cert_dir / name for name in names)
     cert_info = ensure_lan_certificates(normalized, ca_path=ca_path, cert_path=cert_path, key_path=key_path)
 
     bundle_info = None

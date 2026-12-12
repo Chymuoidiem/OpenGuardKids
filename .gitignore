@@ -14,3 +14,5 @@ __pycache__/
 /OpenGuardKids-ChildPC.zip.tmp
 /OpenGuardKids-CA.cer
 *.py[co]
+/data/
+/docs/evidence/*.xml

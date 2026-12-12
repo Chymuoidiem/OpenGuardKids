@@ -2,7 +2,7 @@
 
 Phụ huynh đặt giờ dùng máy, quản lý ứng dụng, lọc website và duyệt yêu cầu của con trên trình duyệt. Trẻ xem thời gian còn lại, lý do bị chặn và báo cáo của mình qua biểu tượng khiên cạnh đồng hồ Windows.
 
-**Muốn xem nhanh trên một máy?** Làm bước 1, mở `run_app.bat`, chọn **Đơn máy (Localhost) → Bắt đầu & Mở Web**. Dùng [hướng dẫn HTTPS](docs/TAILSCALE.md#tin-cậy-chứng-chỉ-trên-windows) với `lab-ca.pem`, rồi mở [dashboard cục bộ](https://localhost:8443). Trên cơ sở dữ liệu demo mới, đăng nhập bằng `demo.parent` và `DemoPassword123!`. Chế độ này dùng `demo.sqlite3` và chỉ phục vụ máy đang chạy.
+**Muốn xem nhanh trên một máy?** Làm bước 1, mở `run_app.bat`, chọn **Đơn máy (Localhost) → Bắt đầu & Mở Web**. Dùng [hướng dẫn HTTPS](docs/TAILSCALE.md#tin-cậy-chứng-chỉ-trên-windows) với `data/lab-ca.pem`, rồi mở [dashboard cục bộ](https://localhost:8443). Trên cơ sở dữ liệu demo mới, đăng nhập bằng `demo.parent` và `DemoPassword123!`. Chế độ này dùng `demo.sqlite3` và chỉ phục vụ máy đang chạy.
 
 **Muốn dùng hai máy hoặc mở từ điện thoại?** Làm lần lượt các bước dưới đây. Hãy thử trước bằng hồ sơ giả trên máy được phép. Đọc [thông báo dành cho trẻ](docs/PRIVACY_CHILD.md) cùng con và thống nhất quy tắc trước khi ghép đôi. Đây là bản đồ án dùng chứng chỉ thử nghiệm.
 
@@ -11,6 +11,8 @@ Phụ huynh đặt giờ dùng máy, quản lý ứng dụng, lọc website và 
 | **Máy Mẹ** (máy chủ) | Máy Windows của phụ huynh chạy OpenGuard Kids. Giữ máy bật, có mạng và tránh để máy ngủ khi cần truy cập. |
 | **Máy Con** | Máy Windows khác hoặc máy ảo được phép. Quản trị viên cài dịch vụ một lần. Trẻ dùng tài khoản Windows **Standard User** riêng. |
 | **Điện thoại** (tùy chọn) | Cài Tailscale và dùng trình duyệt. Điện thoại không chạy máy chủ. |
+
+**Mở ứng dụng từ thư mục mã nguồn** bằng một tệp duy nhất là [`run_app.bat`](run_app.bat). Trong thư mục Máy Con đã xuất, dùng tệp cài đi kèm theo bước 4.
 
 ## 1. Chuẩn bị hai máy Windows
 
@@ -38,9 +40,9 @@ Tailscale tạo mạng riêng để Máy Con và điện thoại tìm được M
 ## 3. Bật máy chủ trong OpenGuard Kids
 
 1. Trên Máy Mẹ, nhấp đúp **`run_app.bat` → Máy Mẹ (LAN / VM) → Dùng IP Tailscale**. Kiểm tra ô địa chỉ trùng IPv4 ở bước 2. Nếu cài Tailscale ở thư mục khác, nhập trực tiếp IPv4 đó, không kèm `https://` hay cổng.
-2. Bấm **Bật Server LAN & Mở Web**. Lần đầu, ứng dụng tải thư viện, tạo cơ sở dữ liệu `lan.sqlite3`, chứng chỉ và thư mục `OpenGuardKids-ChildInstaller`. Khi chọn IPv4 Tailscale mặc định, máy chủ chỉ lắng nghe tại IP này. Giữ cửa sổ điều khiển mở.
+2. Bấm **Bật Server LAN & Mở Web**. Lần đầu, ứng dụng tải thư viện, tạo cơ sở dữ liệu và chứng chỉ trong `data/`, rồi xuất thư mục `OpenGuardKids-ChildInstaller` cạnh `run_app.bat`. Khi chọn IPv4 Tailscale mặc định, máy chủ chỉ lắng nghe tại IP này. Giữ cửa sổ điều khiển mở.
 3. Bấm **Xem nhật ký** và lưu dòng **Mật khẩu LAN mới** vào nơi an toàn. Mật khẩu ngẫu nhiên này chỉ hiện khi tạo tài khoản lần đầu. Tài khoản đăng nhập OpenGuard Kids là **`demo.parent`**, độc lập với tài khoản Tailscale.
-4. Bấm **Sao chép** bên cạnh địa chỉ Web. Ví dụ `https://100.101.102.103:8443`. Nếu trình duyệt cảnh báo chứng chỉ, **dừng trước khi đăng nhập**. Làm theo [cách xác minh và cài CA trên Windows hoặc điện thoại](docs/TAILSCALE.md#tin-cậy-chứng-chỉ-trên-windows) bằng `lan-ca.pem` do chính Máy Mẹ vừa tạo. Mở lại đúng địa chỉ đã sao chép.
+4. Bấm **Sao chép** bên cạnh địa chỉ Web. Ví dụ `https://100.101.102.103:8443`. Nếu trình duyệt cảnh báo chứng chỉ, **dừng trước khi đăng nhập**. Làm theo [cách xác minh và cài CA trên Windows hoặc điện thoại](docs/TAILSCALE.md#tin-cậy-chứng-chỉ-trên-windows) bằng `data/lan-ca.pem` do chính Máy Mẹ vừa tạo. Mở lại đúng địa chỉ đã sao chép.
 5. Đăng nhập và chọn hồ sơ mẫu **Sao Mai** hoặc **Mây**. Điện thoại mở cùng địa chỉ này khi Tailscale đang kết nối. Bạn không cần mở cổng trên router.
 
 > **Chỉ chuyển gói Máy Con.** Giữ cơ sở dữ liệu, các tệp `.key` và mật khẩu ở Máy Mẹ. Đừng chép cả thư mục dự án hoặc gửi ảnh nhật ký có mật khẩu.
@@ -88,11 +90,15 @@ Tailscale tạo mạng riêng để Máy Con và điện thoại tìm được M
 
 ## Sao lưu và gỡ cài đặt
 
+**Giữ nguyên thư mục `data/` khi cập nhật.** Thư mục này chứa dữ liệu riêng trên máy, bao gồm khóa mã hóa và nhật ký xóa. Không gửi cho Máy Con hoặc đưa lên Git. Nếu nâng cấp từ phiên bản cũ, launcher tiếp tục dùng các tệp có sẵn bên cạnh `run_app.bat`. Nếu thấy thông báo có hai bộ dữ liệu, dừng máy chủ và kiểm tra bản sao lưu trước khi chọn bộ cần giữ.
+
 - **Sao lưu** sau khi dừng máy chủ. Bảo vệ `lan.sqlite3`, `lan-master.key`, `lan.key`, `lan-ca.pem` và `lan-cert.pem`. Khi phục hồi, giữ nhật ký xóa hiện hành để tránh khôi phục dữ liệu đã xóa. [Chính sách lưu và xóa dữ liệu](docs/PRIVACY.md#báo-cáo-và-yêu-cầu-xóa)
 - **Gỡ Máy Con** khi máy chủ còn kết nối. Mở trình cài → **Gỡ cài đặt → Yes**, xác thực phụ huynh rồi kiểm tra thiết bị đã thu hồi và DNS đã khôi phục. [Gỡ ngoại tuyến và các bước kiểm tra](docs/WINDOWS_AGENT.md#gỡ-cài-đặt-có-xác-thực)
 - **Kết thúc thử nghiệm** bằng cách dừng máy chủ và gỡ đúng chứng chỉ thử nghiệm đã cài trên từng thiết bị. Gỡ Agent không tự xóa hồ sơ trên máy chủ. Chỉ dùng **Bảo mật & Quyền riêng tư → Xóa dữ liệu hồ sơ này** khi muốn xóa vĩnh viễn.
 
 ## Dành cho người kiểm thử
+
+Từ PowerShell, dùng `.\run_app.bat --test` để kiểm thử, `.\run_app.bat --lan` cho máy chủ LAN hoặc `.\run_app.bat --child` để mở trình cài từ mã nguồn.
 
 Launcher tự tạo môi trường `.venv` theo `uv.lock`, chạy Alembic, tạo dữ liệu mẫu và khởi động FastAPI cùng dashboard HTTPS. Quy trình thông thường không cần tạo `.env`. [Biến môi trường](.env.example) dành cho [chạy thủ công](docs/API.md). [Lệnh Tailscale bằng PowerShell](docs/TAILSCALE.md#chạy-bằng-powershell) dùng cùng dữ liệu với chế độ Máy Mẹ.
 

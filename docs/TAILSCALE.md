@@ -13,8 +13,8 @@ Làm theo [các bước cài đặt trên hai máy](../README.md#2-kết-nối-t
 
 Chỉ thực hiện trên thiết bị thử nghiệm bạn được quyền quản lý. CA là chứng chỉ dùng để xác thực máy chủ. Chỉ cài CA công khai do chính Máy Mẹ tạo. Bộ cài Agent đã mang theo CA và mã kiểm tra khóa công khai (SPKI pin) nên Máy Con chỉ cần bước này nếu dùng trình duyệt để mở dashboard.
 
-1. Chọn đúng tệp trong thư mục chứa `run_app.bat`. Dùng `lan-ca.pem` cho LAN/Tailscale hoặc `lab-ca.pem` cho chế độ đơn máy. **Không dùng** `lan-cert.pem`, `lan.key` hay `lan-master.key` thay cho CA.
-2. Tạo bản sao đuôi `.cer` để mở bằng Windows. Trong PowerShell tại thư mục dự án, chạy các lệnh sau. Nếu chạy đơn máy, thay `lan-ca.pem` bằng `lab-ca.pem`.
+1. Mở `data/` cạnh `run_app.bat`. Bản cài cũ có thể còn giữ tệp ngay cạnh `run_app.bat`. Dùng `lan-ca.pem` cho LAN/Tailscale hoặc `lab-ca.pem` cho chế độ đơn máy. **Không dùng** `lan-cert.pem`, `lan.key` hay `lan-master.key` thay cho CA.
+2. Tạo bản sao đuôi `.cer` để mở bằng Windows. Mở PowerShell ngay trong thư mục chứa tệp CA rồi chạy các lệnh sau. Nếu chạy đơn máy, thay `lan-ca.pem` bằng `lab-ca.pem`.
 
    ```powershell
    $ca = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path .\lan-ca.pem).Path)
@@ -42,7 +42,7 @@ Dùng cách này khi không dùng giao diện. Mở PowerShell trong thư mục 
 $ts = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe'
 $ip = & $ts ip -4
 if ($LASTEXITCODE -ne 0 -or -not $ip) { throw 'Kiểm tra kết nối Tailscale.' }
-.\run_lan_server.bat --host $ip --bind-ip --port 8443 --no-browser
+.\run_app.bat --lan --host $ip --bind-ip --port 8443 --no-browser
 ```
 
 Chờ dòng **Khởi động OpenGuard Kids Server**, giữ cửa sổ mở và dùng địa chỉ **Dashboard URL**. Lưu mật khẩu khi tài khoản được tạo lần đầu. Nhấn `Ctrl+C` để dừng. Nếu chỉ cần xuất lại gói, giữ nguyên IP và cổng, thay `--no-browser` bằng `--prepare-only`. Đổi IP có thể tạo bộ chứng chỉ mới, cần [cập nhật CA và pin của Agent](WINDOWS_AGENT.md) trước khi dùng lại.

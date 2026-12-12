@@ -183,3 +183,8 @@ Nhận định pháp lý trong DOCX được giữ dưới dạng mục tiêu LO
 
 - D69 — Máy Mẹ đọc trạng thái Tailscale cục bộ, bỏ danh sách thiết bị khác và chỉ lấy IPv4 khi VPN đang chạy. Với địa chỉ trong dải 100.64.0.0/10, cả giao diện và dòng lệnh đều giới hạn máy chủ vào IP đã chọn. Dùng `--bind-ip` để giới hạn theo IP khác. Launcher giữ nguyên cấu hình mạng và báo lỗi khi cổng đã có tiến trình lắng nghe. [Cách chạy](TAILSCALE.md)
 - D70 — Cho Windows tối đa 60 giây sau khi khởi chạy Tray để tạo vùng thông báo. Tray thử đăng ký lại biểu tượng mỗi 500 ms trong thời gian chờ. Service chỉ khởi tạo Agent sau tín hiệu xác thực đầu tiên. Sau khi đã kết nối, vẫn dừng khi mất tín hiệu đủ 3 giây hoặc phiên thay đổi.
+
+## Tổ chức thư mục gốc (13/12/2026)
+
+- D71 — `run_app.bat` là điểm khởi chạy chung cho giao diện, máy chủ LAN, trình cài và kiểm thử. Gói cài Máy Con vẫn tự tạo tệp batch riêng. `server.app.serve` xử lý lỗi ngắt kết nối Windows trước đây do script trung gian đảm nhiệm.
+- D72 — Cài mới lưu dữ liệu, khóa và chứng chỉ trong `data/`. Bản cũ vẫn dùng đường dẫn cũ khi đã có dữ liệu. Nếu có hai bộ dữ liệu cùng chế độ, dừng để tránh nhầm khóa hoặc bỏ sót nhật ký xóa. Liên kết đến kết quả kiểm thử cũ trỏ về phiên bản tương ứng trong Git.
