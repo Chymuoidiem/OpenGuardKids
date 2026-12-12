@@ -91,9 +91,12 @@ def flush_system_cache():
 
 
 class DNSProxy:
-    def __init__(self, upstream, decide, blocked, queried=None):
+    def __init__(self, upstream, decide, blocked, queried=None, resolved=None):
         self.upstream = upstream
         self.decide, self.blocked, self.queried = decide, blocked, queried
+        # resolved(domain, ipv4_addresses): lets the agent reset connections once a site turns blocked.
+        # With it set, filtered names get no AAAA answers, because only IPv4 connections can be reset.
+        self.resolved = resolved
 
     @staticmethod
     def error(request, code):
@@ -164,6 +167,8 @@ class DNSProxy:
                         self.blocked(domain, decision)
                     elif decision and decision.action == "rewrite":
                         response = self.rewrite(request, response, decision.target)
+                    elif decision and self.resolved and q.rdtype == dns.rdatatype.AAAA:
+                        pass  # NOERROR without records: the browser connects over IPv4.
                     else:
                         upstream = self.upstream.resolve(request)
                         response.set_rcode(upstream.rcode())
@@ -171,6 +176,9 @@ class DNSProxy:
                         response.answer = upstream.answer
                         response.authority = upstream.authority
                         response.additional = upstream.additional
+                        if decision and self.resolved and q.rdtype == dns.rdatatype.A:
+                            self.resolved(domain, [item.address for rrset in response.answer
+                                                   if rrset.rdtype == dns.rdatatype.A for item in rrset])
                     if decision and decision.action != "block" and (decision.timed or decision.category in TIMED_CATEGORIES):
                         clamp_ttl(response, TIMED_TTL)
                     else:

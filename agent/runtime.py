@@ -195,6 +195,8 @@ class Agent:
         self.tasks = []
         self.domain_filter = None
         self.flush_dns = None
+        self.connection_cutter = None
+        self.cutter_warned = False
         self.website_balances = None
         self.block_guard = Lock()
         self.recent_blocks = {}
@@ -723,6 +725,22 @@ class Agent:
             return None
         return stamp, policy, credentials, session
 
+    def child_session(self):
+        present, _, session = self.bridge.presence()
+        return session if present else None
+
+    def cut_blocked_connections(self):
+        """Reset the child's open connections to sites the filter now blocks (see connection_cutter)."""
+        if not self.connection_cutter:
+            return
+        try:
+            self.connection_cutter.tick()
+            self.cutter_warned = False
+        except Exception as exc:  # psutil/ctypes failures must never stop the agent loop.
+            if not self.cutter_warned:
+                LOG.warning("Open connections to blocked sites could not be closed: %s", type(exc).__name__)
+                self.cutter_warned = True
+
     def browser_update(self, remote, local, host):
         unavailable = {"enabled": False, "blocked": False}
         context = self.filter_context()
@@ -1098,6 +1116,7 @@ class Agent:
                 current = self.clock()
                 self._tick_lock()
                 self.publish()
+                self.cut_blocked_connections()
                 if current >= prune_due:
                     try:
                         self.store.prune(self.now() or max(self.server_floor, int(time.time())))

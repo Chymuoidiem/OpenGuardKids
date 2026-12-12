@@ -26,6 +26,7 @@ from server.app.json_input import parse_json
 
 from . import ipc
 from .browser_study import BrowserStudy, StudySignalServer
+from .connection_cutter import ConnectionCutter, allow_quic, block_quic
 from .dns_proxy import DNSListeners, DNSProxy, Resolver, flush_system_cache
 from .filter_policy import DomainFilter, load_catalog
 from .lab_https import LabHTTPS
@@ -213,6 +214,7 @@ class OpenGuardService(win32serviceutil.ServiceFramework):
         LOG.setLevel(logging.INFO)
         LOG.addHandler(handler)
         console = console_thread = dns = lab = browser = identity = auto_dns = None
+        quic_blocked = False
         try:
             settings = parse_json((path / "config.json").read_bytes(), max_bytes=8192)
             auto_dns = auto_dns_settings(settings)
@@ -243,15 +245,24 @@ class OpenGuardService(win32serviceutil.ServiceFramework):
             network = settings.get("dns") or auto_dns
             if network:
                 upstream = Resolver(network["upstream"], network.get("port", 53))
+                cutter = ConnectionCutter(agent.domain_decision, agent.child_session)
                 try:
                     dns = DNSListeners(DNSProxy(upstream, agent.domain_decision,
-                                                   agent.domain_blocked, agent.domain_queried))
+                                                   agent.domain_blocked, agent.domain_queried,
+                                                   cutter.resolved))
                 except OSError:
                     if not auto_dns:
                         raise
                     LOG.error("DNS listener could not start on 127.0.0.1:53; website filtering is off.")
                 if dns:
                     agent.flush_dns = flush_system_cache
+                    agent.connection_cutter = cutter
+                    try:
+                        block_quic()
+                        quic_blocked = True
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        LOG.warning("QUIC could not be blocked; HTTP/3 tabs may stay open after a block: %s",
+                                    type(exc).__name__)
             if auto_dns and dns:
                 enable_auto_dns(auto_dns)
             lab_settings = settings.get("https_lab")
@@ -272,6 +283,11 @@ class OpenGuardService(win32serviceutil.ServiceFramework):
             if (console and console.unavailable.is_set()) or auto_dns:
                 self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING, waitHint=30000)
                 restore_lab_network(path)
+            if quic_blocked:
+                try:
+                    allow_quic()
+                except (OSError, subprocess.SubprocessError) as exc:
+                    LOG.error("Could not remove the QUIC firewall rule: %s", type(exc).__name__)
             if browser:
                 browser.close()
             if lab:

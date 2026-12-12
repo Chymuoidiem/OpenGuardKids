@@ -1,5 +1,13 @@
 # Tiến độ OpenGuard Kids
 
+## Ngắt kết nối tới trang vừa bị chặn (12/12/2026)
+
+- Mới [`agent/connection_cutter.py`](../agent/connection_cutter.py) ([D68](DECISIONS.md#chặn-website-đang-mở-mà-không-cần-mở-lại-trình-duyệt-2026-12-12)): `ConnectionCutter` nhận địa chỉ từ DNS proxy, đánh giá lại tên miền mỗi giây bằng `Agent.domain_decision` (chỉ đọc hạn mức) và đóng kết nối của phiên trẻ tới trang vừa bị chặn trong 90 giây. `DNSProxy` có tham số `resolved`; khi bật, không trả AAAA cho tên miền đang lọc. Service tạo cutter cùng listener DNS và bật/gỡ quy tắc tường lửa chặn QUIC; `Install-WindowsAgent.ps1 -Action RemoveService` xóa quy tắc còn sót.
+- Tệp thay đổi: `agent/connection_cutter.py`, `agent/dns_proxy.py`, `agent/runtime.py`, `agent/windows_service.py`, `scripts/Install-WindowsAgent.ps1`, `tests/test_connection_cutter.py`, `docs/DECISIONS.md`, `docs/PROGRESS.md`.
+- Kiểm thử: 10 ca mới trong [`test_connection_cutter.py`](../tests/test_connection_cutter.py) (bảng kết nối, lệnh đóng và tường lửa giả lập; thứ tự byte của `MIB_TCPROW`; proxy trả IPv4 và giữ lại AAAA; Agent đóng kết nối wikipedia khi phụ huynh chặn) đạt. Toàn bộ pytest: **260 passed** (289 giây).
+- Nghiệm thu VM Hyper-V OGK-Child-A (Windows 11 Pro, 12/12/2026): Service LocalSystem đổi DNS card sang `127.0.0.1` và tạo quy tắc QUIC khi `ogk.child` đăng nhập; phụ huynh chặn wikipedia.org trên dashboard ("Lưu bộ lọc") thì tab Edge đang mở ngừng tải mà không cần mở lại trình duyệt; "Ngưng chặn" cho vào lại (người dùng xác nhận). Chưa đo số giây cụ thể; chưa thử YouTube/QUIC.
+- Phát hiện khi nghiệm thu (có từ trước, chưa sửa): lần đăng nhập ĐẦU TIÊN của tài khoản trẻ, Tray chậm hơn `TRAY_START_TIMEOUT` 10 giây nên Service tự dừng ("tray is unavailable") và cần quản trị viên khởi động lại.
+
 ## Lọc website tự động trên Máy Con (27/11/2026)
 
 - Trình cài Máy Con có ô **Bật lọc website** (mặc định tắt) và hai nút **Bật/Tắt lọc website (tự động)** trong Nâng cao. Trình cài tự nhận card mạng có default route ưu tiên nhất, bỏ qua VPN/máy ảo, và lấy DNS hiện tại làm upstream; thanh trạng thái hiện `Lọc website: tắt / chờ trẻ đăng nhập / ĐANG BẬT`. Lệnh mới: `web-filter --enable|--disable|--status [--apply]`, `install --web-filter`.

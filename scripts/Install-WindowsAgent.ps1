@@ -115,6 +115,8 @@ if ($Action -eq 'RemoveService') {
     if (Test-Path -LiteralPath (Join-Path $data 'f2-network-backup.json')) {
         & (Join-Path $PSScriptRoot 'Set-F2LabNetwork.ps1') -Action Restore -Apply
     }
+    # The service removes its QUIC rule when it stops; this covers a service that crashed.
+    & netsh.exe advfirewall firewall delete rule 'name=OpenGuard Kids - QUIC (UDP 443)' | Out-Null
     if (Test-Path -LiteralPath (Join-Path $data 'config.json')) {
         $currentSettings = Get-Content -Raw -LiteralPath (Join-Path $data 'config.json') | ConvertFrom-Json
         if ($currentSettings.https_lab) {
