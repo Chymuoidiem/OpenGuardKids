@@ -592,7 +592,9 @@ WEB_FILTER_NOTE = (
     "Lọc website đã được lưu. DNS của máy chỉ chuyển sang Agent (127.0.0.1) khi tài khoản trẻ đăng nhập "
     "và biểu tượng chiếc khiên chạy; Service tự khôi phục DNS gốc khi dừng hoặc khi trẻ đăng xuất. "
     "Danh mục mặc định chỉ chứa tên miền mô phỏng (.test): hãy thêm quy tắc chặn tên miền cụ thể trên Dashboard. "
-    "Đóng hẳn Chrome/Edge rồi mở lại để chính sách tắt Secure DNS (DoH) có hiệu lực."
+    "Đóng hẳn Chrome/Edge rồi mở lại để chính sách tắt Secure DNS (DoH) có hiệu lực. "
+    "Để trang vừa bị chặn tự đóng ngay trong trình duyệt: đăng nhập tài khoản trẻ, mở OpenGuard Kids ở khay "
+    "và bấm 'Hướng dẫn cài tiện ích'."
 )
 
 
@@ -1880,7 +1882,7 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
                    command=lambda: _run_ps_bg("Kiểm tra Service (CheckService)", build_test_ps_script(stage="CheckService"))).pack(side="left", padx=(0, 6))
         ttk.Button(d_row, text="CheckChild", style="Compact.TButton", command=do_check_child).pack(side="left")
 
-        extra_card = tk.LabelFrame(adv, text=" Xuất gói, Tiện ích Giờ học & DNS Lab F2 ", bg=SURFACE, fg=HEADER,
+        extra_card = tk.LabelFrame(adv, text=" Xuất gói, Tiện ích trình duyệt & DNS Lab F2 ", bg=SURFACE, fg=HEADER,
                                    font=("Segoe UI", 10, "bold"), padx=12, pady=8)
         extra_card.pack(fill="x", padx=12, pady=(6, 10))
 
@@ -1908,11 +1910,12 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
             root.clipboard_append(ext_path)
             msg = (
                 f"Đã sao chép đường dẫn tiện ích:\n{ext_path}\n\n"
-                "Chrome/Edge -> chrome://extensions -> bật Chế độ nhà phát triển -> Tải tiện ích đã giải nén."
+                "Chrome/Edge -> chrome://extensions -> bật Chế độ nhà phát triển -> Tải tiện ích đã giải nén.\n"
+                "Cài trong tài khoản của trẻ: tiện ích tính giờ học và đóng ngay tab của trang phụ huynh vừa chặn."
             )
             set_log_visible(True)
             log("\n" + msg)
-            messagebox.showinfo("Tiện ích Giờ học", msg, parent=adv)
+            messagebox.showinfo("Tiện ích trình duyệt", msg, parent=adv)
 
         def do_dns_enable():
             if not _require_admin_prompt():
@@ -1943,7 +1946,7 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
         ex_r1 = tk.Frame(extra_card, bg=SURFACE)
         ex_r1.pack(fill="x", pady=3)
         ttk.Button(ex_r1, text="Tạo gói cài đặt sạch...", style="Compact.TButton", command=do_export_bundle).pack(side="left", padx=(0, 6))
-        ttk.Button(ex_r1, text="Chép đường dẫn Tiện ích Giờ học", style="Compact.TButton", command=do_copy_ext).pack(side="left", padx=(0, 6))
+        ttk.Button(ex_r1, text="Chép đường dẫn Tiện ích trình duyệt", style="Compact.TButton", command=do_copy_ext).pack(side="left", padx=(0, 6))
         ttk.Button(ex_r1, text="Khôi phục DNS gốc", style="Compact.TButton", command=do_dns_restore).pack(side="left")
 
         dns_r = tk.Frame(extra_card, bg=SURFACE)
@@ -2049,7 +2052,7 @@ def run_cli_menu() -> int:
         print("4. Kiểm tra Service / Phiên trẻ (Test-WindowsAgentVm.ps1)")
         print("5. Gỡ cài đặt Agent (RemoveService)")
         print("6. Tạo gói cài đặt sạch để chép sang máy trẻ")
-        print("7. Hiển thị hướng dẫn ghép đôi & Tiện ích Giờ học")
+        print("7. Hiển thị hướng dẫn ghép đôi & Tiện ích trình duyệt")
         print("0. Thoát")
         choice = input("\nChọn chức năng (0-7): ").strip()
 
@@ -2154,7 +2157,7 @@ def run_cli_menu() -> int:
                 print(f"[LOI] {exc}")
         elif choice == "7":
             print("\n" + pairing_instructions())
-            print(f"\nĐường dẫn Tiện ích Giờ học: {study_extension_path()}")
+            print(f"\nĐường dẫn Tiện ích trình duyệt (giờ học & chặn web): {study_extension_path()}")
         else:
             print("Lựa chọn không hợp lệ.")
 

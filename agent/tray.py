@@ -1,6 +1,9 @@
 """Visible tray and child-facing controls. Runs as the selected standard user."""
 from datetime import datetime
 import ctypes
+import os
+from pathlib import Path
+import subprocess
 from queue import Empty, Full, Queue
 from threading import Event, Thread
 import time
@@ -28,6 +31,8 @@ REQUEST_STATUS = {"pending": "Đang chờ", "reviewed": "Đã xem xét", "approv
 TRAY_MESSAGE = win32con.WM_USER + 24
 NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 1, 2, 4, 16
 NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
+EXTENSION_DIR = Path(__file__).resolve().parent / "study_extension"
+EXTENSION_PAGE = "edge://extensions"
 STATE_TEXT = {
     "waiting_tray": "Đang kết nối với khay hệ thống.",
     "waiting_policy": "Đang tải quy tắc.",
@@ -42,6 +47,16 @@ def duration(seconds):
     minutes, remainder = divmod(rest, 60)
     parts = [f"{value} {unit}" for value, unit in ((hours, "giờ"), (minutes, "phút"), (remainder, "giây")) if value]
     return " ".join(parts) or "0 phút"
+
+
+def browser_executable():
+    """Edge first (always on Windows 11), then Chrome; per-machine or per-user installs."""
+    roots = [os.environ.get(name) for name in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")]
+    for relative in (r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe"):
+        for root in roots:
+            if root and (Path(root) / relative).is_file():
+                return Path(root) / relative
+    return None
 
 
 def lock_interactive():
@@ -101,8 +116,16 @@ class Tray:
         self.block_label = self.label(notices, textvariable=self.block, bg=PEACH, bold=True)
         self.block_label.pack_forget()
 
+        # Browser extension card: shown only while website filtering runs (see render_status).
+        self.extension_status = tk.StringVar()
+        self.extension_box = tk.Frame(frame, bg=SURFACE, padx=16, pady=8)
+        self.label(self.extension_box, text="Tiện ích trình duyệt", bg=SURFACE, bold=True)
+        self.label(self.extension_box, textvariable=self.extension_status, bg=SURFACE)
+        self.extension_button = self.button(self.extension_box, "Hướng dẫn cài tiện ích", self.extension_guide)
+
         actions = tk.Frame(frame, bg=CANVAS, padx=12, pady=6)
         actions.pack(fill="x")
+        self.actions_frame = actions
         self.more_time = self.button(actions, "Xin thêm giờ", lambda: self.submit("more_time", None))
         self.false_block = self.button(actions, "Báo trang bị chặn nhầm", self.report_domain)
         self.button(actions, "Báo cáo, quy tắc và phản hồi", self.refresh)
@@ -242,6 +265,58 @@ class Tray:
         self.privacy_window, copy = self.text_window("Ứng dụng này ghi nhận gì về em?")
         copy.insert("1.0", PRIVACY)
         copy.configure(state="disabled")
+
+    def copy_text(self, value, label):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(value)
+        self.extension_note.set(f"Đã chép {label}. Em dán bằng Ctrl+V.")
+
+    def open_browser(self):
+        browser = browser_executable()
+        if browser is None:
+            self.extension_note.set("Không tìm thấy Edge hay Chrome trên máy này.")
+            return
+        try:
+            subprocess.Popen([str(browser)], close_fds=True)
+            self.extension_note.set(f"Đã mở {browser.stem}. Làm tiếp bước 2.")
+        except OSError:
+            self.extension_note.set("Chưa mở được trình duyệt. Em hãy tự mở Edge hoặc Chrome.")
+
+    def extension_guide(self):
+        """Step-by-step install of agent/study_extension in this child's own browser profile.
+        Edge/Chrome only install extensions silently from their stores, and they refuse edge://
+        addresses passed from outside, so the child follows these steps once."""
+        if getattr(self, "extension_window", None) is not None and self.extension_window.winfo_exists():
+            self.extension_window.lift()
+            return
+        window = self.extension_window = tk.Toplevel(self.root, bg=CANVAS)
+        window.title("Cài tiện ích OpenGuard Kids")
+        window.geometry("560x560")
+        frame = self.scrollable(window)
+        self.extension_note = tk.StringVar()
+        self.label(frame, text="Cài tiện ích OpenGuard Kids", size=15, bold=True)
+        self.label(frame, text="Tiện ích giúp đóng ngay trang bố mẹ vừa chặn và tính giờ học. "
+                               "Tiện ích chỉ gửi tên miền của tab đang mở cho ứng dụng trên máy này.", fg=MUTED)
+        steps = (
+            ("1. Mở trình duyệt Edge (hoặc Chrome).", "Mở trình duyệt", self.open_browser),
+            (f"2. Dán địa chỉ {EXTENSION_PAGE} vào thanh địa chỉ rồi nhấn Enter. "
+             "Chrome dùng chrome://extensions.", "Chép địa chỉ trang tiện ích",
+             lambda: self.copy_text(EXTENSION_PAGE, "địa chỉ trang tiện ích")),
+            ("3. Bật \"Chế độ dành cho nhà phát triển\" (Developer mode), thường ở góc dưới bên trái.", None, None),
+            ("4. Bấm \"Tải tiện ích đã giải nén\" (Load unpacked).", None, None),
+            ("5. Ở ô đường dẫn thư mục phía trên cửa sổ chọn thư mục, dán đường dẫn, nhấn Enter, "
+             "rồi bấm \"Chọn thư mục\".", "Chép đường dẫn thư mục",
+             lambda: self.copy_text(str(EXTENSION_DIR), "đường dẫn thư mục tiện ích")),
+            ("6. Mở một trang web bất kỳ. Ô Tiện ích trình duyệt trong OpenGuard Kids sẽ báo đã kết nối.", None, None),
+        )
+        for text, button, action in steps:
+            card = tk.Frame(frame, bg=SURFACE, padx=12, pady=8)
+            card.pack(fill="x", padx=12, pady=4)
+            self.label(card, text=text, bg=SURFACE)
+            if button:
+                self.button(card, button, action)
+        self.label(frame, text=f"Thư mục tiện ích: {EXTENSION_DIR}", fg=MUTED, size=9)
+        self.label(frame, textvariable=self.extension_note, bold=True)
 
     def emergency(self):
         messagebox.showinfo(TITLE, "Nếu em cần giúp đỡ, hãy gọi Tổng đài bảo vệ trẻ em 111. "
@@ -414,6 +489,17 @@ class Tray:
                           "Đã kết nối máy chủ." if reply.get("version") else "Đang chờ kết nối để cập nhật quy tắc.")
         for control in (self.more_time, self.false_block):
             control.state(["!disabled" if enrolled else "disabled"])
+        extension = reply.get("browser_extension") or {}
+        if extension.get("needed"):
+            self.extension_status.set(
+                "Đã kết nối. Trang bố mẹ vừa chặn sẽ tự đóng trong trình duyệt." if extension.get("seen") else
+                "Chưa thấy tiện ích OpenGuard Kids trong Edge/Chrome. Nếu chưa cài, em bấm nút bên dưới; "
+                "nếu đã cài, em mở trình duyệt là được.")
+            self.extension_button.configure(text="Xem lại cách cài" if extension.get("seen") else "Hướng dẫn cài tiện ích")
+            if not self.extension_box.winfo_manager():
+                self.extension_box.pack(fill="x", padx=12, pady=(10, 0), before=self.actions_frame)
+        elif self.extension_box.winfo_manager():
+            self.extension_box.pack_forget()
 
         state = STATE_TEXT.get(reply.get("state"), "Đang kết nối…")
         if reply.get("override_until"):

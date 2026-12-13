@@ -257,6 +257,7 @@ class OpenGuardService(win32serviceutil.ServiceFramework):
                 if dns:
                     agent.flush_dns = flush_system_cache
                     agent.connection_cutter = cutter
+                    agent.web_filter_active = True
                     try:
                         block_quic()
                         quic_blocked = True

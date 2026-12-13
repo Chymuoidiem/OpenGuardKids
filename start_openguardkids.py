@@ -103,6 +103,52 @@ def find_venv_python(root: Path = ROOT) -> Path | None:
     return cand if cand.is_file() else None
 
 
+LAN_PASSWORD_LINE = re.compile(r"Mật khẩu LAN mới \(hãy lưu lại\):\s*(\S+)")
+LOCAL_DEMO_PASSWORD = "DemoPassword123!"  # run_app.ps1 seeds a new localhost database with this password
+
+
+def parent_password_from_log(line: str, *, lan: bool) -> str | None:
+    """Password that run_app.ps1 prints once when it creates the demo.parent account."""
+    found = LAN_PASSWORD_LINE.search(line)
+    if found:
+        return found.group(1)
+    if not lan and line.strip() == "Created: demo.parent":
+        return LOCAL_DEMO_PASSWORD
+    return None
+
+
+def parent_database_path(root: Path = ROOT, *, lan: bool) -> Path | None:
+    """Same choice as run_app.ps1: an older database in the project root, else data/<lan|demo>.sqlite3."""
+    name = ("lan" if lan else "demo") + ".sqlite3"
+    for candidate in (root / name, root / "data" / name):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def reset_parent_password(root: Path = ROOT, *, lan: bool) -> str:
+    """Give demo.parent a new random password (server/seed/reset.py) and return it."""
+    database = parent_database_path(root, lan=lan)
+    if database is None:
+        raise ValueError("Chưa có cơ sở dữ liệu. Hãy bật server một lần trước.")
+    python = find_venv_python(root)
+    if python is None:
+        raise ValueError("Chưa có .venv. Hãy bật server một lần trước.")
+    result = subprocess.run(
+        [str(python), "-m", "server.seed.reset", "--database-url", "sqlite:///" + database.resolve().as_posix()],
+        cwd=str(root), env=child_inst.utf8_subprocess_env(), capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=60, creationflags=child_inst.nowin_creationflags(),
+    )
+    lines = [line for line in result.stdout.splitlines() if line.strip().startswith("{")]
+    try:
+        data = json.loads(lines[-1])
+    except (IndexError, ValueError):
+        raise ValueError((result.stderr or result.stdout or "Không đặt lại được mật khẩu.").strip()[-300:]) from None
+    if result.returncode != 0 or "password" not in data:
+        raise ValueError(data.get("error") or "Không đặt lại được mật khẩu.")
+    return data["password"]
+
+
 def find_uv_command(root: Path = ROOT) -> list[str] | None:
     which_uv = shutil.which("uv")
     if which_uv:
@@ -1027,7 +1073,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
 
     root = tk.Tk()
     root.title("OpenGuard Kids – Trung Tâm Điều Khiển")
-    BASE_W, BASE_H = 820, 560
+    BASE_W, BASE_H = 820, 590  # +30 px for the demo.parent password row
     root.geometry(f"{BASE_W}x{BASE_H}")
     root.minsize(720, 510)
     root.configure(background=CANVAS)
@@ -1238,6 +1284,91 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         if mode_var.get() != key:
             _style_mode_card(key, selected=False, hovered=entering)
 
+    # demo.parent password: shown when run_app.ps1 creates the account, or after "Đặt lại".
+    # The server keeps only an Argon2 hash, so an older password cannot be read back.
+    parent_pw_var = tk.StringVar(master=root, value="")
+    parent_pw_display = tk.StringVar(master=root, value="chưa biết · bấm Đặt lại")
+    pw_state = {"shown": False, "busy": False}
+    pw_buttons: list = []
+    pw_toggles: list = []
+
+    def render_parent_password():
+        value = parent_pw_var.get()
+        if not value:
+            parent_pw_display.set("chưa biết · bấm Đặt lại")
+        else:
+            parent_pw_display.set(value if pw_state["shown"] else "•" * min(len(value), 14))
+        for button in pw_buttons:
+            button.configure(state="disabled" if pw_state["busy"] else "normal")
+        for button in pw_toggles:
+            button.configure(text="Ẩn" if pw_state["shown"] and value else "Hiện")
+
+    def set_parent_password(value: str):
+        parent_pw_var.set(value)
+        pw_state["shown"] = True
+        render_parent_password()
+
+    def toggle_parent_password():
+        pw_state["shown"] = not pw_state["shown"]
+        render_parent_password()
+
+    def copy_parent_password():
+        if parent_pw_var.get():
+            on_copy_text(parent_pw_var.get(), "mật khẩu demo.parent")
+        else:
+            messagebox.showinfo("OpenGuard Kids", "Chưa biết mật khẩu hiện tại. Bấm 'Đặt lại' để tạo mật khẩu mới.", parent=root)
+
+    def on_reset_parent_password():
+        running = state["server_proc"] is not None and state["server_proc"].poll() is None
+        mode = (state.get("active_mode") if running else None) or mode_var.get()
+        lan = mode != "localhost"
+        which = "Server LAN / VM" if lan else "Server cục bộ (localhost)"
+        if not messagebox.askyesno(
+            "Đặt lại mật khẩu",
+            f"Tạo mật khẩu mới cho demo.parent ({which})?\n\n"
+            "Mật khẩu cũ sẽ không dùng được nữa và các phiên đăng nhập Web đang mở sẽ bị đăng xuất.",
+            parent=root,
+        ):
+            return
+        pw_state["busy"] = True
+        render_parent_password()
+
+        def work():
+            try:
+                password = reset_parent_password(ROOT, lan=lan)
+            except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                message = str(exc)
+
+                def failed():
+                    pw_state["busy"] = False
+                    render_parent_password()
+                    log(f"[LỖI] Đặt lại mật khẩu: {message}")
+                    messagebox.showerror("OpenGuard Kids", f"Không đặt lại được mật khẩu:\n{message}", parent=root)
+                _schedule_ui(failed)
+                return
+
+            def done():
+                pw_state["busy"] = False
+                set_parent_password(password)
+                log("[OK] Đã đặt lại mật khẩu demo.parent. Mật khẩu mới hiện ở khung địa chỉ Web.")
+            _schedule_ui(done)
+
+        Thread(target=work, name="ogk-reset-password", daemon=True).start()
+
+    def make_password_row(parent, bg, fg):
+        row = tk.Frame(parent, bg=bg)
+        tk.Label(row, text="demo.parent · Mật khẩu:", bg=bg, fg=fg, font=("Segoe UI", 9, "bold")).pack(side="left")
+        tk.Label(row, textvariable=parent_pw_display, bg=bg, fg=INK, font=("Consolas", 10, "bold")).pack(
+            side="left", padx=(8, 10))
+        for text, command in (("Đặt lại", on_reset_parent_password), ("Sao chép", copy_parent_password),
+                              ("Hiện", toggle_parent_password)):
+            button = StyledButton(row, text=text, variant="compact", command=command)
+            button.pack(side="right", padx=(5, 0))
+            pw_buttons.append(button)
+            if command is toggle_parent_password:
+                pw_toggles.append(button)
+        return row
+
     step2_outer, step2_body = make_card(
         main_area, badge="BƯỚC 2", title="Khởi chạy & Thao tác", pad=(14, 11),
     )
@@ -1251,11 +1382,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         text="Khởi chạy Server cục bộ tại https://localhost:8443 và tự mở Web Dashboard.",
         bg=SUBTLE_BG, fg=INK, font=("Segoe UI", 9, "bold"), anchor="w",
     ).pack(fill="x")
-    tk.Label(
-        local_info,
-        text="Tài khoản đăng nhập mẫu: demo.parent · Mật khẩu mặc định in trong nhật ký khởi chạy.",
-        bg=SUBTLE_BG, fg=MUTED, font=("Segoe UI", 9), anchor="w",
-    ).pack(fill="x", pady=(2, 0))
+    make_password_row(local_info, SUBTLE_BG, MUTED).pack(fill="x", pady=(4, 0))
 
     local_btn_row = tk.Frame(localhost_panel, bg=SURFACE)
     local_btn_row.pack(fill="x")
@@ -1293,10 +1420,13 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     btn_lan_stop = StyledButton(lan_btn_row, text="■  Dừng Server", variant="danger")
 
     lan_url_strip = tk.Frame(lan_parent_panel, bg=WARN_BG, highlightbackground=WARN_BORDER, highlightthickness=1, padx=12, pady=7)
-    tk.Label(lan_url_strip, text="Địa chỉ Web LAN:", bg=WARN_BG, fg=WARN_FG, font=("Segoe UI", 9, "bold")).pack(side="left")
-    tk.Label(lan_url_strip, textvariable=origin_var, bg=WARN_BG, fg=INK, font=("Consolas", 10, "bold")).pack(side="left", padx=(8, 10))
-    btn_lan_copy = StyledButton(lan_url_strip, text="📋 Sao chép", variant="compact")
+    lan_url_row = tk.Frame(lan_url_strip, bg=WARN_BG)
+    lan_url_row.pack(fill="x")
+    tk.Label(lan_url_row, text="Địa chỉ Web LAN:", bg=WARN_BG, fg=WARN_FG, font=("Segoe UI", 9, "bold")).pack(side="left")
+    tk.Label(lan_url_row, textvariable=origin_var, bg=WARN_BG, fg=INK, font=("Consolas", 10, "bold")).pack(side="left", padx=(8, 10))
+    btn_lan_copy = StyledButton(lan_url_row, text="📋 Sao chép", variant="compact")
     btn_lan_copy.pack(side="right")
+    make_password_row(lan_url_strip, WARN_BG, WARN_FG).pack(fill="x", pady=(5, 0))
 
     try:
         import hyperv_lab
@@ -2044,6 +2174,9 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
             if stripped.startswith("</Objs"):
                 continue
             _schedule_ui(lambda l=text_line.rstrip(): log(l))
+            password = parent_password_from_log(stripped, lan=state.get("active_mode") != "localhost")
+            if password:
+                _schedule_ui(lambda value=password: set_parent_password(value))
         if not state["closing"]:
             _schedule_ui(_refresh_action_buttons)
 
