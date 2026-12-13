@@ -905,3 +905,17 @@ def test_run_ps_encoded_reports_throw_message():
     code, out = installer.run_ps_encoded("throw 'Use a standard local or domain Windows account.'", timeout=60)
     assert code != 0
     assert "[LỖI] Use a standard local or domain Windows account." in out
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell")
+def test_uninstall_window_runs_powershell_directly_and_waits(tmp_path):
+    """The Gỡ cài đặt button used cmd.exe /c with escaped quotes; cmd could not find PowerShell."""
+    script = installer.build_install_ps_script(action="RemoveService", offline_admin_recovery=True, apply=True)
+    command = installer.interactive_window_command(script, cwd=tmp_path)
+    assert Path(command[0]).name.lower() == "powershell.exe" and "cmd.exe" not in " ".join(command).lower()
+    assert subprocess.list2cmdline(command).count('"') == 0
+
+    for body, expected in (("Write-Output 'ran-ok'", "ran-ok"), ("throw 'boom'", "boom")):
+        argv = installer.interactive_window_command(body, cwd=tmp_path)
+        done = subprocess.run(argv, input="\n", capture_output=True, text=True, timeout=60)
+        output = done.stdout + done.stderr
+        assert done.returncode == 0 and expected in output

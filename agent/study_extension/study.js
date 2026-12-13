@@ -6,6 +6,13 @@ let enabled = false;
 let sending = false;
 let pending = false;
 
+function blockedUrl(page) {
+  // Website filter blocks carry the site and the parent's reason; study blocks keep the original text.
+  if (page?.kind !== 'site') return blockedPage;
+  const params = new URLSearchParams({kind:'site', site:String(page.site || ''), reason:String(page.reason || '')});
+  return `${blockedPage}?${params}`;
+}
+
 async function focusedTab(window) {
   if (!window.focused || window.state === 'minimized' || window.incognito) return null;
   const [tab] = await chrome.tabs.query({active:true, windowId:window.id});
@@ -44,7 +51,7 @@ async function update() {
       if (state.blocked && tab?.url && /^(https?|file|data|blob):/.test(tab.url)) {
         const current = await focusedTab(await chrome.windows.getLastFocused());
         if (current?.id === tab.id && current.url === tab.url) {
-          await chrome.tabs.update(tab.id, {url:blockedPage});
+          await chrome.tabs.update(tab.id, {url:blockedUrl(state.page)});
         }
       }
     }

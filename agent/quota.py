@@ -16,6 +16,11 @@ from .transport import HTTPError
 
 
 EXHAUSTED_RETRY_SECONDS = 5
+# How long the counter waits for the first online grant before it treats the device as
+# unfunded. A lease request is one HTTPS round trip after the control calls of the same
+# loop, and each request opens a new TLS connection: about 0.5 s on a relayed link
+# (phone hotspot + Tailscale DERP), so 3 s locked children who still had time left.
+FUNDING_WAIT_SECONDS = 12
 
 
 class Counter:
@@ -143,6 +148,21 @@ class Counter:
                     self.credit = 0
                     self.credit_key = None
             self.save()
+
+    def restart_funding_wait(self, context=None):
+        """Give the counter a fresh grant wait after unlock, unpause or reconnect.
+
+        Contexts the server reported as exhausted stay blocked until their retry time.
+        Clearing study_wait matters: its deadline survives the lock, so without this the
+        next step after signing back in finds it expired and locks again at once.
+        """
+        with self.guard:
+            self.funding_checked = {ctx for ctx in self.funding_checked
+                                    if ctx in self.server_exhausted
+                                    or (context is not None and ctx != context)}
+            if context is None or self.study_wait[0] == context:
+                self.study_wait = (None, 0)
+            self.prefetch_capped = None
 
     def _has_usable_common(self, stamp, day, version):
         return any("common" in r["grant"]["pools"] and
@@ -472,7 +492,7 @@ class Counter:
                     if upcoming_online:
                         self.study_wait = (context, max(self.study_wait[1] if self.study_wait[0] == context else 0, mono + 1.0))
                     elif self.study_wait[0] != context:
-                        self.study_wait = (context, mono + 3)
+                        self.study_wait = (context, mono + FUNDING_WAIT_SECONDS)
                     waiting_budget = mono < self.study_wait[1]
                     if not waiting_budget:
                         self.funding_checked.add(context)

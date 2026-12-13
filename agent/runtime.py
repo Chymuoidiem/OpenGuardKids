@@ -196,6 +196,8 @@ class Agent:
         self.domain_filter = None
         self.flush_dns = None
         self.connection_cutter = None
+        self.web_filter_active = False  # set by the service while the DNS filter runs
+        self.extension_seen = None  # clock() of the last verified signal from the browser extension
         self.cutter_warned = False
         self.website_balances = None
         self.block_guard = Lock()
@@ -400,6 +402,7 @@ class Agent:
             "emergency_lock": self.state.get("active_lock") is not None and fresh,
             "override_until": self.state.get("override_until") if fresh and
                               (self.state.get("override_until") or 0) > stamp else None,
+            "browser_extension": {"needed": self.web_filter_active, "seen": self.extension_seen is not None},
         })
         return agent_state
 
@@ -435,12 +438,7 @@ class Agent:
         self.server_floor = max(self.server_floor, response.server_time)
         self.offline_since = None
         if was_offline:
-            with self.counter.guard:
-                self.counter.funding_checked = {
-                    ctx for ctx in self.counter.funding_checked
-                    if ctx in self.counter.server_exhausted
-                }
-                self.counter.prefetch_capped = None
+            self.counter.restart_funding_wait()
             self.quota_needed.set()
         old_pause = self.state.get("pause_until", 0)
         old_override = self.state.get("override_until") or 0
@@ -742,17 +740,22 @@ class Agent:
                 self.cutter_warned = True
 
     def browser_update(self, remote, local, host):
+        """Active-tab signal from the OpenGuard Kids browser extension (agent/study_extension).
+
+        Study time: counts the foreground learning tab. Website filter: when the tab's site is
+        blocked right now (parent rule, category, schedule or quota), tell the extension to replace
+        the open tab with its blocked page at once, instead of waiting for the child to reload."""
         unavailable = {"enabled": False, "blocked": False}
         context = self.filter_context()
         activity = self.bridge.activity_sample()
         if not self.browser_study or not context or not activity or activity["idle_sec"] >= 300:
             return unavailable
         stamp, policy, _, session = context
-        if stamp < (self.state.get("override_until") or 0):
-            return unavailable
-        if study_setting(policy) is None:
+        study = study_setting(policy) is not None and stamp >= (self.state.get("override_until") or 0)
+        if not study:
             self.browser_study.clear()
-            return unavailable
+            if not self.web_filter_active:
+                return unavailable
         try:
             peer = browser_peer(remote, local, activity["pid"], session=session, sid=self.sid)
         except (OSError, psutil.Error):
@@ -761,8 +764,16 @@ class Agent:
         current = self.filter_context()
         if not peer or not latest or latest["pid"] != activity["pid"] or not current or current[1:] != context[1:]:
             return unavailable
-        blocked = self.browser_study.update((session, *peer), host)
-        return {"enabled": True, "blocked": blocked}
+        self.extension_seen = self.clock()
+        if study and self.browser_study.update((session, *peer), host):
+            return {"enabled": True, "blocked": True, "page": {"kind": "study"}}
+        if host and self.web_filter_active and self.domain_filter:
+            decision = self.domain_decision(host)
+            if decision is not None and decision.action == "block":
+                self.domain_blocked(host, decision)  # same tray notice and event as a DNS block
+                return {"enabled": True, "blocked": True,
+                        "page": {"kind": "site", "site": event_domain(host) or host, "reason": decision.reason}}
+        return {"enabled": True, "blocked": False}
 
     def domain_decision(self, domain):
         context = self.filter_context()
@@ -922,7 +933,7 @@ class Agent:
                     with self.counter.guard:
                         ctx = self.counter.context
                         if ctx is not None and ctx not in self.counter.server_exhausted:
-                            self.counter.funding_checked.discard(ctx)
+                            self.counter.restart_funding_wait(ctx)
                         self.counter.prefetch_capped = None
                     self.quota_needed.set()
                 last_locked = locked

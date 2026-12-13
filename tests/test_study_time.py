@@ -9,7 +9,7 @@ import pytest
 
 from agent.browser_study import BrowserStudy, ORIGIN, SIGNAL_TTL, StudySignalServer
 from agent.filter_policy import DomainFilter, load_catalog
-from agent.quota import Counter
+from agent.quota import Counter, FUNDING_WAIT_SECONDS
 from agent.runtime import Agent, TrayBridge
 from agent.storage import DPAPI, Store
 from server.app.http import ApiError
@@ -116,9 +116,10 @@ def test_study_windows_and_unfunded_study(app, client, clock, family, tmp_path):
     unrestricted = policy | {"access": {"study": "shared_schedule"}}
     first = step(counter, devices[0], unrestricted, clock(), 1, sample=STUDY_SAMPLE)
     assert first["waiting_budget"]
-    for offset in (2, 3):
+    for offset in range(2, 1 + FUNDING_WAIT_SECONDS):
         assert step(counter, devices[0], unrestricted, clock(), offset, sample=STUDY_SAMPLE)["waiting_budget"]
-    assert step(counter, devices[0], unrestricted, clock(), 4, sample=STUDY_SAMPLE)["reason"] == "group"
+    assert step(counter, devices[0], unrestricted, clock(), 1 + FUNDING_WAIT_SECONDS,
+                sample=STUDY_SAMPLE)["reason"] == "group"
     assert not counter.data["daily_consumed"]
 
 
