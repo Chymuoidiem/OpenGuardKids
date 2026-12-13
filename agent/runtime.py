@@ -438,12 +438,7 @@ class Agent:
         self.server_floor = max(self.server_floor, response.server_time)
         self.offline_since = None
         if was_offline:
-            with self.counter.guard:
-                self.counter.funding_checked = {
-                    ctx for ctx in self.counter.funding_checked
-                    if ctx in self.counter.server_exhausted
-                }
-                self.counter.prefetch_capped = None
+            self.counter.restart_funding_wait()
             self.quota_needed.set()
         old_pause = self.state.get("pause_until", 0)
         old_override = self.state.get("override_until") or 0
@@ -938,7 +933,7 @@ class Agent:
                     with self.counter.guard:
                         ctx = self.counter.context
                         if ctx is not None and ctx not in self.counter.server_exhausted:
-                            self.counter.funding_checked.discard(ctx)
+                            self.counter.restart_funding_wait(ctx)
                         self.counter.prefetch_capped = None
                     self.quota_needed.set()
                 last_locked = locked

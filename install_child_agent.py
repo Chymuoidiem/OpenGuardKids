@@ -736,6 +736,23 @@ def run_ps_encoded(
     return completed.returncode, combined
 
 
+def interactive_window_command(script: str, *, cwd: Path = ROOT) -> list[str]:
+    """Lệnh mở cửa sổ PowerShell riêng, giữ cửa sổ tới khi người dùng nhấn Enter.
+
+    Gọi thẳng powershell.exe: trước đây lệnh đi qua `cmd.exe /c`, và list2cmdline đổi dấu
+    ngoặc kép quanh đường dẫn PowerShell thành \\" nên cmd báo "is not recognized".
+    """
+    full_script = (
+        "$__ogkUtf8 = New-Object System.Text.UTF8Encoding($false); "
+        "try { [Console]::InputEncoding = $__ogkUtf8; [Console]::OutputEncoding = $__ogkUtf8 } catch {}; "
+        f"$OutputEncoding = $__ogkUtf8; Set-Location -LiteralPath {quote_ps_literal(cwd)}; "
+        f"try {{ {script} }} catch {{ Write-Host ('LỖI: ' + $_) -ForegroundColor Red }} "
+        "finally { Write-Host ''; [void](Read-Host 'Nhấn Enter để đóng cửa sổ') }"
+    )
+    return [_powershell_exe(), "-NoProfile", "-ExecutionPolicy", "Bypass",
+            "-EncodedCommand", encode_ps_command(full_script)]
+
+
 def run_ps_interactive_console(script: str, *, cwd: Path = ROOT, new_window: bool = False) -> int:
     """Chạy lệnh PowerShell cần nhập bàn phím trực tiếp (ví dụ RemoveService gọi getpass)."""
     ps = _powershell_exe()
@@ -746,9 +763,8 @@ def run_ps_interactive_console(script: str, *, cwd: Path = ROOT, new_window: boo
     )
     encoded = encode_ps_command(full_script)
     if new_window and sys.platform == "win32":
-        wrapped = f'chcp 65001 >nul 2>nul & "{ps}" -NoProfile -ExecutionPolicy Bypass -EncodedCommand {encoded} & echo. & pause'
         subprocess.Popen(
-            ["cmd.exe", "/c", wrapped],
+            interactive_window_command(script, cwd=cwd),
             cwd=str(cwd),
             env=utf8_subprocess_env(),
             creationflags=subprocess.CREATE_NEW_CONSOLE,

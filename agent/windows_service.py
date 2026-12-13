@@ -1,4 +1,5 @@
 """SCM entry point. A standard user's tray is launched only in the bound console session."""
+from collections import deque
 from logging.handlers import RotatingFileHandler
 import ipaddress
 import logging
@@ -38,6 +39,10 @@ from .activity_windows import Identity, elapsed_clock
 
 LOG = logging.getLogger("ogk.agent")
 WTS_LOCK, WTS_UNLOCK = 7, 8
+# A Tray that stops answering (for example while Windows switches Wi-Fi) is replaced at most
+# this many times per window; after that the service stops as NT1 requires (D75).
+TRAY_RESTART_LIMIT = 5
+TRAY_RESTART_WINDOW = 600
 
 
 class Console:
@@ -82,8 +87,32 @@ class Console:
         thread.Close()
         return process, pid
 
+    def watch(self, listener, process, pid, session, capability):
+        """Serve one Tray process. Returns stopped, session, lost or failed.
+
+        Monitoring follows the bridge lease, so it pauses as soon as pulses stop; the
+        outcome only decides whether a new Tray may be shown (NT1, D75).
+        """
+        deadline = time.monotonic() + TRAY_START_TIMEOUT
+        confirmed = False
+        while not self.stop.is_set():
+            if win32ts.WTSGetActiveConsoleSessionId() != session:
+                return "session"
+            exited = win32event.WaitForSingleObject(process, 0) != win32event.WAIT_TIMEOUT
+            present, _, _ = self.bridge.presence()
+            if present and not exited:
+                confirmed = True
+                self.ready.set()
+            elif confirmed:
+                return "lost"
+            elif exited or time.monotonic() >= deadline:
+                return "failed"
+            ipc.serve_once(listener, pid, self.sid, session, capability, self.bridge.receive)
+            self.stop.wait(0.025)
+        return "stopped"
+
     def run(self):
-        process = None
+        restarts = deque()
         try:
             while not self.stop.is_set():
                 session = win32ts.WTSGetActiveConsoleSessionId()
@@ -95,17 +124,27 @@ class Console:
                     capability = secrets.token_bytes(32)
                     self.bridge.attach(session)
                     process, pid = self.launch(token, session, capability)
-                    deadline = time.monotonic() + TRAY_START_TIMEOUT
-                    while (not self.stop.is_set() and win32ts.WTSGetActiveConsoleSessionId() == session
-                           and win32event.WaitForSingleObject(process, 0) == win32event.WAIT_TIMEOUT):
-                        present, _, _ = self.bridge.presence()
-                        if present:
-                            self.ready.set()
-                        elif self.ready.is_set() or time.monotonic() >= deadline:
-                            return
-                        ipc.serve_once(listener, pid, self.sid, session, capability, self.bridge.receive)
-                        self.stop.wait(0.025)
-                return
+                    try:
+                        outcome = self.watch(listener, process, pid, session, capability)
+                        if outcome == "lost" and win32event.WaitForSingleObject(process, 0) == win32event.WAIT_TIMEOUT:
+                            win32process.TerminateProcess(process, 1)
+                    finally:
+                        process.Close()
+                self.bridge.attach(None)
+                if outcome in ("stopped", "failed"):
+                    return
+                if outcome == "session":
+                    LOG.info("Console session changed; waiting for the child to return.")
+                    continue
+                now = time.monotonic()
+                while restarts and now - restarts[0] > TRAY_RESTART_WINDOW:
+                    restarts.popleft()
+                if len(restarts) >= TRAY_RESTART_LIMIT:
+                    LOG.warning("The tray stopped responding %d times in %d minutes.",
+                                len(restarts) + 1, TRAY_RESTART_WINDOW // 60)
+                    return
+                restarts.append(now)
+                LOG.warning("The tray stopped responding; monitoring paused while it restarts.")
         except Exception as exc:
             LOG.error("Tray session unavailable: %s (%s)", type(exc).__name__, getattr(exc, "winerror", ""))
         finally:
@@ -114,8 +153,6 @@ class Console:
                 LOG.warning("Stopping the service because the tray is unavailable.")
                 self.unavailable.set()
                 self.stop.set()
-            if process is not None:
-                process.Close()
 
 
 def run_network_script(arguments, timeout):
