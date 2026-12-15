@@ -557,3 +557,12 @@ Kiểm thử: 8 ca mới, mỗi ca đều lỗi trên mã cũ và đạt sau khi
 - Tiện ích trình duyệt 1.1.1 — Tab `http://` của trang vừa bị chặn cũng được đóng. Địa chỉ IP và tên một nhãn (router, localhost) không được gửi cho agent nữa, tránh trạng thái bật/tắt liên tục. `agent/study_extension/`.
 
 Kiểm thử: 3 ca mới và 2 ca mở rộng, đều lỗi trên mã cũ. Ca chứng chỉ bắt tay TLS thật với chứng chỉ cấp lại, gồm cả kiểm tra mặc định (strict) của Python. Ca IPC dùng named pipe thật. Ca tiện ích chạy `study.js` thật bằng Node.js. Hồi quy toàn bộ: 298 ca đạt sau 280,33 giây. Cần cài lại tiện ích 1.1.1 trên máy trẻ.
+
+## Tailscale: CA cho điện thoại và hướng dẫn máy chủ mang ra ngoài (2026-12-15)
+
+- Launcher — Mỗi lần chuẩn bị Server LAN, `run_lan_server.py` ghi `OpenGuardKids-CA.cer` (DER của `lan-ca.pem`, chỉ chứng chỉ CA công khai) cạnh CA. Launcher in đường dẫn, SHA-256 và Thumbprint. Trung tâm điều khiển hiện dòng **CA cho điện thoại**. Tệp chỉ ghi lại khi CA đổi. `run_lan_server.py`, `start_openguardkids.py`.
+- Tài liệu — `docs/TAILSCALE.md` dùng tệp `.cer` có sẵn, thêm phần **Tailscale trên Máy Con** (tắt Use Tailscale DNS settings) và **Máy Mẹ là laptop mang ra ngoài** (khóa sau khoảng 20 giây nếu chưa có ngân sách offline, cách giữ máy chủ chạy hoặc cấp ngân sách). README thêm cảnh báo tương ứng và cách xử lý lỗi chứng chỉ khi phần mềm diệt virus quét HTTPS lúc cài `uv`.
+
+Thử trên VM Hyper-V qua Tailscale (máy chủ bản sao `fix/review-findings`, IP Tailscale, `--bind-ip`): điện thoại Android mở dashboard qua Wi-Fi nhà và 4G (relay). 6 lần đổi quy tắc, Máy Con áp dụng mỗi lần trong 1 giây. Mô phỏng máy chủ mang ra ngoài: Máy Mẹ chỉ dùng điểm phát Wi-Fi của điện thoại, không tới được LAN nhà, kết nối VM qua relay 100–300 ms. VM ghép đôi lại và đồng bộ chính sách qua đường này, heartbeat liên tục 15 phút. Chưa ghi nhận lệnh từ điện thoại trong lúc mô phỏng trên máy chủ này. Chưa kiểm chứng bộ lọc khi Máy Con bật DNS của Tailscale.
+
+Kiểm thử: 1 ca mới (`test_lan_prep_exports_the_public_ca_for_phones`) kiểm tra nội dung DER, mã băm khớp `Get-FileHash`/thumbprint, không ghi lại khi dùng lại CA và cập nhật khi CA đổi.

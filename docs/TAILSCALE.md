@@ -13,17 +13,17 @@ Làm theo [các bước cài đặt trên hai máy](../README.md#2-kết-nối-t
 
 Chỉ thực hiện trên thiết bị thử nghiệm bạn được quyền quản lý. CA là chứng chỉ dùng để xác thực máy chủ. Chỉ cài CA công khai do chính Máy Mẹ tạo. Bộ cài Agent đã mang theo CA và mã kiểm tra khóa công khai (SPKI pin) nên Máy Con chỉ cần bước này nếu dùng trình duyệt để mở dashboard.
 
-1. Mở `data/` cạnh `run_app.bat`. Bản cài cũ có thể còn giữ tệp ngay cạnh `run_app.bat`. Dùng `lan-ca.pem` cho LAN/Tailscale hoặc `lab-ca.pem` cho chế độ đơn máy. **Không dùng** `lan-cert.pem`, `lan.key` hay `lan-master.key` thay cho CA.
-2. Tạo bản sao đuôi `.cer` để mở bằng Windows. Mở PowerShell ngay trong thư mục chứa tệp CA rồi chạy các lệnh sau. Nếu chạy đơn máy, thay `lan-ca.pem` bằng `lab-ca.pem`.
+1. **LAN/Tailscale.** Mỗi lần bật Server LAN, launcher tạo sẵn `data/OpenGuardKids-CA.cer`. Đây là bản `.cer` của `lan-ca.pem`, chỉ chứa chứng chỉ CA công khai. Mở **Xem nhật ký** (hoặc cửa sổ dòng lệnh) và ghi lại dòng **CA cho điện thoại**. Dòng này cho đường dẫn tệp, mã **SHA-256** và **Thumbprint**. Bản cài cũ có thể giữ tệp ngay cạnh `run_app.bat` thay vì trong `data/`. **Không dùng** `lan-cert.pem`, `lan.key` hay `lan-master.key` thay cho CA.
+2. **Đơn máy** (`lab-ca.pem`). Launcher không tự xuất tệp này. Mở PowerShell trong thư mục chứa `lab-ca.pem` rồi chạy:
 
    ```powershell
-   $ca = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path .\lan-ca.pem).Path)
+   $ca = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new((Resolve-Path .\lab-ca.pem).Path)
    [IO.File]::WriteAllBytes((Join-Path $PWD 'OpenGuardKids-CA.cer'), $ca.RawData)
    $ca.Thumbprint
    Get-FileHash .\OpenGuardKids-CA.cer -Algorithm SHA256
    ```
 
-3. Ghi lại dấu vân tay để nhận diện khi gỡ. Nếu chuyển sang máy khác, gửi riêng `OpenGuardKids-CA.cer` qua kênh tin cậy và đối chiếu mã SHA-256 với bản gốc trên Máy Mẹ trước khi cài. Nếu không xác minh được nguồn, dừng ở đây.
+3. Ghi lại dấu vân tay để nhận diện khi gỡ. Nếu chuyển sang máy khác, gửi riêng `OpenGuardKids-CA.cer` qua kênh tin cậy. Trước khi cài, đối chiếu SHA-256 với dòng trên Máy Mẹ. Trên Windows dùng `Get-FileHash .\OpenGuardKids-CA.cer -Algorithm SHA256`. Trên điện thoại, so khớp với màn hình chi tiết chứng chỉ nếu máy có hiện. Nếu không xác minh được nguồn, dừng ở đây. Khi Máy Mẹ phải tạo CA mới (launcher báo **Bộ chứng chỉ cũ không có khóa CA nên đã được tạo lại**), tệp `.cer` cũng đổi: gỡ CA cũ và cài lại tệp mới.
 4. Nhấp đúp tệp `.cer` → **Install Certificate → Current User → Place all certificates in the following store → Browse → Trusted Root Certification Authorities → Next → Finish**. Kiểm tra đúng chứng chỉ trước khi xác nhận. [Kho chứng chỉ của Windows](https://learn.microsoft.com/en-us/powershell/module/pki/import-certificate)
 5. Mở lại trình duyệt, truy cập đúng URL từ launcher. Chỉ đăng nhập sau khi hết cảnh báo. Kết thúc thử nghiệm, mở `certmgr.msc` → **Trusted Root Certification Authorities → Certificates**, đối chiếu dấu vân tay và gỡ đúng CA đã thêm.
 
@@ -33,6 +33,27 @@ Chỉ thực hiện trên thiết bị thử nghiệm bạn được quyền qu�
 - **iPhone**. [Cài Tailscale](https://tailscale.com/docs/install/ios), đăng nhập và cho phép VPN. Mở tệp `.cer` đã kiểm tra rồi vào **Cài đặt → Đã tải về hồ sơ** để cài. Vào **Cài đặt → Cài đặt chung → Giới thiệu → Cài đặt tin cậy chứng nhận**, bật tin cậy cho đúng CA vừa cài. [Hướng dẫn của Apple](https://support.apple.com/en-us/102390)
 - Mở URL đã lưu trên điện thoại. Nếu thiết bị bị quản lý và không cho thêm CA, hãy dùng trình duyệt trên Máy Mẹ đã xác thực. Không tắt kiểm tra bảo mật. Gỡ đúng CA thử nghiệm sau khi dùng.
 - [Cài và ghép Máy Con](../README.md#4-cài-máy-con-và-ghép-đôi) bằng gói do Máy Mẹ xuất ra. URL, cổng, CA và pin phải khớp với máy chủ đang chạy.
+
+## Tailscale trên Máy Con
+
+Agent và bộ lọc website chạy được khi Máy Con có thêm card Tailscale. Trình cài cho phép card này và vẫn lọc trên card mạng chính.
+
+- **Tắt DNS của Tailscale trên Máy Con.** Nhấp phải biểu tượng Tailscale → **Settings/Preferences** → bỏ chọn **Use Tailscale DNS settings**. Có thể dùng lệnh trong PowerShell Administrator: `& "$env:ProgramFiles\Tailscale\tailscale.exe" set --accept-dns=false`. Bộ lọc website chỉ điều khiển DNS của card mạng chính. Nếu Tailscale cấp DNS riêng (MagicDNS, `100.100.100.100`), một số truy vấn có thể không đi qua bộ lọc. Cấu hình này chưa được kiểm chứng. Máy Con kết nối máy chủ bằng IP nên không cần MagicDNS.
+- Sau khi đổi, đăng nhập tài khoản trẻ và mở thử một trang đang bị chặn. Trang phải bị chặn.
+- Giữ **Run unattended** nếu Tailscale mất kết nối khi đổi tài khoản Windows (xem phần đầu trang).
+
+## Máy Mẹ là laptop mang ra ngoài
+
+Máy Con ở nhà vẫn đồng bộ với Máy Mẹ qua Tailscale khi laptop dùng mạng di động hoặc điểm phát Wi-Fi từ điện thoại. Hai máy kết nối qua máy chủ trung chuyển (relay) của Tailscale, độ trễ khoảng 100–300 ms. Mức này đủ cho Agent.
+
+**Máy Con cần liên lạc được Máy Mẹ để nhận thời gian dùng máy.** Theo thiết kế, Agent không tự dự trữ thời gian. Nếu phụ huynh chưa cấp ngân sách offline, Windows của trẻ bị khóa sau khoảng **20 giây** kể từ lúc mất liên lạc với máy chủ (đo trên VM). Ví dụ: laptop ngủ, gập máy, hết pin, mất mạng hoặc đóng launcher. Khi máy chủ có mạng lại, Agent kết nối lại sau vài giây, trẻ đăng nhập lại Windows và thời gian tiếp tục được tính.
+
+Trước khi mang laptop đi, chọn một trong hai cách:
+
+1. **Giữ máy chủ luôn chạy.** Cắm sạc. Vào **Settings → System → Power & battery → Screen, sleep & hibernate timeouts** và đặt chế độ ngủ khi cắm sạc thành **Never**. Nếu cần gập máy, vào **Control Panel → Power Options → Choose what closing the lid does** và chọn **Do nothing** khi cắm sạc. Giữ Tailscale đang kết nối và cửa sổ OpenGuard Kids mở.
+2. **Cấp ngân sách offline.** Trên dashboard, mở **Thời gian & Lịch tuần → Ngân sách offline riêng cho thiết bị**, chọn đúng thiết bị, ngày và số phút, rồi bấm **Cấp ngân sách offline**. Có thể cấp cho hôm nay và hai ngày tiếp theo. Agent dùng khoản này khi không liên lạc được máy chủ.
+
+Sau khi ra ngoài, mở dashboard trên điện thoại (Tailscale bật, dùng 4G/5G). Kiểm tra Máy Con hiện **Trực tuyến** và **Heartbeat gần nhất** vẫn cập nhật. Thay đổi một quy tắc và xác nhận Máy Con áp dụng.
 
 ## Chạy bằng PowerShell
 

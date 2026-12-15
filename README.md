@@ -8,7 +8,7 @@ Phụ huynh đặt giờ dùng máy, quản lý ứng dụng, lọc website và 
 
 | Thiết bị | Cần làm |
 |---|---|
-| **Máy Mẹ** (máy chủ) | Máy Windows của phụ huynh chạy OpenGuard Kids. Giữ máy bật, có mạng và tránh để máy ngủ khi cần truy cập. |
+| **Máy Mẹ** (máy chủ) | Máy Windows của phụ huynh chạy OpenGuard Kids. Giữ máy bật, có mạng và không để máy ngủ khi trẻ đang dùng máy. Nếu máy chủ ngủ hoặc mất mạng, Máy Con bị khóa sau khoảng 20 giây, trừ khi đã cấp [ngân sách offline](docs/TAILSCALE.md#máy-mẹ-là-laptop-mang-ra-ngoài). |
 | **Máy Con** | Máy Windows khác hoặc máy ảo được phép. Quản trị viên cài dịch vụ một lần. Trẻ dùng tài khoản Windows **Standard User** riêng. |
 | **Điện thoại** (tùy chọn) | Cài Tailscale và dùng trình duyệt. Điện thoại không chạy máy chủ. |
 
@@ -34,7 +34,7 @@ Tailscale tạo mạng riêng để Máy Con và điện thoại tìm được M
 
 1. Trên cả hai máy, [tải Tailscale cho Windows](https://tailscale.com/download/windows), chạy tệp `.exe`, bấm mũi tên **^** cạnh đồng hồ, nhấp phải biểu tượng Tailscale → **Log in** rồi đăng nhập trong trình duyệt. [Hướng dẫn Windows](https://tailscale.com/docs/install/windows)
 2. Đưa các thiết bị vào **cùng mạng Tailscale** (tailnet). Nếu dùng hai tài khoản, quản trị viên mạng vào **Users → Invite external users**, nhập email của thành viên và gửi lời mời. Người nhận chấp nhận rồi chọn đúng mạng. Không chia sẻ mật khẩu phụ huynh. [Cách mời thành viên](https://tailscale.com/docs/features/sharing/how-to/invite-any-user)
-3. Kiểm tra cả hai máy trong [Machines](https://login.tailscale.com/admin/machines). Ghi lại IPv4 **của Máy Mẹ**, ví dụ `100.101.102.103`. Giữ **Exit Node** ở **None**. Nếu đổi tài khoản Windows làm Máy Con mất kết nối, quản trị viên có thể bật **Preferences → Run unattended** trên máy đó sau khi xem [phạm vi của tùy chọn này](https://tailscale.com/docs/how-to/run-unattended).
+3. Kiểm tra cả hai máy trong [Machines](https://login.tailscale.com/admin/machines). Ghi lại IPv4 **của Máy Mẹ**, ví dụ `100.101.102.103`. Giữ **Exit Node** ở **None**. Nếu đổi tài khoản Windows làm Máy Con mất kết nối, quản trị viên có thể bật **Preferences → Run unattended** trên máy đó sau khi xem [phạm vi của tùy chọn này](https://tailscale.com/docs/how-to/run-unattended). Trên Máy Con, bỏ chọn **Use Tailscale DNS settings** để bộ lọc website giữ quyền DNS. [Tailscale trên Máy Con](docs/TAILSCALE.md#tailscale-trên-máy-con)
 4. Trên điện thoại, tải [Tailscale cho Android](https://tailscale.com/download/android) hoặc [Tailscale cho iPhone](https://tailscale.com/download/ios). Mở ứng dụng, cho phép cấu hình VPN, đăng nhập cùng mạng và kiểm tra trạng thái **Connected**.
 
 ## 3. Bật máy chủ trong OpenGuard Kids
@@ -42,7 +42,7 @@ Tailscale tạo mạng riêng để Máy Con và điện thoại tìm được M
 1. Trên Máy Mẹ, nhấp đúp **`run_app.bat` → Máy Mẹ (LAN / VM) → Dùng IP Tailscale**. Kiểm tra ô địa chỉ trùng IPv4 ở bước 2. Nếu cài Tailscale ở thư mục khác, nhập trực tiếp IPv4 đó, không kèm `https://` hay cổng.
 2. Bấm **Bật Server LAN & Mở Web**. Lần đầu, ứng dụng tải thư viện, tạo cơ sở dữ liệu và chứng chỉ trong `data/`, rồi xuất thư mục `OpenGuardKids-ChildInstaller` cạnh `run_app.bat`. Khi chọn IPv4 Tailscale mặc định, máy chủ chỉ lắng nghe tại IP này. Giữ cửa sổ điều khiển mở.
 3. Bấm **Xem nhật ký** và lưu dòng **Mật khẩu LAN mới** vào nơi an toàn. Mật khẩu ngẫu nhiên này chỉ hiện khi tạo tài khoản lần đầu. Tài khoản đăng nhập OpenGuard Kids là **`demo.parent`**, độc lập với tài khoản Tailscale.
-4. Bấm **Sao chép** bên cạnh địa chỉ Web. Ví dụ `https://100.101.102.103:8443`. Nếu trình duyệt cảnh báo chứng chỉ, **dừng trước khi đăng nhập**. Làm theo [cách xác minh và cài CA trên Windows hoặc điện thoại](docs/TAILSCALE.md#tin-cậy-chứng-chỉ-trên-windows) bằng `data/lan-ca.pem` do chính Máy Mẹ vừa tạo. Mở lại đúng địa chỉ đã sao chép.
+4. Bấm **Sao chép** bên cạnh địa chỉ Web. Ví dụ `https://100.101.102.103:8443`. Nếu trình duyệt cảnh báo chứng chỉ, **dừng trước khi đăng nhập**. Làm theo [cách xác minh và cài CA trên Windows hoặc điện thoại](docs/TAILSCALE.md#tin-cậy-chứng-chỉ-trên-windows) bằng `data/OpenGuardKids-CA.cer` do chính Máy Mẹ vừa tạo. Mã SHA-256 để đối chiếu nằm ở dòng **CA cho điện thoại** trong **Xem nhật ký**. Mở lại đúng địa chỉ đã sao chép.
 5. Đăng nhập và chọn hồ sơ mẫu **Sao Mai** hoặc **Mây**. Điện thoại mở cùng địa chỉ này khi Tailscale đang kết nối. Bạn không cần mở cổng trên router.
 
 > **Chỉ chuyển gói Máy Con.** Giữ cơ sở dữ liệu, các tệp `.key` và mật khẩu ở Máy Mẹ. Đừng chép cả thư mục dự án hoặc gửi ảnh nhật ký có mật khẩu.
@@ -68,7 +68,7 @@ Tailscale tạo mạng riêng để Máy Con và điện thoại tìm được M
 
 **Lọc web là tùy chọn.** Trên Máy Con được phép thử, mở trình cài → **Nâng cao → Bật lọc website (tự động)**. Xem lại card mạng trước khi xác nhận. Khi Tray sẵn sàng, dịch vụ đổi DNS của card đã chọn và chặn QUIC (UDP 443) trong lúc lọc. VPN, card khác hoặc DNS riêng của trình duyệt có thể ảnh hưởng kết quả. Chọn **Tắt lọc website (tự động)** để hoàn nguyên. Xem [cách kiểm tra và khôi phục mạng](docs/F2_FILTERING.md#lọc-website-tự-động-trên-máy-con).
 
-**Lần dùng sau**, mở Tailscale trên hai máy, chạy lại bước 3 trong cùng thư mục, dùng địa chỉ và mật khẩu đã lưu. Trẻ đăng nhập đúng tài khoản Windows. Không cần ghép lại nếu thiết bị vẫn còn liên kết. Bấm **Dừng Server** khi kết thúc. Khi mất mạng, Agent dùng quy tắc đã lưu và ngân sách đã được cấp. Sau 72 giờ không có xác nhận hợp lệ, Agent tạm ngừng kiểm soát cho đến khi đồng bộ lại. Xem [cách tính hạn mức chung và giờ học](docs/F1_TIME_QUOTA.md).
+**Lần dùng sau**, mở Tailscale trên hai máy, chạy lại bước 3 trong cùng thư mục, dùng địa chỉ và mật khẩu đã lưu. Trẻ đăng nhập đúng tài khoản Windows. Không cần ghép lại nếu thiết bị vẫn còn liên kết. Bấm **Dừng Server** khi kết thúc. Khi mất mạng, Agent dùng quy tắc đã lưu và ngân sách đã được cấp. Nếu chưa cấp ngân sách offline, Windows của trẻ bị khóa sau khoảng 20 giây không liên lạc được Máy Mẹ. Nếu mang laptop máy chủ ra ngoài, xem [Máy Mẹ là laptop mang ra ngoài](docs/TAILSCALE.md#máy-mẹ-là-laptop-mang-ra-ngoài). Sau 72 giờ không có xác nhận hợp lệ, Agent tạm ngừng kiểm soát cho đến khi đồng bộ lại. Xem [cách tính hạn mức chung và giờ học](docs/F1_TIME_QUOTA.md).
 
 ### Giờ học riêng cho website trên Windows
 
@@ -81,6 +81,8 @@ Tailscale tạo mạng riêng để Máy Con và điện thoại tìm được M
 | Hiện tượng | Cách xử lý |
 |---|---|
 | Thiếu Python hoặc `uv` | Mở lại PowerShell và chạy các lệnh bước 1. Trên Máy Con kiểm tra Python x64 trong `Program Files`, có Tcl/Tk. |
+| Cài `uv` hoặc **Cài đặt lên máy trẻ** báo `unable to get local issuer certificate`, `CERTIFICATE_VERIFY_FAILED` hoặc `UnknownIssuer` | Phần mềm diệt virus có thể đang quét kết nối HTTPS và thay chứng chỉ của pypi.org. Kiểm tra trong PowerShell: `$t=New-Object Net.Sockets.TcpClient('pypi.org',443);$s=New-Object Net.Security.SslStream($t.GetStream(),$false,{$true});$s.AuthenticateAsClient('pypi.org');$s.RemoteCertificate.Issuer;$t.Close()`. Nếu bên phát hành là tên phần mềm diệt virus, tạm tắt **quét kết nối mã hóa** trong lúc cài rồi bật lại. Cách khác: trong PowerShell Administrator chạy `[Environment]::SetEnvironmentVariable('UV_NATIVE_TLS','1','Machine')` để `uv` dùng kho chứng chỉ Windows, rồi mở lại trình cài. Không tắt kiểm tra TLS (`--trusted-host`, `--allow-insecure-host`). |
+| Máy Con bị khóa khi Máy Mẹ ngủ, mất mạng hoặc mang ra ngoài | Đây là thiết kế khi chưa có ngân sách offline. Giữ máy chủ chạy hoặc cấp ngân sách offline trước. Xem [Máy Mẹ là laptop mang ra ngoài](docs/TAILSCALE.md#máy-mẹ-là-laptop-mang-ra-ngoài). |
 | Không thấy IP Tailscale hoặc điện thoại không mở được Web | Kiểm tra cùng mạng, đúng IP Máy Mẹ và cổng, máy chủ còn bật. Xem [kiểm tra kết nối](docs/TAILSCALE.md#kiểm-tra-kết-nối). |
 | Cổng 8443 đang bận | Dừng đúng phiên OpenGuard Kids đang chạy hoặc đổi cổng trong **Nâng cao**. Nếu đổi cổng, dùng URL và gói Máy Con mới. |
 | Lỗi chứng chỉ, sai pin hoặc HTTP 403 | So khớp IP, cổng và CA với địa chỉ Máy Mẹ. Không bỏ qua kiểm tra TLS. Nếu đổi IP hoặc cấp lại chứng chỉ, [cập nhật thông tin tin cậy](docs/WINDOWS_AGENT.md) cho Agent đã cài. |
