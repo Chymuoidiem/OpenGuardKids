@@ -88,7 +88,7 @@ def cookie_token(request, name):
 
 
 def require_origin(request):
-    if request.headers.get("origin") != settings(request).origin:
+    if request.headers.get("origin") not in settings(request).browser_origins:
         raise ApiError(403, "origin", "Origin không hợp lệ.")
 
 
