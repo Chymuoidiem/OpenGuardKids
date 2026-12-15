@@ -227,3 +227,18 @@ Ngày 22/11/2026. Dashboard có ba mức kiểm soát khi tạo hoặc chỉnh h
 - Chrome qua Playwright với FastAPI và SQLite thử nghiệm đã chạy luồng tạo Chặt chẽ, tắt lọc và tải lại, đổi sang Cân bằng, đọc trạng thái tổng quan, mở báo cáo ở hai vai trò và kiểm tra CSV chỉ hiện phía phụ huynh. Không có cuộn ngang báo cáo ở 320, 390 hoặc 1440 px đã kiểm tra.
 - Đã kiểm tra báo cáo khi chưa có số liệu và khi có dữ liệu giả. Biểu đồ ngày/tuần, danh sách ứng dụng, tỷ lệ truy vấn theo danh mục và lượt chặn gần đây hiển thị ở hai vai trò.
 - Áp dụng các trường chính sách mới cần Windows Agent từ cùng bản mã. Kiểm tra thực thi DNS và tiến trình trên Windows guest còn chờ.
+
+## Tích hợp UI Desktop `pywebview` và chế độ Giáng sinh thuần Python
+
+Ngày 15/12/2026, nhánh `feat/pure-python-ui-festive` tách từ `main` (`9d77653`).
+
+- **Desktop Control Center (`ui/`):** tích hợp `index.html`, `tokens.css`, `styles.css`, `components.js`, `festive.js`, `app.js` (gỡ toàn bộ `<link>` Google Fonts để chạy ngoại tuyến, 0 HTML sinks). Chạy qua `pywebview` (`1120×760`, `min_size=(920, 660)`, `gui="edgechromium"`, `private_mode=False`, `storage_path=.ogk-webview-cache`) kèm đồng bộ Windows DWM `ctypes` (`20`/`19`/`35`) cho 4 bảng màu (`light+default` `#F4F3EF`/`0x00EFF3F4`, `dark+default` `#000000`/`0x001C1918`, `light+christmas` `#F6F4EF`/`0x00EFF4F6`, `dark+christmas` `#040605`/`0x00131C16`).
+- **Web Dashboard (`dashboard/`):** cập nhật `index.html` và `dashboard.js` hỗ trợ 4 bảng màu, hiệu ứng tuyết rơi Canvas và đồng bộ nhạc nền qua SSE `event: festive`; giữ nguyên `DASHBOARD_CSP` strict và 0 HTML sinks.
+- **Audio & SVG sprite:** bổ sung `audio/themes/christmas/christmas-{1,2,3}.mp3`, `audio/themes/classic/README.txt`, `svg/desktop-festive-symbols.svg` và `svg/web-icons-and-festive-symbols.svg`.
+- **Cầu nối & đồng bộ (`server/app/{festive_sync,desktop_shell,desktop_bridge}.py`):** `OpenGuardBridgeAPI` đáp ứng đủ 24 phương thức `api.*` gọi từ `ui/app.js` và `ui/festive.js`, gộp push mỗi `55ms`, chuẩn hóa `child_snapshot.tasks`/`history` và `parent_auth.children`/`devices`, clipboard Win32 64-bit an toàn, chặn nút `[X]` khi `child_locked=True` (`window.__ogkOpenUnlockModal("close")`), các lệnh trực tiếp trả snapshot phẳng có `"seq"`, riêng `verify_unlock`/`pick_ca_file` trả `{ok, snapshot?, message?}`. Icon trong `build_capabilities` dùng `"lock"` hợp lệ trong `ui/components.js`.
+- **Đóng gói Máy Con:** `install_child_agent.export_child_bundle` chép kèm 6 file `ui/` nếu tồn tại; tiếp tục loại trừ `dashboard/`, `audio/`, `tests/`, `.key`, `.sqlite3`.
+- **Kiểm thử & smoke test:**
+  - `tests/test_festive_ui_bridge.py`: **9/9 PASS** (đã sửa lỗi hết hạn `handoff_target` trước khi Web tiếp quản loa trong `server/app/festive_sync.py`).
+  - `pytest -q -k "not test_fractional_counter_one_hour_and_foreground_switches"`: **233 passed, 1 deselected in 272.94s**. Ca soak 1 giờ `test_fractional_counter_one_hour_and_foreground_switches` (không nằm trong phạm vi sửa đổi) vượt 120s/450s trên máy hiện tại do 14.400 lần `write_quota` SQLite + DPAPI tuần tự; chưa ghi nhận PASS cho ca này.
+  - `node --check` đạt trên `dashboard/dashboard.js`, `ui/components.js`, `ui/festive.js`, `ui/app.js`.
+  - Smoke test Edge WebView2 ẩn 2 giây: `err=None`, không có traceback `[pywebview]`, `ready_state='complete'`, `has_api=True`, `err_hidden=True`, `title='Chạy đơn máy (Localhost)'`, `origin_text='https://localhost:8443'`.

@@ -1,6 +1,8 @@
 from contextlib import asynccontextmanager
 import asyncio
+import json
 import logging
+import math
 from pathlib import Path
 import time
 
@@ -8,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from starlette.exceptions import HTTPException
@@ -15,12 +18,14 @@ from starlette.exceptions import HTTPException
 from . import agent_control, auth, devices, privacy, reports, resources, quota
 from .config import Settings
 from .db import make_engine
+from .festive_sync import FestiveAudioCoordinator, resolve_safe_theme_file
 from .http import API, ApiError, ApiMiddleware, browser, engine, error_response, rate
 from .live import LiveHub
 from .security import passwords, token
 
 
 DASHBOARD = Path(__file__).resolve().parents[2] / "dashboard"
+AUDIO_THEMES = Path(__file__).resolve().parents[2] / "audio" / "themes"
 DASHBOARD_CSP = ("default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; "
                  "img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'none'; "
                  "frame-ancestors 'none'")
@@ -67,6 +72,7 @@ def create_app(config: Settings | None = None, *, clock=time.time):
         finally:
             stop.set()
             _app.state.live.close()
+            _app.state.festive.close()
             await cleanup
             database.dispose()
 
@@ -77,6 +83,7 @@ def create_app(config: Settings | None = None, *, clock=time.time):
     app.state.engine = database
     app.state.clock = clock
     app.state.live = LiveHub()
+    app.state.festive = FestiveAudioCoordinator(clock=clock, themes_dir=AUDIO_THEMES)
     app.state.shutdown = None
     app.state.dummy_password_hash = passwords.hash(token())
     app.add_middleware(ApiMiddleware)
@@ -134,6 +141,126 @@ def create_app(config: Settings | None = None, *, clock=time.time):
 
         return FileResponse(DASHBOARD / "dashboard.js", media_type="text/javascript",
                             headers={"X-Content-Type-Options": "nosniff"})
+
+    async def _parse_festive_json(request: Request) -> dict:
+        raw = await request.body()
+        if len(raw) > 4096:
+            raise HTTPException(status_code=400, detail="Payload too large")
+        try:
+            payload = json.loads(raw.decode("utf-8")) if raw else {}
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid JSON") from exc
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="Invalid payload")
+        return payload
+
+    def _festive_json_response(data: dict) -> JSONResponse:
+        return JSONResponse(
+            data,
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    @app.get("/festive-audio/playlist", include_in_schema=False)
+    def festive_audio_playlist():
+        return _festive_json_response(app.state.festive.list_playlists())
+
+    @app.get("/festive-audio/themes/{theme}/{filename}", include_in_schema=False)
+    def festive_audio_theme_file(theme: str, filename: str):
+        resolved = resolve_safe_theme_file(AUDIO_THEMES, theme, filename)
+        if resolved is None:
+            raise HTTPException(status_code=404, detail="Not found")
+        path, media_type = resolved
+        return FileResponse(
+            path,
+            media_type=media_type,
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "public, max-age=86400",
+            },
+        )
+
+    @app.post("/festive-audio/lease", include_in_schema=False)
+    async def festive_audio_lease(request: Request):
+        payload = await _parse_festive_json(request)
+        client_host = request.client.host if request.client else ""
+        return _festive_json_response(app.state.festive.handle_lease(payload, client_host=client_host))
+
+    @app.post("/festive-audio/release", include_in_schema=False)
+    async def festive_audio_release(request: Request):
+        payload = await _parse_festive_json(request)
+        client_host = request.client.host if request.client else ""
+        return _festive_json_response(app.state.festive.handle_release(payload, client_host=client_host))
+
+    @app.post("/festive-audio/watch", include_in_schema=False)
+    async def festive_audio_watch(request: Request):
+        payload = await _parse_festive_json(request)
+        client_host = request.client.host if request.client else ""
+        try:
+            since_ver = int(payload.get("since_ver") or 0)
+            raw_timeout = float(payload.get("timeout_sec") or 12.0)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid watch parameters") from exc
+        if not math.isfinite(raw_timeout):
+            raise HTTPException(status_code=400, detail="Invalid timeout")
+        wait_sec = max(0.2, min(12.0, raw_timeout))
+        shutdown_ev = getattr(request.app.state, "shutdown", None)
+        if not await request.is_disconnected():
+            await app.state.festive.wait_for_update_async(
+                since_ver,
+                timeout=wait_sec,
+                shutdown_ev=shutdown_ev,
+            )
+        return _festive_json_response(
+            app.state.festive.snapshot_for_client(
+                kind=str(payload.get("kind") or "desktop"),
+                client_id=str(payload.get("client_id") or "desktop-ui")[:80],
+                client_host=client_host,
+            )
+        )
+
+    @app.get("/festive-audio/stream", include_in_schema=False)
+    async def festive_audio_stream(request: Request, client_id: str = "", kind: str = "web"):
+        client_host = request.client.host if request.client else ""
+        cid = client_id.strip()[:80]
+        client_kind = "desktop" if kind == "desktop" else "web"
+        shutdown_ev = getattr(request.app.state, "shutdown", None)
+        coordinator = app.state.festive
+
+        async def event_iter():
+            last_ver = -1
+            while True:
+                if (shutdown_ev is not None and shutdown_ev.is_set()) or await request.is_disconnected():
+                    break
+                snap = coordinator.snapshot_for_client(
+                    kind=client_kind,
+                    client_id=cid,
+                    client_host=client_host,
+                )
+                cur_ver = int(snap.get("state_ver") or 0)
+                if cur_ver != last_ver:
+                    last_ver = cur_ver
+                    yield f"event: festive\ndata: {json.dumps(snap)}\n\n"
+                else:
+                    yield ": keepalive\n\n"
+                ok = await coordinator.wait_for_update_async(
+                    last_ver,
+                    timeout=12.0,
+                    shutdown_ev=shutdown_ev,
+                )
+                if not ok:
+                    break
+
+        return StreamingResponse(
+            event_iter(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     @app.get("/privacy", include_in_schema=False)
     @app.get("/privacy/child", include_in_schema=False)

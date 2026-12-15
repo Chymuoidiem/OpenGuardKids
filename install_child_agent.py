@@ -55,6 +55,14 @@ BUNDLE_SCRIPTS = (
     "Test-WindowsAgentVm.ps1",
     "Set-F2LabNetwork.ps1",
 )
+BUNDLE_UI_FILES = (
+    "index.html",
+    "tokens.css",
+    "styles.css",
+    "components.js",
+    "festive.js",
+    "app.js",
+)
 FORBIDDEN_BUNDLE_NAMES = frozenset({
     "lab.key",
     "lan.key",
@@ -1157,6 +1165,16 @@ def export_child_bundle(
     for script_name in BUNDLE_SCRIPTS:
         shutil.copy2(source_root / "scripts" / script_name, dest / "scripts" / script_name)
         copied_files += 1
+
+    ui_src = source_root / "ui"
+    if ui_src.is_dir():
+        ui_dst = dest / "ui"
+        ui_dst.mkdir(parents=True, exist_ok=True)
+        for ui_name in BUNDLE_UI_FILES:
+            item = ui_src / ui_name
+            if item.is_file():
+                shutil.copy2(item, ui_dst / ui_name)
+                copied_files += 1
 
     if valid_origin or computed_pins or ca_rel:
         setup_payload = {"origin": valid_origin, "pins": computed_pins, "ca_pem": ca_rel}
