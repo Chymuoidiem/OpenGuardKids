@@ -824,6 +824,8 @@ def execute_mode_pipeline(
         emit(f"[Bước 2] Đang tạo/kiểm tra chứng chỉ đa SAN & gói Máy Con cho {selected_host}:{port}...")
         info = prepare_parent_lan_via_subprocess(selected_host, port=port, export_dir=export_dir, root=root)
         emit(f"[Bước 2] Origin LAN: {info['origin']} | SPKI Pin: {info['pin']}")
+        if info.get("phone_ca_path"):
+            emit(f"[Bước 2] CA cho điện thoại: {info['phone_ca_path']} | SHA-256: {info['phone_ca_sha256']}")
         if info.get("pin_changed"):
             emit("[CẢNH BÁO] Bộ chứng chỉ cũ không có khóa CA nên đã được tạo lại. Máy Con đã ghép đôi trước đây "
                  "sẽ không kết nối được: hãy cài lại bằng gói Máy Con mới. Từ nay, đổi địa chỉ máy chủ sẽ giữ nguyên SPKI pin.")

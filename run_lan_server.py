@@ -11,6 +11,8 @@ import subprocess
 import sys
 
 from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.serialization import Encoding
 import trustme
 
 from install_child_agent import (
@@ -29,6 +31,7 @@ DEFAULT_EXPORT_DIR = ROOT / "OpenGuardKids-ChildInstaller"
 DEFAULT_CA_NAME = "lan-ca.pem"
 DEFAULT_CERT_NAME = "lan-cert.pem"
 DEFAULT_KEY_NAME = "lan.key"
+PHONE_CA_NAME = "OpenGuardKids-CA.cer"
 PIN_CHANGED_WARNING = ("[CẢNH BÁO] Bộ chứng chỉ cũ không có khóa CA nên đã được tạo lại. Máy Con đã ghép đôi "
                        "trước đây sẽ không kết nối được: hãy cài lại bằng gói Máy Con mới. Từ nay, đổi địa chỉ "
                        "máy chủ sẽ giữ nguyên SPKI pin.")
@@ -281,6 +284,24 @@ def ensure_lan_certificates(
     return {"pin": pin, "reused": False, "pin_changed": old_pin is not None and pin != old_pin, "sans": sans}
 
 
+def export_phone_ca(ca_path: Path) -> dict:
+    """Write the public LAN CA as DER `OpenGuardKids-CA.cer` beside it, for phones and Windows browsers.
+
+    Returns the file and the fingerprints a parent compares before trusting it: SHA-256 of the file
+    (what `Get-FileHash` prints) and the Windows thumbprint (SHA-1). Only the CA certificate is
+    exported, never a private key."""
+    cert = x509.load_pem_x509_certificate(ca_path.read_bytes())
+    der = cert.public_bytes(Encoding.DER)
+    target = ca_path.with_name(PHONE_CA_NAME)
+    if not target.is_file() or target.read_bytes() != der:
+        _replace_file(target, der)
+    return {
+        "path": str(target),
+        "sha256": cert.fingerprint(hashes.SHA256()).hex().upper(),
+        "thumbprint": cert.fingerprint(hashes.SHA1()).hex().upper(),  # Windows thumbprint; display only
+    }
+
+
 def prepare_lan_environment(
     public_host: str,
     *,
@@ -307,6 +328,7 @@ def prepare_lan_environment(
     cert_dir = root if any((root / name).is_file() for name in names) else root / "data"
     ca_path, cert_path, key_path = (cert_dir / name for name in names)
     cert_info = ensure_lan_certificates(normalized, ca_path=ca_path, cert_path=cert_path, key_path=key_path)
+    phone_ca = export_phone_ca(ca_path)
 
     bundle_info = None
     if export_dir is not None:
@@ -332,6 +354,9 @@ def prepare_lan_environment(
         "ca_path": str(ca_path),
         "cert_path": str(cert_path),
         "key_path": str(key_path),
+        "phone_ca_path": phone_ca["path"],
+        "phone_ca_sha256": phone_ca["sha256"],
+        "phone_ca_thumbprint": phone_ca["thumbprint"],
         "export_dir": bundle_info["destination"] if bundle_info else None,
         "bundle_files": bundle_info["files"] if bundle_info else 0,
     }
@@ -364,6 +389,15 @@ def build_run_app_ps_args(info: dict, *, root: Path = ROOT, no_browser: bool = F
     if no_browser:
         args.append("-NoBrowser")
     return args
+
+
+def phone_ca_text(info: dict) -> str:
+    """Console/launcher lines telling the parent which file to put on the phone and how to check it."""
+    return (f"CA cho điện thoại: {info['phone_ca_path']}\n"
+            f"  SHA-256   : {info['phone_ca_sha256']}\n"
+            f"  Thumbprint: {info['phone_ca_thumbprint']}\n"
+            " -> Chỉ cài tệp này (không phải lan-cert.pem hay tệp .key) trên điện thoại/trình duyệt mở dashboard, "
+            "và đối chiếu SHA-256 trước khi cài. Xem docs/TAILSCALE.md.")
 
 
 def firewall_hint_command(port: int = DEFAULT_PORT) -> str:
@@ -452,6 +486,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Dashboard URL : {info['origin']}")
     print(f"SPKI Pin      : {info['pin']}")
     print(f"Chứng chỉ CA  : {info['ca_path']}")
+    print(phone_ca_text(info))
     if info["pin_changed"]:
         print(PIN_CHANGED_WARNING)
     if info["export_dir"]:

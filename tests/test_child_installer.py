@@ -652,6 +652,35 @@ def test_lan_certificates_use_data_and_reuse_legacy_paths(tmp_path):
     assert Path(old["cert_path"]).parent == tmp_path
 
 
+def test_lan_prep_exports_the_public_ca_for_phones(tmp_path):
+    import hashlib
+    import run_lan_server as lan
+
+    first = lan.prepare_lan_environment("100.100.101.102", root=tmp_path, export_dir=None)
+    cer = Path(first["phone_ca_path"])
+    assert cer == tmp_path / "data" / "OpenGuardKids-CA.cer"
+    data = cer.read_bytes()
+    ca = x509.load_pem_x509_certificate(Path(first["ca_path"]).read_bytes())
+    # DER of the CA certificate only: no PEM armour, no server certificate, no key material.
+    assert data == ca.public_bytes(serialization.Encoding.DER)
+    assert b"PRIVATE KEY" not in data and x509.load_der_x509_certificate(data).subject == ca.subject
+    # The fingerprints shown are those of the file, as Get-FileHash and Windows certmgr print them.
+    assert first["phone_ca_sha256"] == hashlib.sha256(data).hexdigest().upper()
+    assert first["phone_ca_thumbprint"] == hashlib.sha1(data).hexdigest().upper()
+    text = lan.phone_ca_text(first)
+    assert str(cer) in text and first["phone_ca_sha256"] in text
+
+    # Reusing the chain leaves the file alone; a replaced CA replaces the export.
+    mtime = cer.stat().st_mtime_ns
+    again = lan.prepare_lan_environment("100.100.101.102", root=tmp_path, export_dir=None)
+    assert again["phone_ca_sha256"] == first["phone_ca_sha256"] and cer.stat().st_mtime_ns == mtime
+    for name in ("lan-ca.key", "lan-ca.pem"):
+        (tmp_path / "data" / name).unlink()
+    new = lan.prepare_lan_environment("100.100.101.102", root=tmp_path, export_dir=None)
+    assert new["phone_ca_sha256"] != first["phone_ca_sha256"]
+    assert hashlib.sha256(cer.read_bytes()).hexdigest().upper() == new["phone_ca_sha256"]
+
+
 def test_lan_address_change_keeps_the_pin_once_a_ca_key_exists(tmp_path):
     import run_lan_server as lan
 
