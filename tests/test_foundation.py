@@ -133,3 +133,24 @@ def test_aes_gcm_rejects_tampering_and_wrong_purpose():
         decrypt(key, "record/2", first)
     with pytest.raises(InvalidTag):
         decrypt(key, "record/1", first[:-1] + bytes([first[-1] ^ 1]))
+
+
+def test_failed_privacy_maintenance_is_logged_and_shuts_down_cleanly(app, monkeypatch, caplog):
+    # Any failure of one 90-day cleanup run (here a corrupt deletion journal) is logged; it must
+    # not kill the maintenance task, whose error used to surface only when the server stopped.
+    from fastapi.testclient import TestClient
+    from server.app import privacy
+
+    from threading import Event
+
+    ran = Event()
+
+    def broken(*args):
+        ran.set()
+        raise RuntimeError("Deletion journal is corrupt; refusing to start without erasure history")
+
+    monkeypatch.setattr(privacy, "clean_expired", broken)
+    with TestClient(app, base_url=ORIGIN) as client:
+        assert ran.wait(10)
+        expect(client.get(API + "/auth/csrf"), 200)
+    assert "Privacy maintenance failed" in caplog.text

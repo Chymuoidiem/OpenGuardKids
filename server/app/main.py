@@ -49,7 +49,9 @@ def create_app(config: Settings | None = None, *, clock=time.time):
             try:
                 await run_in_threadpool(privacy.clean_expired, database, int(app.state.clock()),
                                         config.journal_path)
-            except OperationalError:
+            except Exception:
+                # Keep the 90-day retention loop alive: one failed run (busy database, journal
+                # I/O, corrupt journal) must not stop every later purge until a restart.
                 logging.getLogger(__name__).exception("Privacy maintenance failed")
             try:
                 await asyncio.wait_for(stop.wait(), timeout=900)
