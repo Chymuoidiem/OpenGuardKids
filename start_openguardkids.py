@@ -117,13 +117,28 @@ def parent_password_from_log(line: str, *, lan: bool) -> str | None:
     return None
 
 
+def redact_parent_password(line: str) -> str:
+    """The launcher log never shows the password; the masked password row (Hiện/Sao chép) does."""
+    return LAN_PASSWORD_LINE.sub("Mật khẩu LAN mới (hãy lưu lại): •••••••• (xem ở dòng mật khẩu phía trên)", line)
+
+
+def parent_password_belongs_to(password_lan: bool | None, mode: str) -> bool:
+    """A remembered password is shown only for the server it came from (LAN/VM or localhost)."""
+    return password_lan is not None and password_lan == (mode != "localhost")
+
+
 def parent_database_path(root: Path = ROOT, *, lan: bool) -> Path | None:
-    """Same choice as run_app.ps1: an older database in the project root, else data/<lan|demo>.sqlite3."""
-    name = ("lan" if lan else "demo") + ".sqlite3"
-    for candidate in (root / name, root / "data" / name):
-        if candidate.is_file():
-            return candidate
-    return None
+    """Same choice as run_app.ps1: the project root while it holds older data, else data/.
+
+    Like run_app.ps1, refuse when both places hold data of the same server, instead of
+    resetting a database the server would never open."""
+    name = "lan" if lan else "demo"
+    files = (f"{name}.sqlite3", f"{name}-master.key", f"{name}.sqlite3.deletions.jsonl")
+    legacy = any((root / item).exists() for item in files)
+    if legacy and any((root / "data" / item).exists() for item in files):
+        raise ValueError(f"Dữ liệu {name} nằm ở cả thư mục gốc và data. Hãy kiểm tra bản sao lưu trước khi chạy.")
+    candidate = (root if legacy else root / "data") / files[0]
+    return candidate if candidate.is_file() else None
 
 
 def reset_parent_password(root: Path = ROOT, *, lan: bool) -> str:
@@ -809,6 +824,9 @@ def execute_mode_pipeline(
         emit(f"[Bước 2] Đang tạo/kiểm tra chứng chỉ đa SAN & gói Máy Con cho {selected_host}:{port}...")
         info = prepare_parent_lan_via_subprocess(selected_host, port=port, export_dir=export_dir, root=root)
         emit(f"[Bước 2] Origin LAN: {info['origin']} | SPKI Pin: {info['pin']}")
+        if info.get("pin_changed"):
+            emit("[CẢNH BÁO] Bộ chứng chỉ cũ không có khóa CA nên đã được tạo lại. Máy Con đã ghép đôi trước đây "
+                 "sẽ không kết nối được: hãy cài lại bằng gói Máy Con mới. Từ nay, đổi địa chỉ máy chủ sẽ giữ nguyên SPKI pin.")
         if info.get("export_dir"):
             emit(f"[Bước 2] Đã cập nhật cấu hình gói Máy Con ({info['bundle_files']} tệp)")
         proc = launch_server_process(
@@ -1229,6 +1247,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     def select_mode(key: str):
         mode_var.set(key)
         sync_mode_panels()
+        render_parent_password()
 
     for col, (key, _short, _desc) in enumerate(GUI_MODE_OPTIONS):
         icon_char, card_title, card_desc = CARD_META[key]
@@ -1288,13 +1307,23 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     # The server keeps only an Argon2 hash, so an older password cannot be read back.
     parent_pw_var = tk.StringVar(master=root, value="")
     parent_pw_display = tk.StringVar(master=root, value="chưa biết · bấm Đặt lại")
-    pw_state = {"shown": False, "busy": False}
+    # "lan": which server the remembered password belongs to (True = LAN/VM, False = localhost).
+    pw_state = {"shown": False, "busy": False, "lan": None}
     pw_buttons: list = []
     pw_toggles: list = []
 
-    def render_parent_password():
+    def password_mode() -> str:
+        running = state["server_proc"] is not None and state["server_proc"].poll() is None
+        return (state.get("active_mode") if running else None) or mode_var.get()
+
+    def current_parent_password() -> str:
         value = parent_pw_var.get()
+        return value if value and parent_password_belongs_to(pw_state["lan"], password_mode()) else ""
+
+    def render_parent_password():
+        value = current_parent_password()
         if not value:
+            pw_state["shown"] = False
             parent_pw_display.set("chưa biết · bấm Đặt lại")
         else:
             parent_pw_display.set(value if pw_state["shown"] else "•" * min(len(value), 14))
@@ -1303,9 +1332,10 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         for button in pw_toggles:
             button.configure(text="Ẩn" if pw_state["shown"] and value else "Hiện")
 
-    def set_parent_password(value: str):
+    def set_parent_password(value: str, *, lan: bool):
         parent_pw_var.set(value)
-        pw_state["shown"] = True
+        pw_state["lan"] = lan
+        pw_state["shown"] = False  # masked until the parent presses "Hiện"
         render_parent_password()
 
     def toggle_parent_password():
@@ -1313,14 +1343,14 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         render_parent_password()
 
     def copy_parent_password():
-        if parent_pw_var.get():
-            on_copy_text(parent_pw_var.get(), "mật khẩu demo.parent")
+        value = current_parent_password()
+        if value:
+            on_copy_text(value, "mật khẩu demo.parent")
         else:
             messagebox.showinfo("OpenGuard Kids", "Chưa biết mật khẩu hiện tại. Bấm 'Đặt lại' để tạo mật khẩu mới.", parent=root)
 
     def on_reset_parent_password():
-        running = state["server_proc"] is not None and state["server_proc"].poll() is None
-        mode = (state.get("active_mode") if running else None) or mode_var.get()
+        mode = password_mode()
         lan = mode != "localhost"
         which = "Server LAN / VM" if lan else "Server cục bộ (localhost)"
         if not messagebox.askyesno(
@@ -1349,8 +1379,8 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
 
             def done():
                 pw_state["busy"] = False
-                set_parent_password(password)
-                log("[OK] Đã đặt lại mật khẩu demo.parent. Mật khẩu mới hiện ở khung địa chỉ Web.")
+                set_parent_password(password, lan=lan)
+                log("[OK] Đã đặt lại mật khẩu demo.parent. Bấm 'Hiện' hoặc 'Sao chép' ở dòng mật khẩu.")
             _schedule_ui(done)
 
         Thread(target=work, name="ogk-reset-password", daemon=True).start()
@@ -2027,6 +2057,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         proc = state.get("server_proc")
         running = proc is not None and proc.poll() is None
         state["server_running"] = running
+        render_parent_password()  # the running/selected server decides which password is shown
         starting = state["starting"]
         child_running = child_runner.is_running()
         host_combo.configure(state="disabled" if running or starting else "normal")
@@ -2173,10 +2204,11 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                 continue
             if stripped.startswith("</Objs"):
                 continue
-            _schedule_ui(lambda l=text_line.rstrip(): log(l))
-            password = parent_password_from_log(stripped, lan=state.get("active_mode") != "localhost")
+            _schedule_ui(lambda l=redact_parent_password(text_line.rstrip()): log(l))
+            lan = state.get("active_mode") != "localhost"
+            password = parent_password_from_log(stripped, lan=lan)
             if password:
-                _schedule_ui(lambda value=password: set_parent_password(value))
+                _schedule_ui(lambda value=password, lan=lan: set_parent_password(value, lan=lan))
         if not state["closing"]:
             _schedule_ui(_refresh_action_buttons)
 

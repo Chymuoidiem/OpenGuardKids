@@ -308,10 +308,12 @@ class _Handle:
         pass
 
 
-def _console_harness(monkeypatch, script, sessions=lambda: 9):
+def _console_harness(monkeypatch, script, sessions=lambda: 9, locked=False):
     """Drive Console.run with a fake clock. script(launch_number, serve_number, dispatch, console)
     is called on every IPC poll and returns seconds to advance; it may pulse via dispatch."""
     from agent import windows_service
+
+    monkeypatch.setattr(windows_service, "session_locked", lambda session: locked)
 
     state = SimpleNamespace(stamp=0, launches=0, serves=0, terminated=0)
     bridge = TrayBridge(clock=lambda: state.stamp)
@@ -513,3 +515,52 @@ def test_windows_ipc_validation_and_dpapi(store, tmp_path):
     store.write({"private": "local-credential-test"})
     assert b"local-credential-test" not in (tmp_path / "agent.sqlite3").read_bytes()
     assert store.read() == {"private": "local-credential-test"}
+
+
+def test_bridge_takes_the_lock_state_windows_reports_at_attach():
+    # Lock/unlock events only report changes: after a restart while the screen is locked, the
+    # state read from Windows must be used instead of assuming "unlocked".
+    bridge = TrayBridge(clock=lambda: 0)
+    bridge.attach(9)
+    bridge.initial_lock(9, True)
+    assert bridge.presence()[1] is True
+    bridge.initial_lock(9, None)              # unknown keeps what is known
+    assert bridge.presence()[1] is True
+    bridge.attach(9)
+    bridge.initial_lock(4, True)              # another session's state is ignored
+    assert bridge.presence()[1] is False
+    bridge.session_change(9, False)           # an event that arrived first is newer and wins
+    bridge.initial_lock(9, True)
+    assert bridge.presence()[1] is False
+    bridge.attach(9)                          # a new attach reads the state again
+    bridge.initial_lock(9, True)
+    assert bridge.presence()[1] is True
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows tray supervisor")
+def test_console_starts_a_tray_in_an_already_locked_session_as_locked(monkeypatch):
+    seen = []
+
+    def script(launch, serve, pulse, console):
+        pulse()
+        seen.append(bridge.presence()[1])
+        stop.set()
+        return 1
+
+    windows_service, console, bridge, stop, state = _console_harness(monkeypatch, script, locked=True)
+    console.run()
+    assert seen == [True]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Terminal Services API")
+def test_session_lock_state_from_windows():
+    import ctypes
+    import os
+    from ctypes import wintypes
+
+    from agent import windows_service
+
+    session = wintypes.DWORD()
+    assert ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session))
+    assert windows_service.session_locked(session.value) is False   # the test runs in an unlocked session
+    assert windows_service.session_locked(0xFFFF) is None          # no such session
