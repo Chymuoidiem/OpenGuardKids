@@ -51,13 +51,42 @@ def test_launcher_reads_the_password_from_the_start_log():
 
 
 def test_launcher_uses_the_same_database_as_run_app(tmp_path):
+    import pytest
+
     assert launcher.parent_database_path(tmp_path, lan=True) is None
     (tmp_path / "data").mkdir()
     (tmp_path / "data" / "lan.sqlite3").write_bytes(b"")
     assert launcher.parent_database_path(tmp_path, lan=True) == tmp_path / "data" / "lan.sqlite3"
     assert launcher.parent_database_path(tmp_path, lan=False) is None
-    (tmp_path / "lan.sqlite3").write_bytes(b"")  # older layout in the project root wins, as in run_app.ps1
+    # Data in both places: run_app.ps1 refuses to start, so the launcher must not reset either copy.
+    (tmp_path / "lan.sqlite3").write_bytes(b"")
+    with pytest.raises(ValueError, match="cả thư mục gốc và data"):
+        launcher.parent_database_path(tmp_path, lan=True)
+    with pytest.raises(ValueError):
+        launcher.reset_parent_password(tmp_path, lan=True)
+    # Older layout only in the project root (database, or just its key) is used, as in run_app.ps1.
+    (tmp_path / "data" / "lan.sqlite3").unlink()
     assert launcher.parent_database_path(tmp_path, lan=True) == tmp_path / "lan.sqlite3"
+    (tmp_path / "demo-master.key").write_bytes(b"")
+    (tmp_path / "data" / "demo.sqlite3").write_bytes(b"")
+    with pytest.raises(ValueError):
+        launcher.parent_database_path(tmp_path, lan=False)
+
+
+def test_launcher_log_never_shows_the_password():
+    line = "Mật khẩu LAN mới (hãy lưu lại): Abc-123_xyz"
+    redacted = launcher.redact_parent_password(line)
+    assert "Abc-123_xyz" not in redacted and "••••" in redacted
+    assert launcher.parent_password_from_log(redacted, lan=True) != "Abc-123_xyz"
+    assert launcher.redact_parent_password("[3/6] Khởi tạo cơ sở dữ liệu") == "[3/6] Khởi tạo cơ sở dữ liệu"
+
+
+def test_launcher_shows_a_password_only_for_its_own_server():
+    assert launcher.parent_password_belongs_to(True, "lan-parent")
+    assert not launcher.parent_password_belongs_to(True, "localhost")   # LAN password after switching
+    assert launcher.parent_password_belongs_to(False, "localhost")
+    assert not launcher.parent_password_belongs_to(False, "lan-parent")
+    assert not launcher.parent_password_belongs_to(None, "localhost")
 
 
 def test_launcher_reset_runs_the_reset_command(config, clock, tmp_path, monkeypatch):
