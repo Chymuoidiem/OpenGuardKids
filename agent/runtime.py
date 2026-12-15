@@ -29,6 +29,9 @@ HEARTBEAT_SECONDS = 60
 POLL_SECONDS = 2
 FRESH_SECONDS = 259200
 TRAY_LEASE_SECONDS = 3
+# The extension reports every 0.7 s, but only while the browser is the child's foreground app.
+# Without a report for this long the tray stops claiming the extension is connected.
+EXTENSION_SEEN_SECONDS = 60
 WORK_ERRORS = (OSError, ValueError, KeyError, TypeError, WebSocketException)
 
 
@@ -40,6 +43,7 @@ class TrayBridge:
         self.last_pulse = None
         self.session = None
         self.locked = False
+        self.lock_reported = False
         self.transitions = deque(maxlen=32)
         self.view = {}
         self.jobs = Queue(8)
@@ -53,6 +57,7 @@ class TrayBridge:
     def attach(self, session):
         with self.guard:
             self.session, self.last_pulse, self.locked = session, None, False
+            self.lock_reported = False
             self.action = None
             self.quota_action = self.activity = None
             self.block_notice = None
@@ -111,7 +116,16 @@ class TrayBridge:
         with self.guard:
             if session == self.session:
                 self.locked = locked
+                self.lock_reported = True
                 self.transitions.append((session, locked))
+
+    def initial_lock(self, session, locked):
+        """Lock state read from Windows right after attach. Lock/unlock events only report changes,
+        so a service started while the session is already locked would otherwise assume it unlocked.
+        An event that arrived meanwhile is newer and wins; None (unknown) keeps the default."""
+        with self.guard:
+            if session == self.session and locked is not None and not self.lock_reported:
+                self.locked = locked
 
     def changes(self):
         with self.guard:
@@ -402,7 +416,8 @@ class Agent:
             "emergency_lock": self.state.get("active_lock") is not None and fresh,
             "override_until": self.state.get("override_until") if fresh and
                               (self.state.get("override_until") or 0) > stamp else None,
-            "browser_extension": {"needed": self.web_filter_active, "seen": self.extension_seen is not None},
+            "browser_extension": {"needed": self.web_filter_active, "seen": self.extension_seen is not None
+                                  and self.clock() - self.extension_seen < EXTENSION_SEEN_SECONDS},
         })
         return agent_state
 
@@ -434,12 +449,8 @@ class Agent:
             raise ValueError("Server time moved backwards")
         if heartbeat:
             self.anchor = response.server_time, started
-        was_offline = self.offline_since is not None
         self.server_floor = max(self.server_floor, response.server_time)
-        self.offline_since = None
-        if was_offline:
-            self.counter.restart_funding_wait()
-            self.quota_needed.set()
+        self._back_online()
         old_pause = self.state.get("pause_until", 0)
         old_override = self.state.get("override_until") or 0
         old_credit = self.last_credit
@@ -1066,6 +1077,15 @@ class Agent:
                 LOG.error("F1 counter safely stopped: %s", type(exc).__name__)
             self.stop.wait(max(0.001, next_check - (time.monotonic()-tick_started)))
 
+    def _back_online(self):
+        """The server answered. Whichever call notices it first (heartbeat, control poll or quota
+        sync after a retry or a tray refresh) gives the counter a fresh grant wait, so a context
+        that timed out while offline does not stay locked as "out of time" after reconnecting."""
+        if self.offline_since is not None:
+            self.offline_since = None
+            self.counter.restart_funding_wait()
+            self.quota_needed.set()
+
     def sync_quota(self):
         if self.now() is None or self.policy is None:
             return
@@ -1085,7 +1105,7 @@ class Agent:
                 ]
                 if online_starts:
                     self.server_floor = max(self.server_floor, max(online_starts))
-        self.offline_since = None
+        self._back_online()
         with self.counter.guard:
             alerts = [dict(row) for row in self.counter.data["alerts"] if not row.get("synced")]
             warnings = [dict(row) for row in self.counter.data["warning_outbox"] if not row["synced"]]
