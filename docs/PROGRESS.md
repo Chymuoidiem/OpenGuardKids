@@ -1,5 +1,25 @@
 # Tiến độ OpenGuard Kids
 
+## Đổi Wi-Fi làm dừng khay và khóa nhầm hết giờ (13/12/2026)
+
+- Thử hai thiết bị: laptop Windows 10 làm Máy Con, máy chủ trên PC qua Tailscale (`Dùng IP Tailscale`). Cùng Wi-Fi và qua điểm phát di động (Tailscale DERP Singapore, ping 93–213 ms) đều ghép đôi, báo trực tuyến, gửi và duyệt yêu cầu thêm giờ được. Phát hiện hai lỗi.
+- Lỗi 1: đổi Wi-Fi làm khay ngừng phản hồi vài giây; Service dừng hẳn sau 3 giây ("Stopping the service because the tray is unavailable"). Sửa theo [D75](DECISIONS.md#khay-treo-hoặc-mạng-chậm-khi-đổi-wi-fi-2026-12-13): `Console.watch` trả kết quả từng khay, `Console.run` mở khay mới (tối đa 5 lần/10 phút) và chờ phiên trẻ khi đổi tài khoản.
+- Lỗi 2: sau khi Service chạy lại qua mạng chậm, máy chỉ nhận một lease rồi trả lại chưa dùng và khóa Windows với thông báo hết thời gian dù hồ sơ còn hơn một giờ; đăng nhập lại bị khóa ngay, ghép đôi lại không đỡ, chỉ phụ huynh cộng giờ mới gỡ được. Sửa theo D76 (`FUNDING_WAIT_SECONDS = 12`, `Counter.restart_funding_wait` khi mở khóa, hết tạm dừng, kết nối lại).
+- Tái hiện trên VM OGK-Child-A với server thử riêng (`OpenGuardKids-vmtest`, CSDL riêng) sau relay TCP thêm 100 ms mỗi chiều, script `OGK-VM\7-vm-repro.ps1`. Bản cũ: chuyển card mạng sang Default Switch 20 giây không làm dừng khay; tạm dừng tiến trình khay 6 giây làm Service dừng sau 2,5 giây; khởi động lại Service qua relay chậm thì nhận một lease lúc 22:13:16, trả lại chưa dùng lúc 22:13:20 và heartbeat báo `locked`. Bản sửa: khởi động lại máy qua relay chậm thì trạng thái `active`, lease đều đặn khoảng 10 giây; tạm dừng khay 6 giây thì Service ghi "monitoring paused while it restarts", khay mới chạy (pid 3468 → 9208), Service vẫn chạy. Chưa thử lại trên laptop thật.
+- Nút "Gỡ cài đặt" của trình cài Máy Con mở cửa sổ cmd báo "is not recognized" trên laptop: lệnh đi qua `cmd.exe /c` và `list2cmdline` đổi dấu ngoặc kép quanh đường dẫn PowerShell thành `\"`. `interactive_window_command` gọi thẳng `powershell.exe -EncodedCommand`, bọc script trong `try/catch/finally` và giữ cửa sổ tới khi nhấn Enter. Ca mới trong `test_child_installer.py` chạy đúng lệnh đó với script thành công và script lỗi. Trên laptop đã gỡ bản cũ bằng tay với `Install-WindowsAgent.ps1 -Action RemoveService -OfflineAdminRecovery -Apply`.
+- Tệp thay đổi: `agent/quota.py`, `agent/runtime.py`, `agent/windows_service.py`, `install_child_agent.py`, `tests/test_child_installer.py`, `tests/test_f1.py`, `tests/test_study_time.py`, `tests/test_windows_agent.py`, `docs/DECISIONS.md`, `docs/PROGRESS.md`.
+- Kiểm thử mới: 3 ca bộ đếm trong `test_f1.py` (chờ grant chậm, mở khóa sau khi khóa vì hết lease, giữ ngữ cảnh server báo hết), 4 ca bộ giám sát khay trong `test_windows_agent.py` (không hiện lúc đầu, khởi động lại khay treo, dừng sau 5 lần, chờ khi đổi phiên). Sửa 2 ca cũ dùng hạn chờ 3 giây.
+- Toàn bộ pytest: **285 passed, 1 failed** trong 286,80 giây; ca lỗi là `test_real_enrollment_pin_policy_wss_command_and_event` (hết thời gian WebSocket đã ghi nhận là không ổn định), chạy riêng đạt 3/3. Lượt chạy trước đó có `test_transport_localhost_happy_eyeballs_and_pin_enforcement` hết thời gian một lần, chạy riêng đạt 3/3.
+
+## Tiện ích trình duyệt đóng ngay tab của trang vừa bị chặn (13/12/2026)
+
+- `Agent.browser_update` trả `blocked` cho tab đang mở khi bộ lọc website chặn tên miền đó, kể cả khi không bật giờ học ([D73](DECISIONS.md#tiện-ích-trình-duyệt-đóng-ngay-tab-của-trang-vừa-bị-chặn-2026-12-13)). Service đặt `web_filter_active` khi listener DNS chạy. Tiện ích 1.1.0 chuyển tab sang `blocked.html?kind=site` với tên trang và lý do; trang chặn giờ học giữ nguyên nội dung cũ. Trình cài gọi tên mới "Tiện ích trình duyệt" và nói rõ cài trong tài khoản của trẻ.
+- Tệp thay đổi: `agent/runtime.py`, `agent/windows_service.py`, `agent/study_extension/{study.js,blocked.html,blocked.js,manifest.json}`, `install_child_agent.py`, `tests/test_extension_block.py`, `docs/DECISIONS.md`, `docs/PROGRESS.md`.
+- Kiểm thử: 6 ca mới trong [`test_extension_block.py`](../tests/test_extension_block.py) và các ca giờ học cũ đạt. Toàn bộ pytest sau cả hai phần: **280 passed, 1 failed**: `test_real_enrollment_pin_policy_wss_command_and_event` hết thời gian bắt tay WebSocket không ổn định, lỗi cả trên `main` chưa sửa (1/5 lần chạy riêng), chạy riêng trên nhánh này đạt 5/5. Edge 159 headless với hồ sơ tạm, tiện ích giải nén thật và `StudySignalServer` thật (hàm cập nhật giả lập Agent): tab `https://example.com` được báo tên miền khi còn cho phép, chuyển sang trang chặn **0,8 giây** sau khi chặn, hiện đúng tên trang và lý do.
+- Nghiệm thu VM Hyper-V OGK-Child-A (13/12/2026): cài bằng launcher của nhánh này (Về checkpoint `clean-ready` → `CaiDat-MayCon.cmd`, bật lọc website), cài tiện ích trong Edge của `ogk.child` theo hướng dẫn ở khay; phụ huynh chặn wikipedia.org trên dashboard thì tab đang mở tự chuyển sang trang chặn mà trẻ không cần tải lại (người dùng xác nhận). Chưa đo số giây cụ thể trên VM.
+- Cùng nhánh: khay của trẻ có thẻ "Tiện ích trình duyệt" (`browser_extension` trong trạng thái Agent gửi khay: cần cài khi lọc web chạy, đã thấy tín hiệu hợp lệ hay chưa) và cửa sổ hướng dẫn cài; Edge 159 bỏ qua `edge://extensions` truyền qua dòng lệnh nên hướng dẫn dùng nút chép địa chỉ. Thông báo quyền riêng tư thêm câu về tiện ích. Trung tâm điều khiển hiện mật khẩu `demo.parent` và nút "Đặt lại" (D74, `server/seed/reset.py`); cửa sổ cao 590 px thay vì 560. Ảnh chụp cửa sổ launcher và khay xem trước xác nhận bố cục.
+- Kiểm thử thêm: `test_parent_password.py` (đặt lại đổi mật khẩu, đăng xuất phiên đang mở, xóa khóa; báo thiếu tài khoản; đọc mật khẩu từ nhật ký; chọn CSDL như `run_app.ps1`; nút launcher chạy lệnh thật) và ca trạng thái tiện ích trong `test_extension_block.py`.
+
 ## Dọn thư mục và gộp launcher (13/12/2026)
 
 - Gộp các lệnh chạy, cài và kiểm thử vào `run_app.bat`. Chuyển phần xử lý ngắt kết nối Windows của `serve_quiet.py` vào `server/app/serve.py`. Bỏ 5 tệp khởi chạy trùng chức năng và 9 kết quả kiểm thử cũ. Các liên kết lịch sử trỏ về commit `8d2e435`. Vẫn giữ kết quả DNS từng miền, phép đo thời gian sau sửa và dữ liệu chuẩn bị VM.
@@ -517,3 +537,47 @@ Hồi quy toàn bộ trên bản sao Windows x64 đã đối chiếu hash với 
 Ô Tổng quan dùng tông xanh ngọc theo nhận diện phụ huynh. Nhãn chưa có thiết bị dùng màu trung tính và nhãn phiên bản có viền nhẹ. Kiểm tra với Chrome và dữ liệu giả ở giao diện sáng/tối, rộng 1240 và 390 px. Độ tương phản nhỏ nhất của phần chữ được đo là 5,78:1 và 6,82:1 tương ứng.
 
 Tinh chỉnh ô Tổng quan sang nền trắng xám ở chế độ sáng và xám than ở chế độ tối. Kiểm tra Chrome với ba thẻ số liệu bên dưới và khung nhìn 390 px. Độ tương phản chữ tối thiểu là 5,98:1 ở chế độ sáng và 6,33:1 ở chế độ tối.
+
+## Sửa lỗi rà soát PR #12, #13 và bộ lọc YouTube (2026-12-15)
+
+- Bộ lọc web — Câu trả lời SafeSearch (YouTube → restrict.youtube.com) nay báo địa chỉ IPv4 cho bộ cắt kết nối và không trả IPv6 khi bộ lọc chạy. Khi giờ giải trí hết, tab YouTube đang mở bị ngắt như các trang có giờ khác. `agent/dns_proxy.py`.
+- Server — Vòng dọn dữ liệu 90 ngày ghi log mọi lỗi và tiếp tục chạy; trước đây lỗi khác `OperationalError` làm dừng vòng dọn tới khi khởi động lại. `server/app/main.py`.
+- Trung tâm điều khiển (PR #12) — Nhật ký không còn in mật khẩu LAN. Dòng mật khẩu che mặc định và chỉ hiện mật khẩu của đúng server (LAN/VM hoặc localhost). Đặt lại mật khẩu từ chối khi dữ liệu nằm ở cả thư mục gốc và `data/`, giống `run_app.ps1`. `start_openguardkids.py`.
+- Khay hệ thống (PR #12) — Trạng thái "đã kết nối" của tiện ích trình duyệt hết hạn sau 60 giây không có tín hiệu. `agent/runtime.py`.
+- Bộ đếm (PR #13) — `sync_quota()` kết nối lại trước heartbeat cũng khởi động lại thời gian chờ cấp quota 12 giây. `agent/runtime.py`.
+- Service (PR #13) — Khi Tray gắn vào phiên, service đọc trạng thái khóa thật qua `WTSQuerySessionInformationW(WTSSessionInfoEx)`. Sự kiện khóa/mở khóa đến trước vẫn được ưu tiên. `agent/windows_service.py`, `agent/runtime.py`.
+- Không sửa: PR #13 "DNS/QUIC giữ lại khi đổi sang tài khoản phụ huynh". Trong phiên khác tài khoản trẻ, agent không có Tray nên DNS chỉ chuyển tiếp, không lọc. Chỉ quy tắc tường lửa chặn QUIC còn lại, trình duyệt dùng TCP.
+
+Kiểm thử: 8 ca mới, mỗi ca đều lỗi trên mã cũ và đạt sau khi sửa. Ca `test_session_lock_state_from_windows` gọi API Windows thật trong phiên đang mở khóa. Hồi quy toàn bộ trên Windows 11 x64: 295 ca đạt sau 322,79 giây. Còn cần thử trên VM: khởi động lại service khi màn hình máy trẻ đang khóa, và tab YouTube đang mở khi hết giờ giải trí.
+
+### Rà soát bổ sung (2026-12-15)
+
+- Chứng chỉ LAN — Đổi địa chỉ Máy Mẹ (Tailscale, DHCP mới) chỉ thêm SAN vào chứng chỉ, giữ khóa máy chủ và CA nên SPKI pin của Máy Con đã ghép đôi không đổi. Khóa CA được lưu cạnh CA (`lan-ca.key`, bị `.gitignore` loại và không bao giờ vào gói Máy Con). Bộ chứng chỉ cũ chưa có khóa CA sẽ được tạo lại một lần khi đổi địa chỉ. Khi đó Trung tâm điều khiển và `run_lan_server.py` báo cần cài lại Máy Con. `run_lan_server.py`, `start_openguardkids.py`.
+- IPC — Yêu cầu từ Tray đúng chữ ký nhưng thiếu trường được trả lỗi, không còn làm dừng service. `agent/ipc.py`.
+- Tiện ích trình duyệt 1.1.1 — Tab `http://` của trang vừa bị chặn cũng được đóng. Địa chỉ IP và tên một nhãn (router, localhost) không được gửi cho agent nữa, tránh trạng thái bật/tắt liên tục. `agent/study_extension/`.
+
+Kiểm thử: 3 ca mới và 2 ca mở rộng, đều lỗi trên mã cũ. Ca chứng chỉ bắt tay TLS thật với chứng chỉ cấp lại, gồm cả kiểm tra mặc định (strict) của Python. Ca IPC dùng named pipe thật. Ca tiện ích chạy `study.js` thật bằng Node.js. Hồi quy toàn bộ: 298 ca đạt sau 280,33 giây. Cần cài lại tiện ích 1.1.1 trên máy trẻ.
+
+## Tailscale: CA cho điện thoại và hướng dẫn máy chủ mang ra ngoài (2026-12-15)
+
+- Launcher — Mỗi lần chuẩn bị Server LAN, `run_lan_server.py` ghi `OpenGuardKids-CA.cer` (DER của `lan-ca.pem`, chỉ chứng chỉ CA công khai) cạnh CA. Launcher in đường dẫn, SHA-256 và Thumbprint. Trung tâm điều khiển hiện dòng **CA cho điện thoại**. Tệp chỉ ghi lại khi CA đổi. `run_lan_server.py`, `start_openguardkids.py`.
+- Tài liệu — `docs/TAILSCALE.md` dùng tệp `.cer` có sẵn, thêm phần **Tailscale trên Máy Con** (tắt Use Tailscale DNS settings) và **Máy Mẹ là laptop mang ra ngoài** (khóa sau khoảng 20 giây nếu chưa có ngân sách offline, cách giữ máy chủ chạy hoặc cấp ngân sách). README thêm cảnh báo tương ứng và cách xử lý lỗi chứng chỉ khi phần mềm diệt virus quét HTTPS lúc cài `uv`.
+
+Thử trên VM Hyper-V qua Tailscale (máy chủ bản sao `fix/review-findings`, IP Tailscale, `--bind-ip`): điện thoại Android mở dashboard qua Wi-Fi nhà và 4G (relay). 6 lần đổi quy tắc, Máy Con áp dụng mỗi lần trong 1 giây. Mô phỏng máy chủ mang ra ngoài: Máy Mẹ chỉ dùng điểm phát Wi-Fi của điện thoại, không tới được LAN nhà, kết nối VM qua relay 100–300 ms. VM ghép đôi lại và đồng bộ chính sách qua đường này, heartbeat liên tục 15 phút. Chưa ghi nhận lệnh từ điện thoại trong lúc mô phỏng trên máy chủ này. Chưa kiểm chứng bộ lọc khi Máy Con bật DNS của Tailscale.
+
+Kiểm thử: 1 ca mới (`test_lan_prep_exports_the_public_ca_for_phones`) kiểm tra nội dung DER, mã băm khớp `Get-FileHash`/thumbprint, không ghi lại khi dùng lại CA và cập nhật khi CA đổi.
+
+## HTTPS của Tailscale cho dashboard (2026-12-15)
+
+- Launcher — Với IP Tailscale, `run_lan_server.py` đọc `tailscale status`. Nếu tên máy có trong `CertDomains` (mạng đã bật MagicDNS + HTTPS Certificates), launcher chạy `tailscale cert` để lấy chứng chỉ Let's Encrypt vào `data/` và kiểm tra tên/cặp khóa. Dashboard URL đổi thành `https://<máy>.<tailnet>.ts.net:<cổng>`. Gói Máy Con giữ origin IP và SPKI pin. Nếu không đủ điều kiện, launcher báo lý do và giữ IP + CA riêng. Thêm cờ `--no-tailscale-https`. `run_lan_server.py`, `run_app.ps1`, `start_openguardkids.py`.
+- Server — Chọn chứng chỉ theo SNI trên cùng cổng: tên Tailscale nhận chứng chỉ công khai, kết nối bằng IP (Agent) nhận chứng chỉ LAN đã pin. Tệp chứng chỉ được nạp lại khi đổi. Cặp tệp lỗi giữ chứng chỉ cũ. `--tailscale-renew` gọi `tailscale cert` 12 giờ một lần. Kiểm tra Origin/CSRF chấp nhận thêm `OGK_EXTRA_ORIGINS`. `server/app/serve.py`, `server/app/config.py`, `server/app/http.py`. Quyết định D77.
+- Tài liệu — `docs/TAILSCALE.md` thêm phần **HTTPS của Tailscale (không cần cài CA trên điện thoại)**. README trỏ tới phần này.
+
+Kiểm thử: 12 ca mới trong `tests/test_tailscale_https.py`. Có bắt tay TLS thật qua uvicorn: IP không gửi SNI nhận đúng pin LAN, tên Tailscale qua kiểm tra hostname chuẩn, tên khác bị từ chối, gia hạn trên đĩa được nạp không cần khởi động lại, cặp tệp dở dang giữ chứng chỉ cũ. Các ca còn lại: Origin/CSRF, cấu hình, luồng `tailscale cert` giả lập (thành công, chưa bật HTTPS, Tailscale dừng, IP khác, lỗi cấp, sai tên), vòng gia hạn và tham số launcher. Hồi quy toàn bộ: 311 ca đạt. Trên Máy Mẹ thật, mạng Tailscale chưa bật HTTPS nên launcher báo lý do và giữ CA riêng. Chưa thử `tailscale cert` thật và điện thoại mở URL `.ts.net`: cần bật HTTPS trong Admin console.
+
+## Sửa ba lỗi HTTPS Tailscale của PR #17 (2026-12-16)
+
+- `run_lan_server.py`, `start_openguardkids.py` giữ chứng chỉ LAN khi trùng tên Agent cũ và chỉ yêu cầu chứng chỉ công khai trong luồng khởi động server. Xem D78 và hướng dẫn chuyển đổi trong [TAILSCALE.md](TAILSCALE.md#máy-con-đã-ghép-bằng-tên-tailscale).
+- `server/app/certificates.py`, `server/app/serve.py` kiểm tra SAN và thời hạn ở lần nạp đầu tiên và khi đổi tệp. Giữ cặp cũ nếu cặp mới không hợp lệ.
+- Thêm 5 ca hồi quy trong `tests/test_tailscale_https.py`. Tổng cộng 316 ca đạt trên Windows với Python 3.14.3 qua ba lượt pytest. Nhóm F1 có 34 ca, nhóm còn lại có 280 ca, hai ca Windows được chạy riêng để truy cập named pipe tạm và đọc trạng thái phiên. Cả 5 ca tái hiện độc lập từ lần review cũng đạt. Dùng chứng chỉ thử nghiệm và mô phỏng CLI Tailscale.
+- Còn cần kiểm tra trên máy thử nghiệm việc chuyển Agent sang IP, cấp và gia hạn bằng Tailscale thật, đồng thời mở dashboard trên điện thoại. Xem [kế hoạch](IMPLEMENTATION_PLAN.md) và [ma trận yêu cầu](REQUIREMENTS_MATRIX.md).

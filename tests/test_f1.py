@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import select, func, text
 from sqlalchemy.orm import Session
 
-from agent.quota import Counter
+from agent.quota import Counter, FUNDING_WAIT_SECONDS
 from agent.runtime import Agent, TrayBridge, FRESH_SECONDS
 from agent.storage import Store, DPAPI
 from agent.transport import HTTPError
@@ -247,8 +247,60 @@ def test_unlock_waits_for_fresh_online_grant_before_quota_lock(app, client, cloc
     assert sum(r["consumed"] for r in c.data["leases"].values()) >= 5
     for t in range(12, 22):
         step(c, tokens, policy, clock()+t, t, locked=True)
-    results = [step(c, tokens, policy, clock()+t, t) for t in range(22, 32)]
-    assert results[2]["reason"] is None and results[-1]["reason"] == "quota"
+    results = [step(c, tokens, policy, clock()+t, t) for t in range(22, 24 + FUNDING_WAIT_SECONDS)]
+    assert all(r["reason"] is None for r in results[:FUNDING_WAIT_SECONDS])
+    assert results[-1]["reason"] == "quota"
+
+
+def _unfunded_until_locked(c, tokens, policy, start, mono):
+    """Step an active child with no grant until the counter gives up and asks for a lock."""
+    for t in range(FUNDING_WAIT_SECONDS + 2):
+        result = step(c, tokens, policy, start+t, mono+t)
+        if result["reason"] == "quota":
+            return t, mono+t
+    raise AssertionError("counter never stopped waiting for a grant")
+
+
+def test_slow_first_grant_does_not_lock_within_funding_wait(app, client, clock, family, tmp_path):
+    """A relayed link (hotspot + Tailscale DERP) needs several seconds for the first grant."""
+    kid, devices, policy = family
+    tokens = devices[0]
+    c = Counter(Store(tmp_path, DPAPI()))
+    c.ready = True
+    waited, _ = _unfunded_until_locked(c, tokens, policy, clock(), 0)
+    assert waited >= FUNDING_WAIT_SECONDS - 1 > 3
+
+
+def test_unlock_after_quota_lock_waits_again_for_a_grant(app, client, clock, family, tmp_path):
+    """Signing back in must not hit the expired wait from before the lock (locked again at once)."""
+    kid, devices, policy = family
+    tokens = devices[0]
+    c = Counter(Store(tmp_path, DPAPI()))
+    c.ready = True
+    _, mono = _unfunded_until_locked(c, tokens, policy, clock(), 0)
+    for t in range(1, 6):
+        step(c, tokens, policy, clock()+mono+t, mono+t, locked=True)
+    c.restart_funding_wait(c.context)
+    first = step(c, tokens, policy, clock()+mono+6, mono+6)
+    assert first["reason"] is None and first["waiting_budget"]
+    keys = {tokens["policy_key"]["key_id"]: tokens["policy_key"]["key"]}
+    c.renew(lambda method, path, body: issue(app, tokens, policy, clock()+mono+7, seconds=10),
+            tokens, keys, clock()+mono+7, policy)
+    later = [step(c, tokens, policy, clock()+mono+t, mono+t) for t in range(8, 12)]
+    assert all(r["reason"] is None and not r["waiting_budget"] for r in later)
+
+
+def test_restart_funding_wait_keeps_server_exhausted_contexts(tmp_path):
+    c = Counter(Store(tmp_path, DPAPI()))
+    open_ctx, spent_ctx = ("2026-12-13", None, 3), ("2026-12-13", "games", 3)
+    c.funding_checked = {open_ctx, spent_ctx}
+    c.server_exhausted = {spent_ctx: frozenset({"group:games"})}
+    c.study_wait, c.prefetch_capped = (open_ctx, 99), ("capped",)
+    c.restart_funding_wait(open_ctx)
+    assert c.funding_checked == {spent_ctx} and c.study_wait == (None, 0) and c.prefetch_capped is None
+    c.funding_checked.add(open_ctx)
+    c.restart_funding_wait()
+    assert c.funding_checked == {spent_ctx}
 
 
 def test_reboot_no_refund_rollback_and_sleep_fail_open(app, client, clock, family, tmp_path):

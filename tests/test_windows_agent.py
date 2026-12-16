@@ -303,45 +303,122 @@ def test_legacy_activity_subject_migration_preserves_batch_replay(client, config
         assert db.scalars(select(events.c.subject)).all() == [AGENT_APP_NAME] * 2
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows tray supervisor")
-@pytest.mark.parametrize("pulse_at", [None, 1, 2], ids=["no-icon-at-start", "tray-lease-lost", "slow-sign-in"])
-def test_console_stops_when_tray_is_unavailable(monkeypatch, pulse_at):
+class _Handle:
+    def Close(self):
+        pass
+
+
+def _console_harness(monkeypatch, script, sessions=lambda: 9, locked=False):
+    """Drive Console.run with a fake clock. script(launch_number, serve_number, dispatch, console)
+    is called on every IPC poll and returns seconds to advance; it may pulse via dispatch."""
     from agent import windows_service
 
-    class Handle:
-        def Close(self):
-            pass
+    monkeypatch.setattr(windows_service, "session_locked", lambda session: locked)
 
-    stamp = 0
-    attempts = 0
-    bridge = TrayBridge(clock=lambda: stamp)
+    state = SimpleNamespace(stamp=0, launches=0, serves=0, terminated=0)
+    bridge = TrayBridge(clock=lambda: state.stamp)
     stop = Event()
     console = windows_service.Console("test-sid", bridge, stop)
-    monkeypatch.setattr(windows_service, "time", SimpleNamespace(monotonic=lambda: stamp))
-    monkeypatch.setattr(windows_service.win32ts, "WTSGetActiveConsoleSessionId", lambda: 9)
-    monkeypatch.setattr(windows_service.win32event, "WaitForSingleObject",
-                        lambda *_: windows_service.win32event.WAIT_TIMEOUT)
-    monkeypatch.setattr(console, "token", lambda _: Handle())
-    monkeypatch.setattr(console, "launch", lambda *_: (Handle(), 100))
-    monkeypatch.setattr(windows_service.ipc, "open_listener", lambda *_: Handle())
+
+    def launch(*_):
+        state.launches += 1
+        state.serves = 0
+        return _Handle(), 100 + state.launches
 
     def serve_once(_pipe, _pid, _sid, session, _capability, dispatch):
-        nonlocal stamp, attempts
-        attempts += 1
-        if attempts == 1 and pulse_at == 2:
-            assert not console.ready.is_set()
-            stamp += 20
-        elif attempts == pulse_at:
-            dispatch(session, {"op": "pulse"})
-        else:
-            stamp += TRAY_LEASE_SECONDS if pulse_at else windows_service.TRAY_START_TIMEOUT
+        state.serves += 1
+        state.stamp += script(state.launches, state.serves, lambda: dispatch(session, {"op": "pulse"}), console)
 
+    monkeypatch.setattr(windows_service, "time", SimpleNamespace(monotonic=lambda: state.stamp))
+    monkeypatch.setattr(windows_service.win32ts, "WTSGetActiveConsoleSessionId", sessions)
+    monkeypatch.setattr(windows_service.win32event, "WaitForSingleObject",
+                        lambda *_: windows_service.win32event.WAIT_TIMEOUT)
+    monkeypatch.setattr(windows_service.win32process, "TerminateProcess",
+                        lambda *_: setattr(state, "terminated", state.terminated + 1))
+    monkeypatch.setattr(console, "token", lambda session: _Handle() if session == 9 else None)
+    monkeypatch.setattr(console, "launch", launch)
+    monkeypatch.setattr(windows_service.ipc, "open_listener", lambda *_: _Handle())
     monkeypatch.setattr(windows_service.ipc, "serve_once", serve_once)
+    return windows_service, console, bridge, stop, state
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows tray supervisor")
+@pytest.mark.parametrize("slow", [False, True], ids=["no-icon-at-start", "slow-sign-in-then-no-icon"])
+def test_console_stops_when_tray_never_appears(monkeypatch, slow):
+    def script(launch, serve, pulse, console):
+        assert not console.ready.is_set()
+        return 20 if slow and serve == 1 else 60
+
+    windows_service, console, bridge, stop, state = _console_harness(monkeypatch, script)
     console.run()
-    assert stop.is_set() and console.unavailable.is_set()
-    assert console.ready.is_set() == bool(pulse_at)
-    assert attempts == (pulse_at or 0) + 1
+    assert stop.is_set() and console.unavailable.is_set() and not console.ready.is_set()
+    assert state.launches == 1
     assert bridge.presence() == (False, False, None)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows tray supervisor")
+def test_console_restarts_a_tray_that_stops_answering(monkeypatch):
+    """A frozen Tray (seen on a laptop while Windows switched Wi-Fi) used to stop the service."""
+    def script(launch, serve, pulse, console):
+        if launch == 1:
+            if serve == 1:
+                pulse()
+                return 1
+            return TRAY_LEASE_SECONDS  # frozen: no pulses, lease runs out
+        pulse()
+        if serve == 3:
+            stop.set()
+        return 1
+
+    windows_service, console, bridge, stop, state = _console_harness(monkeypatch, script)
+    console.run()
+    assert state.launches == 2 and state.terminated == 1
+    assert console.ready.is_set() and not console.unavailable.is_set()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows tray supervisor")
+def test_console_stops_after_repeated_tray_loss(monkeypatch):
+    def script(launch, serve, pulse, console):
+        if serve == 1:
+            pulse()
+            return 1
+        return TRAY_LEASE_SECONDS
+
+    windows_service, console, bridge, stop, state = _console_harness(monkeypatch, script)
+    console.run()
+    assert state.launches == windows_service.TRAY_RESTART_LIMIT + 1
+    assert stop.is_set() and console.unavailable.is_set()
+    assert bridge.presence() == (False, False, None)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows tray supervisor")
+def test_console_waits_for_the_child_after_a_session_switch(monkeypatch):
+    """Switching to the parent's account pauses monitoring instead of stopping the service."""
+    active = SimpleNamespace(session=9)
+
+    def script(launch, serve, pulse, console):
+        if launch == 1:
+            pulse()
+            if serve == 2:
+                active.session = 4  # the admin signs in on the console
+            return 1
+        pulse()
+        stop.set()
+        return 1
+
+    windows_service, console, bridge, stop, state = _console_harness(
+        monkeypatch, script, sessions=lambda: active.session)
+    original_wait = stop.wait
+
+    def wait(seconds):
+        if seconds >= 1 and active.session == 4:
+            active.session = 9  # the child comes back while the service waits for a token
+        return original_wait(0)
+
+    monkeypatch.setattr(stop, "wait", wait)
+    console.run()
+    assert state.launches == 2 and state.terminated == 0
+    assert not console.unavailable.is_set()
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows notification area")
@@ -438,3 +515,52 @@ def test_windows_ipc_validation_and_dpapi(store, tmp_path):
     store.write({"private": "local-credential-test"})
     assert b"local-credential-test" not in (tmp_path / "agent.sqlite3").read_bytes()
     assert store.read() == {"private": "local-credential-test"}
+
+
+def test_bridge_takes_the_lock_state_windows_reports_at_attach():
+    # Lock/unlock events only report changes: after a restart while the screen is locked, the
+    # state read from Windows must be used instead of assuming "unlocked".
+    bridge = TrayBridge(clock=lambda: 0)
+    bridge.attach(9)
+    bridge.initial_lock(9, True)
+    assert bridge.presence()[1] is True
+    bridge.initial_lock(9, None)              # unknown keeps what is known
+    assert bridge.presence()[1] is True
+    bridge.attach(9)
+    bridge.initial_lock(4, True)              # another session's state is ignored
+    assert bridge.presence()[1] is False
+    bridge.session_change(9, False)           # an event that arrived first is newer and wins
+    bridge.initial_lock(9, True)
+    assert bridge.presence()[1] is False
+    bridge.attach(9)                          # a new attach reads the state again
+    bridge.initial_lock(9, True)
+    assert bridge.presence()[1] is True
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows tray supervisor")
+def test_console_starts_a_tray_in_an_already_locked_session_as_locked(monkeypatch):
+    seen = []
+
+    def script(launch, serve, pulse, console):
+        pulse()
+        seen.append(bridge.presence()[1])
+        stop.set()
+        return 1
+
+    windows_service, console, bridge, stop, state = _console_harness(monkeypatch, script, locked=True)
+    console.run()
+    assert seen == [True]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows Terminal Services API")
+def test_session_lock_state_from_windows():
+    import ctypes
+    import os
+    from ctypes import wintypes
+
+    from agent import windows_service
+
+    session = wintypes.DWORD()
+    assert ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session))
+    assert windows_service.session_locked(session.value) is False   # the test runs in an unlocked session
+    assert windows_service.session_locked(0xFFFF) is None          # no such session

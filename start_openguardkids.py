@@ -103,6 +103,67 @@ def find_venv_python(root: Path = ROOT) -> Path | None:
     return cand if cand.is_file() else None
 
 
+LAN_PASSWORD_LINE = re.compile(r"Mật khẩu LAN mới \(hãy lưu lại\):\s*(\S+)")
+LOCAL_DEMO_PASSWORD = "DemoPassword123!"  # run_app.ps1 seeds a new localhost database with this password
+
+
+def parent_password_from_log(line: str, *, lan: bool) -> str | None:
+    """Password that run_app.ps1 prints once when it creates the demo.parent account."""
+    found = LAN_PASSWORD_LINE.search(line)
+    if found:
+        return found.group(1)
+    if not lan and line.strip() == "Created: demo.parent":
+        return LOCAL_DEMO_PASSWORD
+    return None
+
+
+def redact_parent_password(line: str) -> str:
+    """The launcher log never shows the password; the masked password row (Hiện/Sao chép) does."""
+    return LAN_PASSWORD_LINE.sub("Mật khẩu LAN mới (hãy lưu lại): •••••••• (xem ở dòng mật khẩu phía trên)", line)
+
+
+def parent_password_belongs_to(password_lan: bool | None, mode: str) -> bool:
+    """A remembered password is shown only for the server it came from (LAN/VM or localhost)."""
+    return password_lan is not None and password_lan == (mode != "localhost")
+
+
+def parent_database_path(root: Path = ROOT, *, lan: bool) -> Path | None:
+    """Same choice as run_app.ps1: the project root while it holds older data, else data/.
+
+    Like run_app.ps1, refuse when both places hold data of the same server, instead of
+    resetting a database the server would never open."""
+    name = "lan" if lan else "demo"
+    files = (f"{name}.sqlite3", f"{name}-master.key", f"{name}.sqlite3.deletions.jsonl")
+    legacy = any((root / item).exists() for item in files)
+    if legacy and any((root / "data" / item).exists() for item in files):
+        raise ValueError(f"Dữ liệu {name} nằm ở cả thư mục gốc và data. Hãy kiểm tra bản sao lưu trước khi chạy.")
+    candidate = (root if legacy else root / "data") / files[0]
+    return candidate if candidate.is_file() else None
+
+
+def reset_parent_password(root: Path = ROOT, *, lan: bool) -> str:
+    """Give demo.parent a new random password (server/seed/reset.py) and return it."""
+    database = parent_database_path(root, lan=lan)
+    if database is None:
+        raise ValueError("Chưa có cơ sở dữ liệu. Hãy bật server một lần trước.")
+    python = find_venv_python(root)
+    if python is None:
+        raise ValueError("Chưa có .venv. Hãy bật server một lần trước.")
+    result = subprocess.run(
+        [str(python), "-m", "server.seed.reset", "--database-url", "sqlite:///" + database.resolve().as_posix()],
+        cwd=str(root), env=child_inst.utf8_subprocess_env(), capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=60, creationflags=child_inst.nowin_creationflags(),
+    )
+    lines = [line for line in result.stdout.splitlines() if line.strip().startswith("{")]
+    try:
+        data = json.loads(lines[-1])
+    except (IndexError, ValueError):
+        raise ValueError((result.stderr or result.stdout or "Không đặt lại được mật khẩu.").strip()[-300:]) from None
+    if result.returncode != 0 or "password" not in data:
+        raise ValueError(data.get("error") or "Không đặt lại được mật khẩu.")
+    return data["password"]
+
+
 def find_uv_command(root: Path = ROOT) -> list[str] | None:
     which_uv = shutil.which("uv")
     if which_uv:
@@ -336,10 +397,12 @@ def prepare_parent_lan_via_subprocess(
     port: int = 8443,
     export_dir: Path | None = DEFAULT_BUNDLE_DIR,
     root: Path = ROOT,
+    for_server: bool = False,
 ) -> dict:
     """Chuẩn bị chứng chỉ đa SAN và gói cài máy con bằng .venv Python."""
     venv_py = ensure_venv_python(root)
-    cmd = [str(venv_py), str(root / "run_lan_server.py"), "--host", public_host, "--port", str(int(port)), "--prepare-only"]
+    cmd = [str(venv_py), str(root / "run_lan_server.py"), "--host", public_host, "--port", str(int(port)),
+           "--prepare-for-server" if for_server else "--prepare-only"]
     if export_dir is None:
         cmd.append("--no-export")
     else:
@@ -621,8 +684,12 @@ def launch_server_process(
     port: int = 8443,
     root: Path = ROOT,
     stream_output: bool = False,
+    https: dict | None = None,
 ) -> subprocess.Popen:
-    """Khởi động run_app.ps1 ở chế độ cục bộ hoặc LAN/VM (luôn truyền -NoBrowser để launcher chủ động mở sau khi sẵn sàng)."""
+    """Khởi động run_app.ps1 ở chế độ cục bộ hoặc LAN/VM (luôn truyền -NoBrowser để launcher chủ động mở sau khi sẵn sàng).
+
+    `https` carries https_name/https_cert_path/https_key_path from run_lan_server when the
+    Tailscale HTTPS certificate is available."""
     ps_args = [
         "powershell.exe",
         "-NoProfile",
@@ -645,6 +712,9 @@ def launch_server_process(
             "-CaFile", str(_prefer_root_or_data(root, "lan-ca.pem")),
             "-SkipCertGen",
         ])
+        if https and https.get("https_name"):
+            ps_args.extend(["-HttpsName", https["https_name"], "-HttpsCert", https["https_cert_path"],
+                            "-HttpsKey", https["https_key_path"]])
     env = child_inst.utf8_subprocess_env()
     if stream_output:
         flags = child_inst.nowin_creationflags()
@@ -761,8 +831,20 @@ def execute_mode_pipeline(
             cands = detect_lan_candidates_safe(root)
             selected_host = cands[0]["ip"] if cands else "ogk-lab.local"
         emit(f"[Bước 2] Đang tạo/kiểm tra chứng chỉ đa SAN & gói Máy Con cho {selected_host}:{port}...")
-        info = prepare_parent_lan_via_subprocess(selected_host, port=port, export_dir=export_dir, root=root)
+        info = prepare_parent_lan_via_subprocess(selected_host, port=port, export_dir=export_dir, root=root,
+                                                 for_server=True)
         emit(f"[Bước 2] Origin LAN: {info['origin']} | SPKI Pin: {info['pin']}")
+        if info.get("https_name"):
+            emit(f"[Bước 2] HTTPS Tailscale: {info['browser_origin']} (điện thoại không cần cài CA). "
+                 f"Máy Con vẫn dùng {info['origin']} với CA riêng.")
+        else:
+            if info.get("https_note"):
+                emit(f"[Bước 2] {info['https_note']}")
+            if info.get("phone_ca_path"):
+                emit(f"[Bước 2] CA cho điện thoại: {info['phone_ca_path']} | SHA-256: {info['phone_ca_sha256']}")
+        if info.get("pin_changed"):
+            emit("[CẢNH BÁO] Bộ chứng chỉ cũ không có khóa CA nên đã được tạo lại. Máy Con đã ghép đôi trước đây "
+                 "sẽ không kết nối được: hãy cài lại bằng gói Máy Con mới. Từ nay, đổi địa chỉ máy chủ sẽ giữ nguyên SPKI pin.")
         if info.get("export_dir"):
             emit(f"[Bước 2] Đã cập nhật cấu hình gói Máy Con ({info['bundle_files']} tệp)")
         proc = launch_server_process(
@@ -772,6 +854,7 @@ def execute_mode_pipeline(
             port=info["port"],
             root=root,
             stream_output=stream_output,
+            https=info,
         )
         if on_process:
             on_process(proc)
@@ -783,9 +866,10 @@ def execute_mode_pipeline(
             proc=proc,
         )
         emit(f"[Bước 2] Server Máy Mẹ đã sẵn sàng tại {ready['origin']}.")
+        browser_origin = info.get("browser_origin") or ready["origin"]
         if open_browser:
-            emit(f"[Bước 3] Đang mở Web Dashboard phụ huynh trên trình duyệt: {ready['origin']}")
-            webbrowser.open(ready["origin"])
+            emit(f"[Bước 3] Đang mở Web Dashboard phụ huynh trên trình duyệt: {browser_origin}")
+            webbrowser.open(browser_origin)
         return {"mode": mode, "proc": proc, **info, **ready}
 
     defaults = infer_server_trust_defaults(root)
@@ -1027,7 +1111,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
 
     root = tk.Tk()
     root.title("OpenGuard Kids – Trung Tâm Điều Khiển")
-    BASE_W, BASE_H = 820, 560
+    BASE_W, BASE_H = 820, 590  # +30 px for the demo.parent password row
     root.geometry(f"{BASE_W}x{BASE_H}")
     root.minsize(720, 510)
     root.configure(background=CANVAS)
@@ -1070,6 +1154,9 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     lan_host_var = tk.StringVar(master=root, value=initial_host if initial_host not in {"localhost", "127.0.0.1"} else "")
     port_var = tk.StringVar(master=root, value="8443")
     origin_var = tk.StringVar(master=root, value=defaults.get("origin") or "https://localhost:8443")
+    # What browsers open: the server origin, or its Tailscale HTTPS name once the server reports one.
+    browser_var = tk.StringVar(master=root, value=origin_var.get())
+    origin_var.trace_add("write", lambda *_: browser_var.set(origin_var.get()))
     pin_var = tk.StringVar(master=root, value=(defaults.get("pins") or [""])[0])
     ca_var = tk.StringVar(master=root, value=defaults.get("ca_pem") or "")
     open_browser_var = tk.BooleanVar(master=root, value=auto_open_browser)
@@ -1183,6 +1270,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     def select_mode(key: str):
         mode_var.set(key)
         sync_mode_panels()
+        render_parent_password()
 
     for col, (key, _short, _desc) in enumerate(GUI_MODE_OPTIONS):
         icon_char, card_title, card_desc = CARD_META[key]
@@ -1238,6 +1326,102 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         if mode_var.get() != key:
             _style_mode_card(key, selected=False, hovered=entering)
 
+    # demo.parent password: shown when run_app.ps1 creates the account, or after "Đặt lại".
+    # The server keeps only an Argon2 hash, so an older password cannot be read back.
+    parent_pw_var = tk.StringVar(master=root, value="")
+    parent_pw_display = tk.StringVar(master=root, value="chưa biết · bấm Đặt lại")
+    # "lan": which server the remembered password belongs to (True = LAN/VM, False = localhost).
+    pw_state = {"shown": False, "busy": False, "lan": None}
+    pw_buttons: list = []
+    pw_toggles: list = []
+
+    def password_mode() -> str:
+        running = state["server_proc"] is not None and state["server_proc"].poll() is None
+        return (state.get("active_mode") if running else None) or mode_var.get()
+
+    def current_parent_password() -> str:
+        value = parent_pw_var.get()
+        return value if value and parent_password_belongs_to(pw_state["lan"], password_mode()) else ""
+
+    def render_parent_password():
+        value = current_parent_password()
+        if not value:
+            pw_state["shown"] = False
+            parent_pw_display.set("chưa biết · bấm Đặt lại")
+        else:
+            parent_pw_display.set(value if pw_state["shown"] else "•" * min(len(value), 14))
+        for button in pw_buttons:
+            button.configure(state="disabled" if pw_state["busy"] else "normal")
+        for button in pw_toggles:
+            button.configure(text="Ẩn" if pw_state["shown"] and value else "Hiện")
+
+    def set_parent_password(value: str, *, lan: bool):
+        parent_pw_var.set(value)
+        pw_state["lan"] = lan
+        pw_state["shown"] = False  # masked until the parent presses "Hiện"
+        render_parent_password()
+
+    def toggle_parent_password():
+        pw_state["shown"] = not pw_state["shown"]
+        render_parent_password()
+
+    def copy_parent_password():
+        value = current_parent_password()
+        if value:
+            on_copy_text(value, "mật khẩu demo.parent")
+        else:
+            messagebox.showinfo("OpenGuard Kids", "Chưa biết mật khẩu hiện tại. Bấm 'Đặt lại' để tạo mật khẩu mới.", parent=root)
+
+    def on_reset_parent_password():
+        mode = password_mode()
+        lan = mode != "localhost"
+        which = "Server LAN / VM" if lan else "Server cục bộ (localhost)"
+        if not messagebox.askyesno(
+            "Đặt lại mật khẩu",
+            f"Tạo mật khẩu mới cho demo.parent ({which})?\n\n"
+            "Mật khẩu cũ sẽ không dùng được nữa và các phiên đăng nhập Web đang mở sẽ bị đăng xuất.",
+            parent=root,
+        ):
+            return
+        pw_state["busy"] = True
+        render_parent_password()
+
+        def work():
+            try:
+                password = reset_parent_password(ROOT, lan=lan)
+            except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                message = str(exc)
+
+                def failed():
+                    pw_state["busy"] = False
+                    render_parent_password()
+                    log(f"[LỖI] Đặt lại mật khẩu: {message}")
+                    messagebox.showerror("OpenGuard Kids", f"Không đặt lại được mật khẩu:\n{message}", parent=root)
+                _schedule_ui(failed)
+                return
+
+            def done():
+                pw_state["busy"] = False
+                set_parent_password(password, lan=lan)
+                log("[OK] Đã đặt lại mật khẩu demo.parent. Bấm 'Hiện' hoặc 'Sao chép' ở dòng mật khẩu.")
+            _schedule_ui(done)
+
+        Thread(target=work, name="ogk-reset-password", daemon=True).start()
+
+    def make_password_row(parent, bg, fg):
+        row = tk.Frame(parent, bg=bg)
+        tk.Label(row, text="demo.parent · Mật khẩu:", bg=bg, fg=fg, font=("Segoe UI", 9, "bold")).pack(side="left")
+        tk.Label(row, textvariable=parent_pw_display, bg=bg, fg=INK, font=("Consolas", 10, "bold")).pack(
+            side="left", padx=(8, 10))
+        for text, command in (("Đặt lại", on_reset_parent_password), ("Sao chép", copy_parent_password),
+                              ("Hiện", toggle_parent_password)):
+            button = StyledButton(row, text=text, variant="compact", command=command)
+            button.pack(side="right", padx=(5, 0))
+            pw_buttons.append(button)
+            if command is toggle_parent_password:
+                pw_toggles.append(button)
+        return row
+
     step2_outer, step2_body = make_card(
         main_area, badge="BƯỚC 2", title="Khởi chạy & Thao tác", pad=(14, 11),
     )
@@ -1251,11 +1435,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         text="Khởi chạy Server cục bộ tại https://localhost:8443 và tự mở Web Dashboard.",
         bg=SUBTLE_BG, fg=INK, font=("Segoe UI", 9, "bold"), anchor="w",
     ).pack(fill="x")
-    tk.Label(
-        local_info,
-        text="Tài khoản đăng nhập mẫu: demo.parent · Mật khẩu mặc định in trong nhật ký khởi chạy.",
-        bg=SUBTLE_BG, fg=MUTED, font=("Segoe UI", 9), anchor="w",
-    ).pack(fill="x", pady=(2, 0))
+    make_password_row(local_info, SUBTLE_BG, MUTED).pack(fill="x", pady=(4, 0))
 
     local_btn_row = tk.Frame(localhost_panel, bg=SURFACE)
     local_btn_row.pack(fill="x")
@@ -1293,10 +1473,13 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     btn_lan_stop = StyledButton(lan_btn_row, text="■  Dừng Server", variant="danger")
 
     lan_url_strip = tk.Frame(lan_parent_panel, bg=WARN_BG, highlightbackground=WARN_BORDER, highlightthickness=1, padx=12, pady=7)
-    tk.Label(lan_url_strip, text="Địa chỉ Web LAN:", bg=WARN_BG, fg=WARN_FG, font=("Segoe UI", 9, "bold")).pack(side="left")
-    tk.Label(lan_url_strip, textvariable=origin_var, bg=WARN_BG, fg=INK, font=("Consolas", 10, "bold")).pack(side="left", padx=(8, 10))
-    btn_lan_copy = StyledButton(lan_url_strip, text="📋 Sao chép", variant="compact")
+    lan_url_row = tk.Frame(lan_url_strip, bg=WARN_BG)
+    lan_url_row.pack(fill="x")
+    tk.Label(lan_url_row, text="Địa chỉ Web LAN:", bg=WARN_BG, fg=WARN_FG, font=("Segoe UI", 9, "bold")).pack(side="left")
+    tk.Label(lan_url_row, textvariable=browser_var, bg=WARN_BG, fg=INK, font=("Consolas", 10, "bold")).pack(side="left", padx=(8, 10))
+    btn_lan_copy = StyledButton(lan_url_row, text="📋 Sao chép", variant="compact")
     btn_lan_copy.pack(side="right")
+    make_password_row(lan_url_strip, WARN_BG, WARN_FG).pack(fill="x", pady=(5, 0))
 
     try:
         import hyperv_lab
@@ -1897,6 +2080,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         proc = state.get("server_proc")
         running = proc is not None and proc.poll() is None
         state["server_running"] = running
+        render_parent_password()  # the running/selected server decides which password is shown
         starting = state["starting"]
         child_running = child_runner.is_running()
         host_combo.configure(state="disabled" if running or starting else "normal")
@@ -2043,7 +2227,11 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                 continue
             if stripped.startswith("</Objs"):
                 continue
-            _schedule_ui(lambda l=text_line.rstrip(): log(l))
+            _schedule_ui(lambda l=redact_parent_password(text_line.rstrip()): log(l))
+            lan = state.get("active_mode") != "localhost"
+            password = parent_password_from_log(stripped, lan=lan)
+            if password:
+                _schedule_ui(lambda value=password, lan=lan: set_parent_password(value, lan=lan))
         if not state["closing"]:
             _schedule_ui(_refresh_action_buttons)
 
@@ -2099,6 +2287,8 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                     state["server_proc"] = res["proc"]
                 if res.get("origin"):
                     origin_var.set(res["origin"])
+                if res.get("browser_origin"):
+                    browser_var.set(res["browser_origin"])
                 if res.get("pin"):
                     pin_var.set(res["pin"])
                 if res.get("ca_pem"):
@@ -2404,7 +2594,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
             _refresh_action_buttons()
 
     def on_open_parent_web():
-        url = origin_var.get().strip() or "https://localhost:8443"
+        url = browser_var.get().strip() or origin_var.get().strip() or "https://localhost:8443"
         log(f"> Mở Web Dashboard: {url}")
         webbrowser.open(url)
 
@@ -2895,7 +3085,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     btn_lan_open.configure(command=on_open_parent_web)
     btn_lan_child.configure(command=on_one_click_child)
     btn_lan_stop.configure(command=on_stop_server)
-    btn_lan_copy.configure(command=lambda: on_copy_text(origin_var.get(), "địa chỉ Web LAN"))
+    btn_lan_copy.configure(command=lambda: on_copy_text(browser_var.get(), "địa chỉ Web LAN"))
 
     btn_pair_and_run.configure(command=on_pair_and_run_child)
     btn_pair_open_web.configure(command=on_open_child_web)

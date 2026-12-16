@@ -652,6 +652,73 @@ def test_lan_certificates_use_data_and_reuse_legacy_paths(tmp_path):
     assert Path(old["cert_path"]).parent == tmp_path
 
 
+def test_lan_prep_exports_the_public_ca_for_phones(tmp_path):
+    import hashlib
+    import run_lan_server as lan
+
+    first = lan.prepare_lan_environment("100.100.101.102", root=tmp_path, export_dir=None)
+    cer = Path(first["phone_ca_path"])
+    assert cer == tmp_path / "data" / "OpenGuardKids-CA.cer"
+    data = cer.read_bytes()
+    ca = x509.load_pem_x509_certificate(Path(first["ca_path"]).read_bytes())
+    # DER of the CA certificate only: no PEM armour, no server certificate, no key material.
+    assert data == ca.public_bytes(serialization.Encoding.DER)
+    assert b"PRIVATE KEY" not in data and x509.load_der_x509_certificate(data).subject == ca.subject
+    # The fingerprints shown are those of the file, as Get-FileHash and Windows certmgr print them.
+    assert first["phone_ca_sha256"] == hashlib.sha256(data).hexdigest().upper()
+    assert first["phone_ca_thumbprint"] == hashlib.sha1(data).hexdigest().upper()
+    text = lan.phone_ca_text(first)
+    assert str(cer) in text and first["phone_ca_sha256"] in text
+
+    # Reusing the chain leaves the file alone; a replaced CA replaces the export.
+    mtime = cer.stat().st_mtime_ns
+    again = lan.prepare_lan_environment("100.100.101.102", root=tmp_path, export_dir=None)
+    assert again["phone_ca_sha256"] == first["phone_ca_sha256"] and cer.stat().st_mtime_ns == mtime
+    for name in ("lan-ca.key", "lan-ca.pem"):
+        (tmp_path / "data" / name).unlink()
+    new = lan.prepare_lan_environment("100.100.101.102", root=tmp_path, export_dir=None)
+    assert new["phone_ca_sha256"] != first["phone_ca_sha256"]
+    assert hashlib.sha256(cer.read_bytes()).hexdigest().upper() == new["phone_ca_sha256"]
+
+
+def test_lan_address_change_keeps_the_pin_once_a_ca_key_exists(tmp_path):
+    import run_lan_server as lan
+
+    # Older layout in the project root: CA, server certificate and key, but no CA key was saved.
+    ca = trustme.CA()
+    leaf = ca.issue_cert("localhost", "127.0.0.1", "192.168.2.216")
+    ca.cert_pem.write_to_path(tmp_path / "lan-ca.pem")
+    leaf.cert_chain_pems[0].write_to_path(tmp_path / "lan-cert.pem")
+    leaf.private_key_pem.write_to_path(tmp_path / "lan.key")
+    old_pin = lan.spki_pin_from_cert_file(tmp_path / "lan-cert.pem")
+
+    same = lan.prepare_lan_environment("192.168.2.216", root=tmp_path, export_dir=None)
+    assert same["reused_cert"] and same["pin"] == old_pin and same["pin_changed"] is False
+    assert not (tmp_path / "lan-ca.key").exists()
+
+    # Switching to Tailscale: without a CA key the chain must be replaced once, and the caller is told.
+    tailscale = lan.prepare_lan_environment("100.100.101.102", root=tmp_path, export_dir=None)
+    assert tailscale["pin_changed"] is True and tailscale["pin"] != old_pin
+    assert (tmp_path / "lan-ca.key").is_file()
+    assert {"192.168.2.216", "100.100.101.102"} <= set(tailscale["sans"])  # old address still served
+
+    # From now on any new address keeps the server key and CA.
+    dhcp = lan.prepare_lan_environment("192.168.1.77", root=tmp_path, export_dir=None)
+    assert dhcp["pin"] == tailscale["pin"] and dhcp["pin_changed"] is False and not dhcp["reused_cert"]
+    assert {"192.168.2.216", "100.100.101.102", "192.168.1.77"} <= set(dhcp["sans"])
+    back = lan.prepare_lan_environment("100.100.101.102", root=tmp_path, export_dir=None)
+    assert back["reused_cert"] and back["pin"] == tailscale["pin"]
+    cert = x509.load_pem_x509_certificate((tmp_path / "lan-cert.pem").read_bytes())
+    issuer = x509.load_pem_x509_certificate((tmp_path / "lan-ca.pem").read_bytes())
+    cert.verify_directly_issued_by(issuer)
+
+    # A CA key that does not match the CA certificate is never used to sign.
+    (tmp_path / "lan-ca.key").write_bytes(trustme.CA().private_key_pem.bytes())
+    with pytest.raises(ValueError):
+        lan.reissue_leaf((tmp_path / "lan-ca.pem").read_bytes(), (tmp_path / "lan-ca.key").read_bytes(),
+                         (tmp_path / "lan.key").read_bytes(), ("localhost",))
+
+
 def test_lan_server_prep_multi_san_reuse_and_bundle_tls(app, tmp_path):
     import uvicorn
     from threading import Thread
@@ -694,7 +761,11 @@ def test_lan_server_prep_multi_san_reuse_and_bundle_tls(app, tmp_path):
     third = lan.prepare_lan_environment("ogk-lab.local", port=8443, root=srv_root, export_dir=pkg_dir)
     assert third["reused_cert"] is False
     assert third["origin"] == "https://ogk-lab.local:8443"
-    assert {"localhost", "127.0.0.1", "ogk-lab.local"} <= set(third["sans"])
+    # A new address only adds a SAN: same server key (pin) and CA, the first address still covered.
+    assert third["pin"] == first["pin"] and third["pin_changed"] is False
+    assert {"localhost", "127.0.0.1", "ogk-lab.local", "192.168.1.50"} <= set(third["sans"])
+    assert Path(third["ca_path"]).read_bytes() == Path(first["ca_path"]).read_bytes()
+    assert not (pkg_dir / "lan-ca.key").exists() and not list(pkg_dir.rglob("*.key"))
 
     setup_json = json.loads((pkg_dir / "child-setup.json").read_text(encoding="utf-8"))
     assert setup_json["origin"] == "https://ogk-lab.local:8443"
@@ -715,6 +786,11 @@ def test_lan_server_prep_multi_san_reuse_and_bundle_tls(app, tmp_path):
             for host in ("127.0.0.1", "localhost"):
                 res = installer.check_server_connection(f"https://{host}:{port}", [third["pin"]], ca_bundle)
                 assert res["ok"] is True and res["status"] == 200, res
+            # The reissued certificate also passes default (strict on Python 3.13+) verification.
+            strict = ssl.create_default_context(cafile=str(ca_bundle))
+            with socket.create_connection(("127.0.0.1", port), timeout=5) as raw:
+                with strict.wrap_socket(raw, server_hostname="localhost") as tls:
+                    assert tls.version() in ("TLSv1.2", "TLSv1.3")
         finally:
             server.should_exit = True
             worker.join(timeout=8)
@@ -905,3 +981,17 @@ def test_run_ps_encoded_reports_throw_message():
     code, out = installer.run_ps_encoded("throw 'Use a standard local or domain Windows account.'", timeout=60)
     assert code != 0
     assert "[LỖI] Use a standard local or domain Windows account." in out
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell")
+def test_uninstall_window_runs_powershell_directly_and_waits(tmp_path):
+    """The Gỡ cài đặt button used cmd.exe /c with escaped quotes; cmd could not find PowerShell."""
+    script = installer.build_install_ps_script(action="RemoveService", offline_admin_recovery=True, apply=True)
+    command = installer.interactive_window_command(script, cwd=tmp_path)
+    assert Path(command[0]).name.lower() == "powershell.exe" and "cmd.exe" not in " ".join(command).lower()
+    assert subprocess.list2cmdline(command).count('"') == 0
+
+    for body, expected in (("Write-Output 'ran-ok'", "ran-ok"), ("throw 'boom'", "boom")):
+        argv = installer.interactive_window_command(body, cwd=tmp_path)
+        done = subprocess.run(argv, input="\n", capture_output=True, text=True, timeout=60)
+        output = done.stdout + done.stderr
+        assert done.returncode == 0 and expected in output

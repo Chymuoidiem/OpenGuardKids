@@ -14,7 +14,9 @@ Em có thể xin thêm giờ, báo chặn nhầm, xem câu trả lời của b�
 
 Thông báo chặn cho em biết điều gì bị chặn, lý do, ai đặt quy tắc và em có thể làm gì.
 
-Khi bật lọc web, trang trường học đã xác minh và trang hỗ trợ khẩn cấp như Tổng đài 111 được miễn lọc. Khi Windows khóa, em cần đăng nhập trước khi mở trình duyệt. Em cũng có thể gọi 111 từ điện thoại."""
+Khi bật lọc web, trang trường học đã xác minh và trang hỗ trợ khẩn cấp như Tổng đài 111 được miễn lọc. Khi Windows khóa, em cần đăng nhập trước khi mở trình duyệt. Em cũng có thể gọi 111 từ điện thoại.
+
+Nếu tiện ích OpenGuard Kids được cài trong trình duyệt, tiện ích chỉ gửi tên miền của tab đang mở cho ứng dụng trên chính máy này, để tính giờ học và đóng ngay trang bố mẹ vừa chặn. Tiện ích không gửi địa chỉ trang đầy đủ hay nội dung trang."""
 LOCK_NOTICE = ("Phiên Windows sẽ khóa. Phụ huynh đã chọn Khóa ngay. "
                "Em có thể đăng nhập bằng mật khẩu hoặc mã PIN Windows và gửi yêu cầu thêm giờ.")
 UNLOCK_NOTICE = ("Phụ huynh đã gỡ lệnh Khóa ngay của OpenGuard Kids. "

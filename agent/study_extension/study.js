@@ -6,6 +6,13 @@ let enabled = false;
 let sending = false;
 let pending = false;
 
+function blockedUrl(page) {
+  // Website filter blocks carry the site and the parent's reason; study blocks keep the original text.
+  if (page?.kind !== 'site') return blockedPage;
+  const params = new URLSearchParams({kind:'site', site:String(page.site || ''), reason:String(page.reason || '')});
+  return `${blockedPage}?${params}`;
+}
+
 async function focusedTab(window) {
   if (!window.focused || window.state === 'minimized' || window.incognito) return null;
   const [tab] = await chrome.tabs.query({active:true, windowId:window.id});
@@ -16,7 +23,11 @@ async function focusedTab(window) {
 function studyHost(tab) {
   if (!tab?.url) return null;
   const url = new URL(tab.url);
-  return url.protocol === 'https:' ? url.hostname : null;
+  // Plain-HTTP tabs too, so a site the parent just blocked is closed whatever its scheme.
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  const host = url.hostname;
+  // Only DNS names are sites: IP addresses and single-label hosts (router pages, localhost) are not sent.
+  return host.includes('.') && !host.startsWith('[') && !/^[\d.]+$/.test(host) ? host : null;
 }
 
 async function update() {
@@ -44,7 +55,7 @@ async function update() {
       if (state.blocked && tab?.url && /^(https?|file|data|blob):/.test(tab.url)) {
         const current = await focusedTab(await chrome.windows.getLastFocused());
         if (current?.id === tab.id && current.url === tab.url) {
-          await chrome.tabs.update(tab.id, {url:blockedPage});
+          await chrome.tabs.update(tab.id, {url:blockedUrl(state.page)});
         }
       }
     }

@@ -5,13 +5,19 @@ import argparse
 from datetime import datetime, timedelta, timezone
 import ipaddress
 import json
+import os
 from pathlib import Path
 import socket
+import ssl
 import subprocess
 import sys
 
 from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.serialization import Encoding
 import trustme
+
+from server.app.certificates import cert_covers_sans
 
 from install_child_agent import (
     configure_utf8_console,
@@ -29,6 +35,15 @@ DEFAULT_EXPORT_DIR = ROOT / "OpenGuardKids-ChildInstaller"
 DEFAULT_CA_NAME = "lan-ca.pem"
 DEFAULT_CERT_NAME = "lan-cert.pem"
 DEFAULT_KEY_NAME = "lan.key"
+PHONE_CA_NAME = "OpenGuardKids-CA.cer"
+TAILSCALE_CERT_NAME = "tailscale-https-cert.pem"
+TAILSCALE_KEY_NAME = "tailscale-https.key"
+TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
+TAILSCALE_HTTPS_OFF = ("HTTPS của Tailscale chưa bật cho mạng này. Điện thoại cần cài CA riêng, hoặc bật "
+                       "Admin console → DNS → HTTPS Certificates rồi khởi động lại server. Xem docs/TAILSCALE.md.")
+PIN_CHANGED_WARNING = ("[CẢNH BÁO] Bộ chứng chỉ cũ không có khóa CA nên đã được tạo lại. Máy Con đã ghép đôi "
+                       "trước đây sẽ không kết nối được: hãy cài lại bằng gói Máy Con mới. Từ nay, đổi địa chỉ "
+                       "máy chủ sẽ giữ nguyên SPKI pin.")
 
 
 def _is_virtual_or_vpn(name: str, ip_text: str) -> bool:
@@ -138,26 +153,71 @@ def build_lan_origin(public_host: str, port: int = DEFAULT_PORT) -> str:
     return validate_origin(origin)
 
 
-def _san_key(value: str) -> str:
-    try:
-        return f"ip:{ipaddress.ip_address(value)}"
-    except ValueError:
-        return f"dns:{value.lower()}"
+def ca_key_path_for(ca_path: Path) -> Path:
+    """Private key of the LAN CA (lan-ca.pem -> lan-ca.key). Never exported to a child bundle."""
+    return ca_path.with_suffix(".key")
 
 
-def cert_covers_sans(cert_path: Path, expected_sans: tuple[str, ...]) -> bool:
-    """Kiểm tra chứng chỉ PEM hiện có còn hạn và chứa đầy đủ các SAN cần thiết hay không."""
+def cert_sans(cert_path: Path) -> tuple[str, ...]:
+    """DNS names and IP addresses of an existing certificate, or () if it cannot be read."""
     try:
         cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
         san_ext = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
     except Exception:
-        return False
-    if cert.not_valid_after_utc <= datetime.now(timezone.utc) + timedelta(days=1):
-        return False
-    present = {f"dns:{name.lower()}" for name in san_ext.get_values_for_type(x509.DNSName)} | {
-        f"ip:{ip}" for ip in san_ext.get_values_for_type(x509.IPAddress)
-    }
-    return all(_san_key(item) in present for item in expected_sans)
+        return ()
+    return tuple([name.lower() for name in san_ext.get_values_for_type(x509.DNSName)]
+                 + [str(ip) for ip in san_ext.get_values_for_type(x509.IPAddress)])
+
+
+def _san_entry(value: str) -> x509.GeneralName:
+    try:
+        return x509.IPAddress(ipaddress.ip_address(value))
+    except ValueError:
+        return x509.DNSName(value)
+
+
+def reissue_leaf(ca_pem: bytes, ca_key_pem: bytes, leaf_key_pem: bytes, sans: tuple[str, ...]) -> bytes:
+    """Sign a new server certificate for `sans` with the existing CA and the EXISTING server key.
+
+    Paired children pin the server key (SPKI) and trust the CA, so both stay valid: adding an
+    address (Tailscale, a new DHCP lease) does not break devices that were paired before."""
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    ca_cert = x509.load_pem_x509_certificate(ca_pem)
+    ca_key = serialization.load_pem_private_key(ca_key_pem, password=None)
+    leaf_key = serialization.load_pem_private_key(leaf_key_pem, password=None)
+    if ca_cert.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo) != \
+            ca_key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo):
+        raise ValueError("The CA key does not belong to the CA certificate.")
+    rsa_key = isinstance(leaf_key, rsa.RSAPrivateKey)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.ORGANIZATION_NAME, "OpenGuard Kids LAN")]))
+        .issuer_name(ca_cert.subject)
+        .public_key(leaf_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(datetime(2000, 1, 1, tzinfo=timezone.utc))
+        .not_valid_after(datetime(3000, 1, 1, tzinfo=timezone.utc))
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(leaf_key.public_key()), critical=False)
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), critical=False)
+        .add_extension(x509.SubjectAlternativeName([_san_entry(item) for item in sans]), critical=False)
+        .add_extension(x509.KeyUsage(digital_signature=True, content_commitment=False, key_encipherment=rsa_key,
+                                     data_encipherment=False, key_agreement=False, key_cert_sign=False,
+                                     crl_sign=False, encipher_only=False, decipher_only=False), critical=True)
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH, ExtendedKeyUsageOID.CLIENT_AUTH]),
+                       critical=False)
+        .sign(ca_key, hashes.SHA256())
+    )
+    return cert.public_bytes(serialization.Encoding.PEM)
+
+
+def _replace_file(path: Path, data: bytes) -> None:
+    pending = path.with_name(path.name + ".pending")
+    pending.write_bytes(data)
+    pending.replace(path)
 
 
 def ensure_lan_certificates(
@@ -167,29 +227,120 @@ def ensure_lan_certificates(
     cert_path: Path,
     key_path: Path,
 ) -> dict:
-    """Tái sử dụng hoặc cấp mới bộ chứng chỉ TLS có SAN cho localhost, 127.0.0.1 và public_host."""
+    """Tái sử dụng hoặc cấp mới bộ chứng chỉ TLS có SAN cho localhost, 127.0.0.1 và public_host.
+
+    Addresses already in the certificate are kept. When the CA key is available, a new address
+    only adds a SAN: the server key, and so the SPKI pin of every paired child, stays the same.
+    `pin_changed` is True only when an older trust chain had to be replaced (it had no CA key)."""
     normalized = normalize_public_host(public_host)
     required_sans = tuple(dict.fromkeys(("localhost", "127.0.0.1", normalized)))
-    if ca_path.is_file() and cert_path.is_file() and key_path.is_file() and cert_covers_sans(cert_path, required_sans):
+    have_chain = ca_path.is_file() and cert_path.is_file() and key_path.is_file()
+    if have_chain and cert_covers_sans(cert_path, required_sans):
         return {
             "pin": spki_pin_from_cert_file(cert_path),
             "reused": True,
-            "sans": required_sans,
+            "pin_changed": False,
+            "sans": tuple(dict.fromkeys(required_sans + cert_sans(cert_path))),
         }
 
+    sans = tuple(dict.fromkeys(required_sans + (cert_sans(cert_path) if cert_path.is_file() else ())))
+    try:
+        old_pin = spki_pin_from_cert_file(cert_path) if have_chain else None
+    except (OSError, ValueError):
+        old_pin = None
+    ca_key_path = ca_key_path_for(ca_path)
+    if have_chain and ca_key_path.is_file():
+        try:
+            pem = reissue_leaf(ca_path.read_bytes(), ca_key_path.read_bytes(), key_path.read_bytes(), sans)
+        except (OSError, ValueError, TypeError):
+            pem = None
+        if pem is not None:
+            _replace_file(cert_path, pem)
+            pin = spki_pin_from_cert_file(cert_path)
+            return {"pin": pin, "reused": False, "pin_changed": pin != old_pin, "sans": sans}
+
     ca = trustme.CA()
-    leaf = ca.issue_cert(*required_sans)
-    ca_path.parent.mkdir(parents=True, exist_ok=True)
-    cert_path.parent.mkdir(parents=True, exist_ok=True)
-    key_path.parent.mkdir(parents=True, exist_ok=True)
-    ca.cert_pem.write_to_path(ca_path)
-    leaf.cert_chain_pems[0].write_to_path(cert_path)
-    leaf.private_key_pem.write_to_path(key_path)
+    leaf = ca.issue_cert(*sans)
+    for path in (ca_path, cert_path, key_path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+    _replace_file(ca_key_path, ca.private_key_pem.bytes())
+    _replace_file(ca_path, ca.cert_pem.bytes())
+    _replace_file(key_path, leaf.private_key_pem.bytes())
+    _replace_file(cert_path, leaf.cert_chain_pems[0].bytes())
+    pin = spki_pin_from_cert_file(cert_path)
+    return {"pin": pin, "reused": False, "pin_changed": old_pin is not None and pin != old_pin, "sans": sans}
+
+
+def export_phone_ca(ca_path: Path) -> dict:
+    """Write the public LAN CA as DER `OpenGuardKids-CA.cer` beside it, for phones and Windows browsers.
+
+    Returns the file and the fingerprints a parent compares before trusting it: SHA-256 of the file
+    (what `Get-FileHash` prints) and the Windows thumbprint (SHA-1). Only the CA certificate is
+    exported, never a private key."""
+    cert = x509.load_pem_x509_certificate(ca_path.read_bytes())
+    der = cert.public_bytes(Encoding.DER)
+    target = ca_path.with_name(PHONE_CA_NAME)
+    if not target.is_file() or target.read_bytes() != der:
+        _replace_file(target, der)
     return {
-        "pin": spki_pin_from_cert_file(cert_path),
-        "reused": False,
-        "sans": required_sans,
+        "path": str(target),
+        "sha256": cert.fingerprint(hashes.SHA256()).hex().upper(),
+        "thumbprint": cert.fingerprint(hashes.SHA1()).hex().upper(),  # Windows thumbprint; display only
     }
+
+
+def tailscale_exe() -> Path:
+    return Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Tailscale" / "tailscale.exe"
+
+
+def tailscale_https_certificate(address: str, cert_dir: Path, *, agents_use_ip: bool = False, run=None) -> dict:
+    """Get a publicly trusted certificate for this PC's Tailscale name with `tailscale cert`.
+
+    Works only when the tailnet has MagicDNS and HTTPS Certificates turned on; the name then
+    appears in CertDomains. Returns {"name", "cert_path", "key_path"} or {"note": reason}. Never
+    changes Tailscale settings. The child agent keeps the pinned LAN certificate on the IP origin."""
+    run = run or subprocess.run
+    exe = tailscale_exe()
+    if not exe.is_file():
+        return {"note": "Chưa tìm thấy Tailscale trên Máy Mẹ."}
+    try:
+        result = run([str(exe), "status", "--json", "--peers=false"], capture_output=True, timeout=10,
+                     creationflags=nowin_creationflags(), check=True)
+        status = json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {"note": "Không đọc được trạng thái Tailscale."}
+    if not isinstance(status, dict) or status.get("BackendState") != "Running":
+        return {"note": "Tailscale chưa kết nối."}
+    if str(address) not in {str(ip) for ip in status.get("TailscaleIPs") or ()}:
+        return {"note": f"{address} không phải IP Tailscale của máy này."}
+    name = str((status.get("Self") or {}).get("DNSName") or "").rstrip(".").lower()
+    domains = {str(domain).rstrip(".").lower() for domain in status.get("CertDomains") or ()}
+    if not name or name not in domains:
+        return {"note": TAILSCALE_HTTPS_OFF}
+    # The LAN leaf retains previously advertised hosts. A pinned Agent using this
+    # exact DNS name sends the same SNI as a browser, so protect it before issuance.
+    if not agents_use_ip and any(host.rstrip(".") == name for host in cert_sans(cert_dir / DEFAULT_CERT_NAME)):
+        return {"note": f"Giữ chứng chỉ LAN cho {name} để Máy Con đã ghép đôi không mất kết nối. "
+                        "Chuyển các Máy Con dùng tên này sang IP trước khi dùng --agents-use-ip. "
+                        "Xem docs/TAILSCALE.md."}
+    cert_path, key_path = cert_dir / TAILSCALE_CERT_NAME, cert_dir / TAILSCALE_KEY_NAME
+    cert_dir.mkdir(parents=True, exist_ok=True)
+    command = [str(exe), "cert", "--cert-file", str(cert_path), "--key-file", str(key_path), name]
+    try:
+        done = run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
+                   creationflags=nowin_creationflags())
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"note": f"Không lấy được chứng chỉ Tailscale: {exc}"}
+    if done.returncode != 0:
+        detail = (done.stderr or done.stdout or "").strip().splitlines()
+        return {"note": "Không lấy được chứng chỉ Tailscale: " + (detail[-1] if detail else f"mã {done.returncode}")}
+    if not cert_covers_sans(cert_path, (name,)):
+        return {"note": f"Chứng chỉ Tailscale không hợp lệ cho {name}."}
+    try:
+        ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(str(cert_path), str(key_path))
+    except (OSError, ssl.SSLError):
+        return {"note": "Chứng chỉ và khóa Tailscale không khớp."}
+    return {"name": name, "cert_path": str(cert_path), "key_path": str(key_path)}
 
 
 def prepare_lan_environment(
@@ -199,25 +350,36 @@ def prepare_lan_environment(
     root: Path = ROOT,
     export_dir: Path | None = DEFAULT_EXPORT_DIR,
     bind_ip: bool = False,
+    tailscale_https: bool = True,
+    agents_use_ip: bool = False,
 ) -> dict:
-    """Chuẩn bị chứng chỉ đa SAN, SPKI pin và tùy chọn xuất gói cài đặt sạch cho máy trẻ."""
+    """Chuẩn bị chứng chỉ đa SAN, SPKI pin và tùy chọn xuất gói cài đặt sạch cho máy trẻ.
+
+    With a Tailscale IP and HTTPS enabled for the tailnet, browsers also get a publicly trusted
+    certificate on the Tailscale name (`browser_origin`). Agents keep using `origin` and its pin."""
     origin = build_lan_origin(public_host, port)
     normalized = normalize_public_host(public_host)
     listen_host = "::" if ":" in normalized else "0.0.0.0"
+    on_tailscale = False
     try:
         address = ipaddress.ip_address(normalized)
     except ValueError as exc:
         if bind_ip:
             raise ValueError("--bind-ip yêu cầu --host là địa chỉ IP của máy chủ.") from exc
     else:
+        on_tailscale = address in TAILSCALE_NET
         # Keep private overlay traffic on its interface even for a pasted IP.
-        if bind_ip or address in ipaddress.ip_network("100.64.0.0/10"):
+        if bind_ip or on_tailscale:
             listen_host = str(address)
     # Keep the original trust chain for installations made before data/ existed.
     names = (DEFAULT_CA_NAME, DEFAULT_CERT_NAME, DEFAULT_KEY_NAME)
     cert_dir = root if any((root / name).is_file() for name in names) else root / "data"
     ca_path, cert_path, key_path = (cert_dir / name for name in names)
     cert_info = ensure_lan_certificates(normalized, ca_path=ca_path, cert_path=cert_path, key_path=key_path)
+    phone_ca = export_phone_ca(ca_path)
+    https = {}
+    if on_tailscale and tailscale_https:
+        https = tailscale_https_certificate(normalized, cert_dir, agents_use_ip=agents_use_ip)
 
     bundle_info = None
     if export_dir is not None:
@@ -238,10 +400,19 @@ def prepare_lan_environment(
         "port": int(port),
         "pin": cert_info["pin"],
         "reused_cert": cert_info["reused"],
+        "pin_changed": cert_info["pin_changed"],
         "sans": list(cert_info["sans"]),
         "ca_path": str(ca_path),
         "cert_path": str(cert_path),
         "key_path": str(key_path),
+        "phone_ca_path": phone_ca["path"],
+        "phone_ca_sha256": phone_ca["sha256"],
+        "phone_ca_thumbprint": phone_ca["thumbprint"],
+        "browser_origin": build_lan_origin(https["name"], port) if https.get("name") else origin,
+        "https_name": https.get("name"),
+        "https_cert_path": https.get("cert_path"),
+        "https_key_path": https.get("key_path"),
+        "https_note": https.get("note"),
         "export_dir": bundle_info["destination"] if bundle_info else None,
         "bundle_files": bundle_info["files"] if bundle_info else 0,
     }
@@ -271,9 +442,30 @@ def build_run_app_ps_args(info: dict, *, root: Path = ROOT, no_browser: bool = F
         info["ca_path"],
         "-SkipCertGen",
     ]
+    if info.get("https_name"):
+        args += ["-HttpsName", info["https_name"], "-HttpsCert", info["https_cert_path"],
+                 "-HttpsKey", info["https_key_path"]]
     if no_browser:
         args.append("-NoBrowser")
     return args
+
+
+def phone_ca_text(info: dict) -> str:
+    """Console/launcher lines telling the parent which file to put on the phone and how to check it."""
+    return (f"CA cho điện thoại: {info['phone_ca_path']}\n"
+            f"  SHA-256   : {info['phone_ca_sha256']}\n"
+            f"  Thumbprint: {info['phone_ca_thumbprint']}\n"
+            " -> Chỉ cài tệp này (không phải lan-cert.pem hay tệp .key) trên điện thoại/trình duyệt mở dashboard, "
+            "và đối chiếu SHA-256 trước khi cài. Xem docs/TAILSCALE.md.")
+
+
+def https_text(info: dict) -> str:
+    """How phones and browsers reach the dashboard: Tailscale HTTPS name, or the private CA."""
+    if info.get("https_name"):
+        return (f"HTTPS Tailscale: {info['browser_origin']} (chứng chỉ Let's Encrypt, điện thoại không cần cài CA)\n"
+                f"Máy Con vẫn kết nối {info['origin']} bằng CA riêng và SPKI pin.")
+    text = phone_ca_text(info)
+    return f"{info['https_note']}\n{text}" if info.get("https_note") else text
 
 
 def firewall_hint_command(port: int = DEFAULT_PORT) -> str:
@@ -334,8 +526,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--export-dir", help="Thư mục đích chứa gói cài đặt sạch cho máy trẻ.")
     parser.add_argument("--no-export", action="store_true", help="Không xuất gói cài đặt cho máy trẻ.")
     parser.add_argument("--bind-ip", action="store_true", help="Chỉ nghe trên địa chỉ IP đã chọn, ví dụ IP Tailscale.")
-    parser.add_argument("--prepare-only", action="store_true", help="Chỉ tạo chứng chỉ/gói cài đặt rồi thoát (không bật server).")
+    preparation = parser.add_mutually_exclusive_group()
+    preparation.add_argument("--prepare-only", action="store_true", help="Chỉ chuẩn bị CA riêng và gói Máy Con.")
+    preparation.add_argument("--prepare-for-server", action="store_true",
+                             help="Chuẩn bị cả HTTPS dashboard cho launcher rồi xuất JSON.")
+    parser.add_argument("--agents-use-ip", action="store_true",
+                        help="Xác nhận mọi Máy Con dùng tên Tailscale cũ đã chuyển sang IP.")
     parser.add_argument("--no-browser", action="store_true", help="Không tự mở trình duyệt trên máy chủ.")
+    parser.add_argument("--no-tailscale-https", action="store_true",
+                        help="Không dùng chứng chỉ HTTPS của Tailscale cho trình duyệt, chỉ dùng CA riêng.")
     args = parser.parse_args(argv)
 
     if args.host:
@@ -350,18 +549,23 @@ def main(argv: list[str] | None = None) -> int:
             export_dir = Path(args.export_dir)
 
     try:
-        info = prepare_lan_environment(public_host, port=port, root=ROOT, export_dir=export_dir, bind_ip=args.bind_ip)
+        info = prepare_lan_environment(public_host, port=port, root=ROOT, export_dir=export_dir, bind_ip=args.bind_ip,
+                                       tailscale_https=not (args.no_tailscale_https or args.prepare_only),
+                                       agents_use_ip=args.agents_use_ip)
     except ValueError as exc:
         parser.error(str(exc))
 
-    if args.prepare_only:
+    if args.prepare_only or args.prepare_for_server:
         print(json.dumps(info, ensure_ascii=False, indent=2))
         return 0
 
     print("\n----------------------------------------------------")
-    print(f"Dashboard URL : {info['origin']}")
+    print(f"Dashboard URL : {info['browser_origin']}")
     print(f"SPKI Pin      : {info['pin']}")
     print(f"Chứng chỉ CA  : {info['ca_path']}")
+    print(https_text(info))
+    if info["pin_changed"]:
+        print(PIN_CHANGED_WARNING)
     if info["export_dir"]:
         print(f"Gói máy trẻ   : {info['export_dir']} ({info['bundle_files']} tệp)")
         print(" -> Hãy chép thư mục này sang máy trẻ (hoặc VM), rồi chạy 'install_child_agent.bat'.")
