@@ -17,9 +17,17 @@ Tailscale có thể cấp chứng chỉ Let's Encrypt cho tên `<máy>.<tailnet>
 2. Trên Máy Mẹ, bật lại server bằng **Dùng IP Tailscale → Bật Server LAN & Mở Web**. Launcher chạy `tailscale cert` để lấy chứng chỉ, lưu trong `data/` và hiện dòng **HTTPS Tailscale** kèm URL mới. Ô **Địa chỉ Web LAN** và nút **Sao chép** dùng URL này. Lần đầu có thể mất khoảng một phút.
 3. Trên điện thoại, giữ Tailscale bật và để **Use Tailscale DNS** ở trạng thái bật (mặc định) để phân giải tên `.ts.net`. Mở URL mới. Trình duyệt không cảnh báo chứng chỉ.
 
-Máy Con không thay đổi gì. Agent vẫn kết nối bằng IP Tailscale với CA riêng và SPKI pin, nên Máy Con đã ghép đôi không cần cài lại. Máy Con cũng vẫn giữ DNS của Tailscale ở trạng thái tắt (xem [Tailscale trên Máy Con](#tailscale-trên-máy-con)). Địa chỉ IP cũ vẫn mở được trên thiết bị đã cài CA riêng.
+Máy Con đã ghép bằng IP vẫn dùng CA riêng và SPKI pin. Máy Con này không cần cài lại và có thể [tắt DNS của Tailscale](#tailscale-trên-máy-con). Địa chỉ IP cũ vẫn mở được trên thiết bị đã cài CA riêng.
 
-Server gia hạn chứng chỉ 12 giờ một lần trong lúc chạy. Chứng chỉ Let's Encrypt có hạn 90 ngày. Nếu HTTPS chưa bật hoặc không lấy được chứng chỉ, launcher báo lý do và dùng cách cũ: URL bằng IP và CA riêng ở phần dưới. Không muốn dùng tính năng này thì chạy `run_lan_server.py` với `--no-tailscale-https`.
+Server kiểm tra gia hạn mỗi 12 giờ. Khi tệp thay đổi, server giữ chứng chỉ đang dùng nếu cặp mới sai tên, chưa có hiệu lực, đã hết hạn hoặc không khớp khóa. Nếu HTTPS chưa bật hoặc không lấy được chứng chỉ, launcher báo lý do và dùng IP cùng CA riêng. Có thể tắt tính năng này bằng `--no-tailscale-https`. Xuất ZIP hoặc chạy `--prepare-only` chỉ chuẩn bị gói Máy Con với CA riêng, không yêu cầu cấp chứng chỉ công khai.
+
+### Máy Con đã ghép bằng tên Tailscale
+
+Khi tên Tailscale cũng có trong chứng chỉ LAN, launcher giữ chứng chỉ LAN để các Agent cũ tiếp tục xác thực đúng khóa. Nhật ký hiển thị **Giữ chứng chỉ LAN**. Trình duyệt dùng địa chỉ IP và CA riêng trong thời gian chuyển đổi.
+
+1. Kiểm tra địa chỉ máy chủ của từng Máy Con, kể cả máy đang ngoại tuyến. Nếu Agent vẫn dùng tên `.ts.net`, giữ khả năng phân giải tên đó trong khi chuyển đổi.
+2. Với từng máy đang dùng tên cũ, đợi đồng bộ xong rồi [gỡ Agent có xác thực](../README.md#sao-lưu-và-gỡ-cài-đặt) trong khi máy chủ còn kết nối. [Cài và ghép lại](../README.md#4-cài-máy-con-và-ghép-đôi) bằng gói Máy Con xuất từ IPv4 Tailscale của Máy Mẹ. Đổi địa chỉ máy chủ cần cài mới vì `UpdateTrust` chỉ hỗ trợ giữ nguyên địa chỉ. Xác nhận kết nối qua IP, đúng CA và SPKI pin, rồi kiểm tra nhịp tim trên dashboard.
+3. Khi mọi Agent dùng tên cũ đã chuyển sang IP, có thể thêm `--agents-use-ip` vào lệnh [chạy bằng PowerShell](#chạy-bằng-powershell) mỗi lần bật server. Cờ này cho phép dùng chứng chỉ công khai trên tên cũ trong lần chạy đó. Nếu còn Agent dùng tên này, Agent sẽ từ chối chứng chỉ mới và mất kết nối.
 
 ## Tin cậy chứng chỉ trên Windows
 

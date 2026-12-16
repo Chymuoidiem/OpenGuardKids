@@ -1,6 +1,7 @@
 """Tailscale HTTPS: browsers get a public certificate on the Tailscale name, agents keep the pinned one."""
 import base64
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import secrets
@@ -142,6 +143,28 @@ def test_named_certificate_rejects_bad_input(tmp_path):
             NamedCertificate(bad, tmp_path / "a", tmp_path / "b")
 
 
+@pytest.mark.parametrize("case", ["wrong-name", "expired", "future"])
+def test_named_certificate_keeps_last_valid_pair_and_recovers(tmp_path, case):
+    ca = trustme.CA()
+    cert, key = tmp_path / "web.pem", tmp_path / "web.key"
+    write_pair(ca.issue_cert(TS_NAME), cert, key)
+    named = NamedCertificate(TS_NAME, cert, key)
+    first = named.context
+    now = datetime.now(timezone.utc)
+    if case == "wrong-name":
+        invalid = ca.issue_cert("other.example")
+    elif case == "expired":
+        invalid = ca.issue_cert(TS_NAME, not_before=now - timedelta(days=4), not_after=now - timedelta(days=2))
+    else:
+        invalid = ca.issue_cert(TS_NAME, not_before=now + timedelta(days=2))
+    write_pair(invalid, cert, key)
+    with pytest.raises(ValueError):
+        NamedCertificate(TS_NAME, cert, key)
+    assert named.reload() and named.context is first
+    write_pair(ca.issue_cert(TS_NAME), cert, key)
+    assert named.reload() and named.context is not first
+
+
 def test_renewal_runs_tailscale_cert_and_survives_failures(tmp_path, capsys):
     ca = trustme.CA()
     cert, key = tmp_path / "ts-cert.pem", tmp_path / "ts.key"
@@ -247,3 +270,42 @@ def test_lan_prep_skips_tailscale_when_off_or_not_a_tailscale_address(fake_tails
     lan_ip = lan.prepare_lan_environment("192.168.1.50", root=tmp_path, export_dir=None)
     assert fake_tailscale["calls"] == []
     assert off["https_note"] is None and lan_ip["browser_origin"] == lan_ip["origin"]
+
+
+def test_pinned_dns_name_keeps_lan_cert_until_agents_migrate(fake_tailscale, tmp_path):
+    import run_lan_server as lan
+
+    old = lan.prepare_lan_environment(TS_NAME.upper(), root=tmp_path, export_dir=None)
+    for _ in range(2):  # The SAN survives reissuance and subsequent restarts.
+        current = lan.prepare_lan_environment(TS_IP, root=tmp_path, export_dir=None)
+        assert current["pin"] == old["pin"] and TS_NAME in current["sans"]
+        assert current["browser_origin"] == current["origin"] and current["https_name"] is None
+        assert TS_NAME in current["https_note"] and "--agents-use-ip" in current["https_note"]
+    assert [call[0] for call in fake_tailscale["calls"]] == ["status", "status"]
+    migrated = lan.prepare_lan_environment(TS_IP, root=tmp_path, export_dir=None, agents_use_ip=True)
+    assert migrated["browser_origin"] == TS_ORIGIN and migrated["pin"] == old["pin"]
+
+
+def test_zip_and_prepare_only_do_not_request_public_certificate(fake_tailscale, tmp_path, monkeypatch, capsys):
+    import run_lan_server as lan
+    import start_openguardkids as launcher
+
+    monkeypatch.setattr(lan, "ROOT", tmp_path)
+    monkeypatch.setattr(lan, "configure_utf8_console", lambda: None)
+    monkeypatch.setattr(launcher, "ensure_venv_python", lambda root: Path("python.exe"))
+    monkeypatch.setattr(launcher.child_inst, "export_child_zip", lambda path, **kwargs: kwargs)
+    run_cli = subprocess.run
+
+    def run(args, **kwargs):
+        if args[1] in ("status", "cert"):
+            return run_cli(args, **kwargs)
+        assert Path(args[1]).name == "run_lan_server.py"
+        result = lan.main(args[2:])
+        return subprocess.CompletedProcess(args, result, capsys.readouterr().out, "")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    bundle = launcher.export_child_zip_package(root=tmp_path, lan_host=TS_IP, zip_path=tmp_path / "child.zip")
+    assert bundle["origin"] == f"https://{TS_IP}:8443" and fake_tailscale["calls"] == []
+    server = launcher.prepare_parent_lan_via_subprocess(TS_IP, root=tmp_path, export_dir=None, for_server=True)
+    assert server["browser_origin"] == TS_ORIGIN and server["pin"] == bundle["pins"][0]
+    assert [call[0] for call in fake_tailscale["calls"]] == ["status", "cert"]

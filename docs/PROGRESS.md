@@ -574,3 +574,10 @@ Kiểm thử: 1 ca mới (`test_lan_prep_exports_the_public_ca_for_phones`) ki�
 - Tài liệu — `docs/TAILSCALE.md` thêm phần **HTTPS của Tailscale (không cần cài CA trên điện thoại)**. README trỏ tới phần này.
 
 Kiểm thử: 12 ca mới trong `tests/test_tailscale_https.py`. Có bắt tay TLS thật qua uvicorn: IP không gửi SNI nhận đúng pin LAN, tên Tailscale qua kiểm tra hostname chuẩn, tên khác bị từ chối, gia hạn trên đĩa được nạp không cần khởi động lại, cặp tệp dở dang giữ chứng chỉ cũ. Các ca còn lại: Origin/CSRF, cấu hình, luồng `tailscale cert` giả lập (thành công, chưa bật HTTPS, Tailscale dừng, IP khác, lỗi cấp, sai tên), vòng gia hạn và tham số launcher. Hồi quy toàn bộ: 311 ca đạt. Trên Máy Mẹ thật, mạng Tailscale chưa bật HTTPS nên launcher báo lý do và giữ CA riêng. Chưa thử `tailscale cert` thật và điện thoại mở URL `.ts.net`: cần bật HTTPS trong Admin console.
+
+## Sửa ba lỗi HTTPS Tailscale của PR #17 (2026-12-16)
+
+- `run_lan_server.py`, `start_openguardkids.py` giữ chứng chỉ LAN khi trùng tên Agent cũ và chỉ yêu cầu chứng chỉ công khai trong luồng khởi động server. Xem D78 và hướng dẫn chuyển đổi trong [TAILSCALE.md](TAILSCALE.md#máy-con-đã-ghép-bằng-tên-tailscale).
+- `server/app/certificates.py`, `server/app/serve.py` kiểm tra SAN và thời hạn ở lần nạp đầu tiên và khi đổi tệp. Giữ cặp cũ nếu cặp mới không hợp lệ.
+- Thêm 5 ca hồi quy trong `tests/test_tailscale_https.py`. Tổng cộng 316 ca đạt trên Windows với Python 3.14.3 qua ba lượt pytest. Nhóm F1 có 34 ca, nhóm còn lại có 280 ca, hai ca Windows được chạy riêng để truy cập named pipe tạm và đọc trạng thái phiên. Cả 5 ca tái hiện độc lập từ lần review cũng đạt. Dùng chứng chỉ thử nghiệm và mô phỏng CLI Tailscale.
+- Còn cần kiểm tra trên máy thử nghiệm việc chuyển Agent sang IP, cấp và gia hạn bằng Tailscale thật, đồng thời mở dashboard trên điện thoại. Xem [kế hoạch](IMPLEMENTATION_PLAN.md) và [ma trận yêu cầu](REQUIREMENTS_MATRIX.md).

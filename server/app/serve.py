@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import asyncio.proactor_events
+from datetime import timedelta
 import os
 from pathlib import Path
 import ssl
@@ -11,6 +12,7 @@ from threading import Event, Lock, Thread
 
 import uvicorn
 
+from .certificates import cert_covers_sans
 from .main import create_app
 
 
@@ -49,14 +51,19 @@ class NamedCertificate:
 
     def reload(self):
         """Load the files if they changed; True when a usable certificate is in place."""
-        try:
-            stamp = self._current_stamp()
-            if stamp == self._stamp:
-                return True
-            context = server_context(self.cert, self.key)
-        except (OSError, ssl.SSLError, ValueError):
-            return self.context is not None
         with self._lock:
+            try:
+                stamp = self._current_stamp()
+                if stamp == self._stamp:
+                    return True
+                if not cert_covers_sans(self.cert, (self.name,), min_remaining=timedelta(0)):
+                    return self.context is not None
+                context = server_context(self.cert, self.key)
+                # A renewal can replace either file between validation and loading.
+                if stamp != self._current_stamp():
+                    return self.context is not None
+            except (OSError, ValueError):
+                return self.context is not None
             self.context, self._stamp = context, stamp
         return True
 

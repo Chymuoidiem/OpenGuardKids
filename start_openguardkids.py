@@ -397,10 +397,12 @@ def prepare_parent_lan_via_subprocess(
     port: int = 8443,
     export_dir: Path | None = DEFAULT_BUNDLE_DIR,
     root: Path = ROOT,
+    for_server: bool = False,
 ) -> dict:
     """Chuẩn bị chứng chỉ đa SAN và gói cài máy con bằng .venv Python."""
     venv_py = ensure_venv_python(root)
-    cmd = [str(venv_py), str(root / "run_lan_server.py"), "--host", public_host, "--port", str(int(port)), "--prepare-only"]
+    cmd = [str(venv_py), str(root / "run_lan_server.py"), "--host", public_host, "--port", str(int(port)),
+           "--prepare-for-server" if for_server else "--prepare-only"]
     if export_dir is None:
         cmd.append("--no-export")
     else:
@@ -829,7 +831,8 @@ def execute_mode_pipeline(
             cands = detect_lan_candidates_safe(root)
             selected_host = cands[0]["ip"] if cands else "ogk-lab.local"
         emit(f"[Bước 2] Đang tạo/kiểm tra chứng chỉ đa SAN & gói Máy Con cho {selected_host}:{port}...")
-        info = prepare_parent_lan_via_subprocess(selected_host, port=port, export_dir=export_dir, root=root)
+        info = prepare_parent_lan_via_subprocess(selected_host, port=port, export_dir=export_dir, root=root,
+                                                 for_server=True)
         emit(f"[Bước 2] Origin LAN: {info['origin']} | SPKI Pin: {info['pin']}")
         if info.get("https_name"):
             emit(f"[Bước 2] HTTPS Tailscale: {info['browser_origin']} (điện thoại không cần cài CA). "
