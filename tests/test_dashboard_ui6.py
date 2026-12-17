@@ -3,7 +3,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 from agent.notices import LOCK_NOTICE, PRIVACY, block_message, friendly_notice
 
-from conftest import API, ORIGIN, child, expect, login, mutation, parent
+from conftest import API, ORIGIN, bearer, child, enroll, expect, login, mutation, parent
 from test_policy_device_integration import draft
 
 
@@ -59,11 +59,15 @@ def test_child_overview_requests_and_audit_use_the_scoped_api(client, app):
 
         requests_path = f"/children/{own_id}/agent-requests"
         request = {"operation_id": str(uuid4()), "kind": "more_time", "domain": None}
-        more_time = expect(mutation(child_browser, "POST", requests_path, request), 201)
-        assert expect(mutation(child_browser, "POST", requests_path, request), 201) == more_time
-        expect(mutation(child_browser, "POST", f"/children/{sibling_id}/agent-requests", request), 404)
         blocked = {"operation_id": str(uuid4()), "kind": "blocked_by_mistake", "domain": "school.example"}
-        false_block = expect(mutation(child_browser, "POST", requests_path, blocked), 201)
+        for body in (request, blocked):
+            expect(mutation(child_browser, "POST", requests_path, body), 405)
+            expect(mutation(client, "POST", requests_path, body), 405)
+        assert expect(child_browser.get(API + requests_path), 200)["items"] == []
+        device = bearer(enroll(client, own_id))
+        more_time = expect(client.post(API + "/agent/requests", headers=device, json=request), 201)
+        assert expect(client.post(API + "/agent/requests", headers=device, json=request), 201) == more_time
+        false_block = expect(client.post(API + "/agent/requests", headers=device, json=blocked), 201)
         assert false_block["domain"] == "school.example"
         assert all(row["status"] == "pending" for row in (more_time, false_block))
 
@@ -83,3 +87,39 @@ def test_child_overview_requests_and_audit_use_the_scoped_api(client, app):
         rows = audit["items"] + older["items"]
         assert {row["action"] for row in rows} == {"policy.updated", "agent.request_reviewed"}
         assert all(set(row) == {"id", "actor", "action", "target", "timestamp", "old", "new"} for row in rows)
+
+def test_parent_preview_is_read_only_scoped_and_preserves_the_parent_session(client, app):
+    parent(client)
+    own = child(client)["id"]
+    sibling = child(client, "Bé Lan")["id"]
+    profile = f"/children/{own}"
+    session = expect(client.get(API + "/auth/me"), 200)
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+    from server.app.quota_models import QuotaAccount, QuotaLedger
+
+    preview = {"X-Child-Preview": own}
+    quota = expect(client.get(f"{API}/quota/{own}", headers=preview), 200)
+    assert "reservations" not in quota and quota["pools"]["common"]["consumed"] == 0
+    with Session(app.state.engine) as db:
+        for model in (QuotaAccount, QuotaLedger):
+            assert db.scalar(select(model).where(model.child_id == own)) is None
+    rows = expect(client.get(API + "/children", headers=preview), 200)["items"]
+    assert [row["id"] for row in rows] == [own]
+    for path in (profile, f"/quota/{own}", f"/policy/{own}", profile + "/agent-requests"):
+        expect(client.get(API + path, headers=preview), 200)
+        expect(client.get(API + path.replace(own, sibling), headers=preview), 404)
+    with TestClient(app, base_url=ORIGIN) as other:
+        parent(other, "preview.other")
+        foreign = child(other)["id"]
+        expect(client.get(f"{API}/children/{foreign}", headers={"X-Child-Preview": foreign}), 404)
+    report = expect(client.get(f"{API}/reports/{own}", headers=preview), 200)
+    assert "devices" not in report
+    expect(client.get(f"{API}/reports/{own}/weekly.csv?week={report['week']}", headers=preview), 403)
+    audit = expect(client.get(f"{API}/audit?child_id={own}", headers=preview), 200)
+    assert all("source_ip" not in item for item in audit["items"])
+    expect(mutation(client, "PATCH", profile, {"nickname": "Đổi tên"}, headers=preview), 403)
+    expect(mutation(client, "POST", "/auth/child-session", {"child_id": own}, headers=preview), 403)
+    assert expect(client.get(API + "/auth/me"), 200) == session
+    assert "devices" in expect(client.get(f"{API}/reports/{own}"), 200)
+    expect(client.get(f"{API}/children/{sibling}"), 200)

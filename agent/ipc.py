@@ -77,8 +77,34 @@ def read(pipe, deadline):
     raise TimeoutError("IPC read deadline")
 
 
+def pack_reply(value):
+    """Keep the tray pulse deliverable for large sets of optional display rules."""
+    try:
+        return pack(value)
+    except ValueError:
+        transparency = value.get("transparency") or {}
+        report = transparency.get("report") or {}
+        access = report.get("access")
+        reply = dict(value)
+        if access:
+            compact = {**access, "apps": access["apps"][:5], "sites": access["sites"][:5], "shortened": True}
+            reply["transparency"] = {**transparency, "report": {**report, "access": compact}}
+        # Task descriptions and replies can also exceed the pipe limit in UTF-8.
+        # Preserve the current action, counters and notices even with long histories.
+        for key, limit in (("tasks", 25), ("history", 15), ("tasks", 5)):
+            rows = reply.get(key) or []
+            if len(rows) <= limit:
+                continue
+            try:
+                return pack(reply)
+            except ValueError:
+                reply[key] = rows[:limit]
+                reply[key + "_shortened"] = True
+        return pack(reply)
+
+
 def write(pipe, value):
-    raw = pack(value)
+    raw = pack_reply(value)
     status, size = win32file.WriteFile(pipe, raw)
     if status != 0 or size != len(raw):
         raise OSError("Incomplete IPC write")

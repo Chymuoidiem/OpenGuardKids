@@ -5,7 +5,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Query, Request, WebSocket, WebSocketDisconnect
-from sqlalchemy import func, insert, select, text, update
+from sqlalchemy import func, insert, select, text, tuple_, update
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -20,7 +20,7 @@ from .agent_models import AgentChildRequest, AgentCommand, AgentPresence
 from .db import transaction
 from .http import ApiError, active_device, audit, browser, child_query, engine, missing, now, owned_child, owned_device, peer, rate
 from .live import publish_live
-from .models import Child, Device, Outbox, Policy, PolicyVersion, Receipt, events
+from .models import Audit, Child, Device, Outbox, Policy, PolicyVersion, Receipt, events
 from .policy import canonical
 from .privacy_models import EventDelivery
 from .security import digest, new_id
@@ -286,11 +286,75 @@ def child_context(db, request, child_id):
     return owned_child(db, actor, child_id)
 
 
+def child_access(policy, data, stamp, balances):
+    """Show only child-facing rules, never the executable hashes or parent identifiers."""
+    from agent.filter_policy import (CATEGORY_NAMES, app_group, app_rule, school_or_safety,
+                                     study_slot_open, suffixes)
+
+    settings = policy.get("access") or {}
+    local = datetime.fromtimestamp(stamp, ZoneInfo(policy["timezone"]))
+    day, slot = local.weekday(), local.hour * 2 + local.minute // 30
+    slots = policy["schedule"]["days"][day]
+    study_slots = [study_slot_open(policy, day, i) for i in range(48)] if data["separate_study"] else None
+    groups = dict(balances)
+    preset = settings.get("preset")
+    if preset in ("strict", "balanced"):
+        groups.setdefault("games", None)
+
+    web = []
+    for row in data["allowed_categories_today"]:
+        key = row["category"]
+        custom = key in settings.get("category_actions", {}) or row["state"] != "blocked"
+        web.append({**row, "name": CATEGORY_NAMES[key], "actor": "Bố mẹ" if custom else "Hệ thống"})
+
+    excluded = {r["subject"] for r in policy["permanent_exceptions"] if r["kind"] == "application"}
+    by_name = {}
+    for rule in policy["application_rules"]:
+        if rule["name"] not in excluded:
+            by_name.setdefault(rule["name"], []).append(rule)
+    apps = []
+    for name, rules in by_name.items():
+        if any(rule.get("sha256") for rule in rules):
+            apps.append({"name": name, "action": "conditional"})
+            continue
+        rule = app_rule(rules, name, None)
+        group = app_group(rules, name, None)
+        if group == "education" and data["separate_study"]:
+            group = None  # Only verified versions qualify for separate study time.
+        apps.append({"name": name, "action": rule["action"], "group": group, "reason": rule.get("reason")})
+
+    sites = [{"name": rule["domain"], "action": rule["action"], "reason": rule.get("reason"),
+              "subdomains": rule["include_subdomains"]}
+             for rule in policy["domain_rules"] if rule["action"] in ("allow", "block")
+             and not school_or_safety(policy, tuple(suffixes(rule["domain"])))]
+    return {"web_groups": web, "access": {
+        "slot": slot, "open": slots[slot], "study_slots": study_slots, "groups": groups,
+        "paused": bool(data["pause_until"]), "preset": preset,
+        "default_block": (policy.get("f2") or {}).get("default_app_action") == "block",
+        "apps": apps, "sites": sites,
+    }}
+
+
+def child_changes(db, child_id, stamp):
+    """Only project safe labels. Do not send audit actors, targets, IPs or raw policies to the tray."""
+    from .resources import CHILD_AUDIT_ACTIONS
+
+    rows = db.execute(select(Audit.timestamp, Audit.action,
+                             Audit.new_redacted["version"].as_integer(),
+                             Audit.new_redacted["changed"]).where(
+        Audit.child_id == child_id, Audit.action.in_(CHILD_AUDIT_ACTIONS),
+        Audit.timestamp > stamp - 90 * 86400
+    ).order_by(Audit.timestamp.desc(), Audit.id.desc()).limit(50))
+    return [{"ts": ts, "action": action, "version": version, "changed": changed or []}
+            for ts, action, version, changed in rows]
+
+
 @router.get("/children/{child_id}/transparency", response_model=Transparency)
 def transparency(child_id: UUID, request: Request):
     if request.headers.get("authorization"):
         rate(request, "agent-transparency", authenticate(request), 20, 60)
-    from .reports import report
+    from .policy import current_revision
+    from .reports import group_balances, report
 
     with Session(engine(request)) as db:
         db.execute(text("BEGIN"))
@@ -300,29 +364,22 @@ def transparency(child_id: UUID, request: Request):
         ).order_by(PolicyVersion.version.desc()).limit(50)).all()
         timestamp = now(request)
         data = report(db, child, timestamp)
+        policy = current_revision(db, child.id).payload
+        summary = {key: data[key] for key in ("today", "today_apps", "today_categories", "recent_blocks",
+                                             "timezone", "policy_version", "separate_study",
+                                             "days", "weeks", "top_apps", "top_domains")}
+        summary["changes"] = child_changes(db, child.id, timestamp)
+        # Only child-facing fields, from the same transaction as the web report.
+        summary.update(nickname=child.nickname, schedule=policy["schedule"]["days"],
+                       limits=[policy["quota"]["weekday_sec"], policy["quota"]["weekend_sec"]],
+                       **child_access(policy, data, timestamp, group_balances(db, child.id, policy, data["today"])))
         return {"revisions": [tuple(row) for row in revisions],
                 "app_usage": [{"day": row["day"], "app_seconds": row["used_sec"]} for row in data["days"]],
-                "bonus_seconds_today": bonus_seconds(db, child, timestamp),
-                "report": {key: data[key] for key in ("today", "today_apps", "today_categories",
-                                                       "recent_blocks", "timezone", "policy_version")}}
+                "bonus_seconds_today": bonus_seconds(db, child, timestamp), "report": summary}
 
 
 def request_view(row):
     return {field: getattr(row, field) for field in ChildRequestView.model_fields}
-
-
-@router.post("/children/{child_id}/agent-requests", response_model=ChildRequestView, status_code=201)
-def submit_child_view(child_id: UUID, body: ChildRequestCreate, request: Request):
-    with Session(engine(request)) as db:
-        actor = browser(db, request, roles={"child-view"}, write=True)
-        scope = owned_child(db, actor, child_id).id
-    rate(request, "browser-child-request", scope, 10, 60)
-    with transaction(engine(request)) as db:
-        actor = browser(db, request, roles={"child-view"}, write=True)
-        child = owned_child(db, actor, child_id)
-        result = save_request(db, request, child.id, None, body, actor.user.id)
-    publish_live(request, child_id)
-    return result
 
 
 def save_request(db, request, child_id, device_id, body, actor_id):
@@ -349,15 +406,34 @@ def submit_request(body: ChildRequestCreate, request: Request):
     return result
 
 
-@router.get("/children/{child_id}/agent-requests", response_model=RequestHistory)
-def request_history(child_id: UUID, request: Request, limit: int = Query(50, ge=1, le=100)):
-    if request.headers.get("authorization"):
+class BrowserHistory(RequestHistory):
+    next_cursor: UUID | None
+    pending_count: int
+
+
+@router.get("/children/{child_id}/agent-requests", response_model=BrowserHistory | RequestHistory)
+def request_history(child_id: UUID, request: Request, limit: int = Query(50, ge=1, le=100),
+                    cursor: UUID | None = None):
+    device = request.headers.get("authorization")
+    if device:
         rate(request, "agent-request-history", authenticate(request), 20, 60)
     with Session(engine(request)) as db:
+        db.execute(text("BEGIN"))
         child = child_context(db, request, child_id)
-        rows = db.scalars(select(AgentChildRequest).where(AgentChildRequest.child_id == child.id)
-                          .order_by(AgentChildRequest.created_at.desc(), AgentChildRequest.id.desc()).limit(limit))
-        return {"items": [request_view(row) for row in rows]}
+        model = AgentChildRequest
+        query = select(model).where(model.child_id == child.id)
+        if cursor:
+            anchor = db.scalar(query.where(model.id == str(cursor)))
+            if anchor is None:
+                raise missing()
+            query = query.where(tuple_(model.created_at, model.id) < (anchor.created_at, anchor.id))
+        rows = db.scalars(query.order_by(model.created_at.desc(), model.id.desc()).limit(limit + 1)).all()
+        result = {"items": [request_view(row) for row in rows[:limit]]}
+        if not device:  # Installed agents validate the original, closed RequestHistory contract.
+            result["next_cursor"] = rows[limit - 1].id if len(rows) > limit else None
+            result["pending_count"] = db.scalar(select(func.count()).select_from(model).where(
+                model.child_id == child.id, model.status == "pending"))
+        return result
 
 
 @router.patch("/agent/requests/{request_id}", response_model=ChildRequestView)

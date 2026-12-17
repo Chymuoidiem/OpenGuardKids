@@ -210,3 +210,21 @@ Nhận định pháp lý trong DOCX được giữ dưới dạng mục tiêu LO
 
 - D78 — Bổ sung D77. Trình duyệt và Agent cũ có thể gửi cùng tên SNI. Khi tên đó có trong chứng chỉ LAN, launcher tiếp tục dùng CA riêng và giữ nguyên SPKI pin. Chỉ dùng `--agents-use-ip` sau khi xác nhận mọi Agent từng dùng tên này đã chuyển sang IP. Xác nhận có hiệu lực trong một lần khởi động. Tách `--prepare-only` cho gói Máy Con khỏi `--prepare-for-server` của launcher để tránh xin chứng chỉ công khai khi chỉ xuất gói.
 - D79 — Kiểm tra tên trong SAN, thời điểm bắt đầu và kết thúc hiệu lực cùng cặp khóa trước khi thay chứng chỉ SNI đang dùng. Không thay nếu tệp thay đổi trong lúc đọc. Thử lại khi có kết nối mới.
+
+## Bảng của trẻ trên Windows (2026-12-16)
+
+- D80 — Khay Windows và chế độ mô phỏng dùng chung giao diện Tkinter trong `agent/child_board.py`. Bảng lấy biệt danh, lịch, hạn mức và nhóm web từ báo cáo minh bạch giới hạn theo hồ sơ. Không cần đăng nhập trình duyệt của phụ huynh. Đồng hồ ưu tiên bộ đếm trên máy khi có số liệu hợp lệ. Vòng tím biểu diễn phần hạn mức chung đã dùng theo lần đồng bộ, cùng cách tính với web. Giờ học riêng xuất hiện trong tổng thời gian sử dụng và được ghi riêng.
+
+## Nội dung trẻ có thể sử dụng (2026-12-16)
+
+- D81 — NT4 yêu cầu nêu lý do và người đặt luật khi chặn. NT5 cho phép trẻ xem báo cáo và lịch sử thay đổi. Bảng Máy Con chủ động hiển thị thêm danh mục web như chế độ xem của trẻ. Quy tắc riêng của ứng dụng và tên miền nằm ở màn hình chi tiết. Không gửi mã băm ứng dụng hay định danh phụ huynh qua bảng này. Khi danh sách vượt giới hạn 128 KiB của kênh liên lạc với Tray, rút gọn phần hiển thị còn tối đa 5 ứng dụng và 5 tên miền, kèm thông báo. Các luật thực thi vẫn giữ nguyên.
+
+## Xem trước trên web (2026-12-16)
+
+- D82 — Phụ huynh xem trước hồ sơ trong cùng phiên. Mỗi yêu cầu xem trước chỉ được đọc dữ liệu dành cho trẻ thuộc đúng hồ sơ. Người cầm thiết bị có thể quay lại trang quản lý nên phụ huynh giữ thiết bị khi xem. Máy Con dùng ứng dụng Windows để xem và gửi yêu cầu. Ghép đôi và kết nối lại không tự mở trình duyệt. Giữ API cấp phiên child-view cũ để tương thích với các luồng đọc.
+
+## Đồng bộ giao diện ngày 17/12/2026
+
+- D83 — Trình duyệt phân trang yêu cầu theo cặp thời điểm và ID để xử lý được nhiều yêu cầu trong cùng giây. Giữ cấu trúc phản hồi của thiết bị. Luồng SSE của phụ huynh chỉ gửi số lượng nhiệm vụ theo trạng thái. Khi số lượng thay đổi, dashboard đọc danh sách theo hồ sơ đang chọn.
+- D84 — Dùng chung số liệu báo cáo cho trẻ và phụ huynh. Chỉ gửi loại thay đổi, thời điểm, phiên bản và nhóm quy tắc qua nhật ký của Tray. Khi bản tin vượt 128 KiB, rút gọn danh sách hiển thị và thông báo cho trẻ. Giữ nguyên lệnh, đồng hồ, dữ liệu nguồn và chính sách thực thi.
+- D85 — Bản xem trước và phiên child-view đọc hạn mức từ cùng phép tính với báo cáo trực tiếp. Không tạo dòng trong sổ hạn mức hoặc trả mã giữ chỗ cho hai chế độ này.

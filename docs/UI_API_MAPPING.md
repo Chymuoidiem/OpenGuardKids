@@ -5,7 +5,7 @@
 ## Quyền và giao thức
 
 - **P** là phiên parent và quyền sở hữu đối tượng. **C** là phiên child-view, chỉ trong scope của đúng hồ sơ. **D** là thiết bị đang hoạt động, xác thực Bearer và ràng buộc thiết bị/hồ sơ. Browser dùng cookie, gửi `Origin` trùng `OGK_ORIGIN` và `X-CSRF-Token` khi ghi. `admin` không có màn hình ở dashboard hiện tại và không mặc định có quyền đối với các hàng P/C.
-- Phiên parent 12 giờ. Chuyển child-view cấp scope 30 phút, thay phiên và CSRF, thu hồi phiên parent vừa dùng. Thoát child-view gọi logout, sau đó đăng nhập lại nếu muốn quản lý. Phiên tài khoản ở cookie Secure, HttpOnly, SameSite=Lax. Giữ CSRF ở luồng hiện có và bí mật xác thực ngoài URL/log/storage của UI. [Auth](../server/app/auth.py) · [HTTP và quyền](../server/app/http.py)
+- Phiên parent 12 giờ. Dashboard gửi GET kèm `X-Child-Preview` chứa ID hồ sơ đang chọn để xem trước với phạm vi đọc C. Quay lại trang quản lý giữ nguyên phiên P và CSRF. API cũ `POST /auth/child-session` vẫn cấp phiên C riêng trong 30 phút. Phiên tài khoản ở cookie Secure, HttpOnly, SameSite=Lax. Giữ CSRF ở luồng hiện có và bí mật xác thực ngoài URL/log/storage của UI. [Auth](../server/app/auth.py) · [HTTP và quyền](../server/app/http.py)
 - Lỗi JSON có `code`, `message_vi`, `request_id`, `field_errors`. UI phân biệt 401 (xác thực lại), 403 (quyền/CSRF/Origin), 404 (đối tượng không khả dụng), 409 (xung đột), 412/428 (phiên bản), 422 (trường/ngày không hợp lệ), 429/503 (chờ theo `Retry-After` nếu có). Điều hướng đổi hồ sơ hủy hoặc bỏ qua kết quả cũ. [Xử lý lỗi](../server/app/http.py) · [Định tuyến](../server/app/main.py)
 
 ## Đăng nhập, tổng quan và hồ sơ
@@ -17,7 +17,7 @@
 | Đăng nhập | `/auth/login` | POST | Bootstrap/phiên + CSRF, thông tin đăng nhập | Session cookie mới, `user_id`, `role`, `child_scope_id`, `expires_at`, `csrf_token`. Đầu vào hỗ trợ OTP hoặc mã khôi phục khi bật TOTP | Đang dùng |
 | Khởi tạo role | `/auth/me` | GET | Phiên hợp lệ | `user_id`, `role`, `child_scope_id`, `expires_at` | Đang dùng |
 | Đăng xuất | `/auth/logout` | POST | Phiên hợp lệ + CSRF | 204, xóa cookie, thu hồi phiên | Đang dùng cho P/C |
-| Chuyển sang màn hình trẻ | `/auth/child-session` | POST | P, đúng child ID | 201, session và CSRF của child-view | Đang dùng |
+| Xem trước giao diện của con | Các API đọc của hồ sơ bên dưới | GET | P kèm `X-Child-Preview` | Dữ liệu được phép hiển thị cho trẻ | Chỉ đọc, giữ phiên phụ huynh |
 | Tổng quan và bộ chọn hồ sơ | `/children?limit=&cursor=` | GET | P/C | `items` gồm `id,nickname,age_band,timezone,lifecycle`, `next_cursor`; C chỉ thấy scope | Đang dùng cho P, đã đọc hết các trang |
 | Tạo hồ sơ | `/children` | POST | P | 201, hồ sơ. API hỗ trợ `Idempotency-Key` và tạo policy mặc định | Đang dùng với biệt danh, bổ sung trình bày nhóm tuổi |
 | Chi tiết hồ sơ và lời chào trẻ | `/children/{child_id}` | GET | P/C | Hồ sơ cùng các trường ở dòng danh sách | Đang dùng cho C, tích hợp UI cho P khi cần |
@@ -33,7 +33,7 @@ Nguồn [Xác thực](../server/app/auth.py) · [Hồ sơ và policy](../server/
 |---|---|---|---|---|---|
 | Quota, lịch 7×48, app, web, quy tắc trẻ | `/policy/{child_id}` | GET | P/C. D có contract riêng | Browser nhận `{digest,payload}` và `ETag`. Payload gồm `version,timezone,quota,schedule,group_budgets,application_rules,domain_rules,safesearch,warnings,f2,default_unknown_domain_action,permanent_exceptions,freshness`. D tải bản hiện hành có MAC theo thiết bị. Hỗ trợ 304 khi gửi ETag trùng | Đang dùng, C đọc để hiện quy tắc và các khung giờ |
 | Lưu quota, lịch, app và web | `/policy/{child_id}` | PUT | P | `policy_id,version,digest,created_at,effective_at` và ETag mới. Thân là `PolicyDraft`, bắt buộc `If-Match`, giữ `Idempotency-Key` khi retry cùng payload | Đang dùng. Giữ một đường lưu draft hợp lệ cho các khu vực |
-| Số dư chung, ngân sách nhóm và cấp offline | `/quota/{child_id}?day=YYYY-MM-DD` | GET | P/C/D | `day,pause_until,pools,reservations`. Mỗi pool có `base,reward,consumed,reserved,available`; reservation có `id,device_id,mode,expired_unsettled`. Ngày chọn trong hôm nay −7 đến +2 | P đang dùng. Web trẻ tiếp tục dùng `reports.today` để hiển thị quota, tránh chi tiết reservation |
+| Số dư chung, ngân sách nhóm và cấp offline | `/quota/{child_id}?day=YYYY-MM-DD` | GET | P/C/D | `day,pause_until,pools`. P và D nhận thêm `reservations`. Mỗi pool có `base,reward,consumed,reserved,available`; reservation có `id,device_id,mode,expired_unsettled`. Ngày chọn trong hôm nay −7 đến +2 | P đang dùng. Web trẻ tiếp tục dùng `reports.today` để hiển thị quota, tránh chi tiết reservation |
 | Cấp ngân sách offline | `/quota/offline-grants` | POST | P sở hữu thiết bị active | Envelope ký `{payload,mac}`. Hiển thị số giây cấp thực tế từ `payload.seconds`, có thể thấp hơn mức yêu cầu | Đang dùng. Giữ `operation_id`, ngày, thiết bị, nhóm và đơn vị giây |
 | Lịch sử phiên bản | `/policy/{child_id}/history?cursor=&limit=` | GET | P/C | `items,next_cursor`, mỗi item có `policy_id,version,digest,created_at,effective_at` | API sẵn có cho drill-down. UI lịch sử hiện lấy `/audit` |
 
@@ -46,12 +46,11 @@ UI-4 dùng `domain_rules` cho allowlist/blocklist và `default_unknown_domain_ac
 | Màn hình | Endpoint | HTTP | Quyền | Dữ liệu phản hồi | Sử dụng |
 |---|---|---|---|---|---|
 | Báo cáo phụ huynh và trẻ | `/reports/{child_id}?week=YYYY-MM-DD` | GET | P/C | `timezone,week,today,days[7],weeks[4],top_apps,top_domains,today_apps,today_categories,recent_blocks,pause_until,policy_version`. Bản P thêm `devices`. Ngày trong tuần được chuẩn hóa về thứ Hai | Đang dùng qua `loadReport()/renderReport()` |
-| Cập nhật trực tiếp (live/SSE) | `/reports/{child_id}/live`, `/reports/{child_id}/stream` | GET | P/C (SSE đang dùng cho P) | `today,allowed_categories_today,pause_until,policy_version,day_reset_at,separate_study`. Bản P thêm `pools,reservations,devices,pending_requests` | P mở `EventSource` cập nhật 1 giây theo thay đổi thực tế từ server, giữ định dạng `HH:MM` |
+| Cập nhật trực tiếp (live/SSE) | `/reports/{child_id}/live`, `/reports/{child_id}/stream` | GET | P/C (SSE đang dùng cho P) | `today,allowed_categories_today,pause_until,policy_version,day_reset_at,separate_study`. Bản P thêm `pools,reservations,devices,pending_requests,task_counts` | P mở `EventSource` cập nhật 1 giây theo thay đổi thực tế từ server, giữ định dạng `HH:MM` |
 | Tải CSV | `/reports/{child_id}/weekly.csv?week=YYYY-MM-DD` | GET | P | `text/csv` UTF-8 BOM, attachment, dữ liệu ngày/app/domain từ cùng mô hình báo cáo, xử lý ô công thức | Dùng `week` chuẩn hóa từ phản hồi báo cáo đã hiển thị |
-| Inbox và lịch sử yêu cầu | `/children/{child_id}/agent-requests?limit=` | GET | P/C/D | `{items}`, mỗi item `id,kind,domain,status,feedback,created_at`, mặc định 50 và tối đa 100, không có cursor | Đang dùng. Badge đếm pending trong tập trả về, không coi là tổng tuyệt đối nếu danh sách chạm giới hạn |
-| Xin thêm giờ, báo chặn nhầm từ web | `/children/{child_id}/agent-requests` | POST | C | 201, yêu cầu với loại `more_time` hoặc `blocked_by_mistake`, trạng thái pending, miền chuẩn hóa khi cần | Đang dùng. Giữ UUID và cùng body khi retry |
+| Inbox và lịch sử yêu cầu | `/children/{child_id}/agent-requests?limit=&cursor=` | GET | P/C/D | Mỗi trang có `items`, mặc định 50 và tối đa 100. P/C nhận thêm `pending_count` và `next_cursor` | P hiển thị tổng số đang chờ và nút xem trang cũ hơn. C và Tray hiển thị trang gần nhất |
 | Trả lời yêu cầu | `/agent/requests/{request_id}` | PATCH | P | Yêu cầu mới nhất. `approved,reviewed,rejected`, `feedback` 1–240 ký tự. Duyệt `more_time` cộng 900 s một lần. Kiểu báo chặn nhầm vẫn cần sửa rule ở khu vực lọc nếu muốn thay policy | UI cập nhật từ phản hồi thành công. Lặp cùng trạng thái và phản hồi trả bản ghi đã có, quyết định khác trả 409 |
-| Nhiệm vụ | `/children/{child_id}/tasks` | GET | P/C/D | `items` tối đa 100; `id,title,description,reward_sec,deadline,state,approved_day` | P và Tray đang dùng |
+| Nhiệm vụ | `/children/{child_id}/tasks` | GET | P/C/D | `items` tối đa 100; `id,title,description,reward_sec,deadline,state,approved_day` | Dashboard tự tải lại khi số nhiệm vụ theo trạng thái thay đổi. Tray cập nhật qua Agent |
 | Giao nhiệm vụ | `/children/{child_id}/tasks` | POST | P | Task vừa tạo theo các trường trên; hạn UTC epoch, UUID thao tác | Đang dùng |
 | Duyệt/từ chối nhiệm vụ | `/tasks/{task_id}/decision` | POST | P | Task với trạng thái mới, `approved_day` nếu thưởng. Duyệt submitted hợp lệ ghi thưởng đúng một lần | Đang dùng |
 | Lịch sử thay đổi | `/audit?child_id=&cursor=&limit=` | GET | P/C | `items,next_cursor`. Hàng gồm `id,actor,action,target,timestamp,old,new`. P có thể nhận `source_ip`. C có danh sách action giới hạn và dữ liệu audit được redacted | Đang dùng trang đầu. Tích hợp phân trang UI khi cần và giữ diễn giải luật phù hợp cho trẻ |
@@ -95,11 +94,11 @@ Nguồn [Auth](../server/app/auth.py) · [Privacy](../server/app/privacy.py) · 
 
 ## Tray của trẻ
 
-Tray gọi IPC xác thực tới Windows Service. Web child-view dùng phiên C riêng. Cửa sổ Tray chính lấy state, policy version, hạn mức, quota còn lại ước tính, notice, block và phản hồi từ payload trạng thái IPC. Giữ thời điểm cập nhật, trường hợp mất kết nối và không có số liệu. [Tray](../agent/tray.py) · [Runtime/Service](../agent/runtime.py) · [IPC](../agent/ipc.py)
+Tray gọi IPC xác thực tới Windows Service. Bản xem trước trên web chỉ hiển thị lịch sử và phản hồi cho các yêu cầu gửi từ Máy Con. Cửa sổ Tray chính lấy state, policy version, hạn mức, quota còn lại ước tính, notice, block và phản hồi từ payload trạng thái IPC. Giữ thời điểm cập nhật, trường hợp mất kết nối và không có số liệu. [Tray](../agent/tray.py) · [Runtime/Service](../agent/runtime.py) · [IPC](../agent/ipc.py)
 
 | Màn hình | Endpoint mà Agent sử dụng | HTTP | Quyền | Dữ liệu phản hồi | Sử dụng |
 |---|---|---|---|---|---|
-| Thông báo và báo cáo của em | `/children/{child_id}/transparency` | GET | D trong luồng Tray, API cũng hỗ trợ P/C | `revisions,app_usage,bonus_seconds_today,report` (hôm nay, app, nhóm web, lượt chặn gần đây, múi giờ) | Service đang dùng, Tray đọc dữ liệu qua IPC |
+| Thông báo và báo cáo của em | `/children/{child_id}/transparency` | GET | D trong luồng Tray, API cũng hỗ trợ P/C | `revisions,app_usage,bonus_seconds_today,report` (ngày, tuần, ứng dụng, truy vấn DNS, nhóm web, lượt chặn, quy tắc, lịch sử thay đổi rút gọn) | Service đang dùng, Tray đọc dữ liệu qua IPC |
 | Gửi yêu cầu từ Tray | `/agent/requests` | POST | D | 201, cùng schema yêu cầu (thêm giờ/báo chặn nhầm) | Qua IPC `submit` |
 | Lịch sử yêu cầu | `/children/{child_id}/agent-requests` | GET | D trong luồng Tray, API cũng hỗ trợ P/C | `items` với trạng thái/phản hồi | Service đang dùng |
 | Nhiệm vụ và báo hoàn thành | `/children/{child_id}/tasks`, `/tasks/{task_id}/submit` | GET, POST theo thứ tự | D đúng hồ sơ (GET cũng hỗ trợ P/C) | Danh sách task, hoặc task đã cập nhật `submitted` | Service đang dùng qua IPC. Giữ thao tác ghi tại Tray |

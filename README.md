@@ -54,9 +54,13 @@ Tailscale tạo mạng riêng để Máy Con và điện thoại tìm được M
 3. Giữ **Bật lọc website** ở trạng thái tắt cho lần thử đầu. Bấm **Cài đặt lên máy trẻ**, xác nhận quyền Administrator và kiểm tra lại tài khoản nếu cửa sổ mở lại. Chờ cài xong.
 4. Đăng nhập trực tiếp vào Windows bằng tài khoản của trẻ. Đợi biểu tượng khiên **OpenGuard Kids** xuất hiện cạnh đồng hồ hoặc trong menu **^**. Lần đầu có thể mất tới một phút. Không dùng Remote Desktop cho bước này.
 5. Trên dashboard Máy Mẹ, chọn đúng hồ sơ → **Thiết bị → Ghép đôi thiết bị**. Đọc và đánh dấu đồng ý, bấm **Tạo mã ghép đôi**. Trên Máy Con, mở biểu tượng khiên → **Ghép đôi với phụ huynh**, nhập mã **8 ký tự trong 10 phút**.
-6. Trên Máy Mẹ, chọn **Cập nhật thiết bị**. Khi máy hiện trực tuyến, thử **Xin thêm giờ** trên Máy Con. Vào **Yêu cầu của trẻ → Duyệt** trên Máy Mẹ, xác nhận và kiểm tra phản hồi trên Máy Con. Duyệt yêu cầu này cộng **15 phút** vào hạn mức chung hôm nay.
+6. Trên Máy Mẹ, chọn **Cập nhật thiết bị**. Khi máy hiện trực tuyến, thử **Xin thêm giờ** trên Máy Con. Vào **Yêu cầu của trẻ → Duyệt** trên Máy Mẹ, xác nhận rồi mở **Yêu cầu và phản hồi** trên Máy Con để đọc lời nhắn. Duyệt yêu cầu này cộng **15 phút** vào hạn mức chung hôm nay.
+
+Sau khi ghép đôi hoặc kết nối lại, Máy Con không tự mở trình duyệt. Bấm biểu tượng khiên trên khay Windows để xem bảng của trẻ. Đồng hồ hiển thị thời gian còn lại. Vòng tím cho biết phần hạn mức chung đã dùng khi đồng bộ. Hai thẻ xanh và vàng cho biết nhóm website nào được phép và nhóm nào đang bị hạn chế. Chọn **Xem giờ, lý do và ứng dụng** để xem giờ mở lại, hạn mức nhóm và quy tắc riêng cho từng ứng dụng hoặc tên miền. Chọn **Quy tắc dùng máy** để xem lịch tuần, **Báo cáo của em** để xem thời gian sử dụng hoặc **Nhiệm vụ của em** để báo hoàn thành.
 
 ## 5. Đặt quy tắc và sử dụng hằng ngày
+
+**Xem trước trên web.** Chọn hồ sơ con, mở menu **Phụ huynh → Xem trước giao diện của con** để xem quy tắc, báo cáo, nhật ký thay đổi và phản hồi. Bấm **Quay lại trang phụ huynh** để tiếp tục quản lý đúng hồ sơ. Phiên phụ huynh vẫn đăng nhập, vì vậy hãy giữ thiết bị bên mình. Con gửi yêu cầu từ ứng dụng trên Máy Con.
 
 | Bạn muốn | Thao tác trên dashboard của đúng hồ sơ |
 |---|---|

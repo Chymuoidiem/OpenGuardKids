@@ -1,5 +1,31 @@
 # Ma trận yêu cầu OpenGuard Kids
 
+## Kiểm tra liên kết giao diện ngày 17/12/2026
+
+| Phạm vi | Đã kiểm chứng | Còn cần kiểm tra |
+|---|---|---|
+| NT03, F107, F302 | Chrome, Tk và FastAPI qua HTTPS cục bộ. Tìm yêu cầu cũ sau trang 50 mục, phản hồi chặn nhầm, nhận nhiệm vụ đã nộp, duyệt 15 phút xin thêm và 15 phút thưởng. Hạn mức 35 phút thành 65 phút. | Mất kết nối dài và nhận phản hồi trên máy đã cài dịch vụ. |
+| NT04, NT05, F303, F404 | Luật ứng dụng và miền từ web hiện đúng lý do trên Tk. So sánh báo cáo tuần và các trường nhật ký qua `test_child_board.py`. Kiểm tra gói IPC dài. | Đối chiếu trên máy thứ hai, dùng bộ lọc thật trong VM. |
+| F507, ARC04 | Phạm vi đọc của bản xem trước, tách hồ sơ và xóa nội dung cũ khi hủy ghép. Chrome kiểm tra bản xem trước ở 320, 390, 1440 px và trang phụ huynh ở 390, 1440 px. | Thiết bị di động thật và Windows với DPI cao. |
+
+## Xem trước cho phụ huynh ngày 16/12/2026
+
+| Phạm vi | Bằng chứng tự động | Còn cần kiểm tra trực tiếp |
+|---|---|---|
+| NT03, NT05, F404, F507, ARC04, DEL03 | `test_dashboard_ui6.py` kiểm tra quyền đọc, lọc hồ sơ, ẩn dữ liệu và giữ phiên phụ huynh. `test_task5.py` kiểm tra yêu cầu từ thiết bị. `test_child_board.py` kiểm tra ghép đôi và kết nối lại không gọi trình duyệt. Chrome đã thử ở màn hình máy tính và chiều rộng 390 px. | Kiểm tra trên điện thoại và Máy Con đã cài gói mới. |
+
+## Bảng của trẻ trên Windows ngày 16/12/2026
+
+| Phạm vi | Bằng chứng tự động | Còn cần kiểm tra trực tiếp |
+|---|---|---|
+| NT01, NT05, F1, F3 | `tests/test_child_board.py` đối chiếu lịch, hạn mức, nhóm web với dashboard, kiểm tra quyền thiết bị, phản hồi và 15 phút thưởng. Bố cục thử ở 420, 780 và 1040 px. | Ghép đôi bằng Tray trên VM, so sánh với máy phụ huynh, thử DPI lớn và mất mạng. |
+
+## Minh bạch nội dung trên Máy Con ngày 16/12/2026
+
+| Phạm vi | Bằng chứng tự động | Còn cần kiểm tra trực tiếp |
+|---|---|---|
+| NT04, NT05, F2, F3 | `tests/test_child_board.py` và `tests/test_profile_presets.py` kiểm tra danh mục, giờ mở lại, lý do chặn, giới hạn ứng dụng, quyền theo hồ sơ và hiển thị dữ liệu cũ. | Đổi quy tắc từ máy phụ huynh, so sánh nội dung trên Tray với web và thông báo khi chặn thật trong VM. |
+
 ## Bổ sung ngày 16/12/2026 cho PR #17
 
 | Phạm vi | Bằng chứng tự động | Còn cần kiểm tra trực tiếp |

@@ -116,6 +116,11 @@ def require_csrf(request, session=None):
 class Browser:
     user: User
     session: AuthSession
+    preview_id: str | None = None
+
+    @property
+    def is_parent(self):
+        return self.session.role == "parent" and self.preview_id is None
 
 
 def browser(db, request, *, roles=None, write=False, required=True):
@@ -134,11 +139,18 @@ def browser(db, request, *, roles=None, write=False, required=True):
         user.role == "parent" and session.role == "child-view" and session.child_scope_id
     ):
         raise unauthorized()
+    # A preview narrows this request only. Never rotate the parent cookie or
+    # change the stored session, including in other tabs.
+    preview_id = request.headers.get("X-Child-Preview")
+    if preview_id is not None:
+        if (session.role != "parent" or not preview_id or request.method != "GET" or write
+                or roles and "child-view" not in roles):
+            raise forbidden()
     if roles and session.role not in roles:
         raise forbidden()
     if write:
         require_csrf(request, session)
-    return Browser(user, session)
+    return Browser(user, session, preview_id)
 
 
 def set_cookie(response, name, value, seconds, *, http_only):
@@ -178,7 +190,10 @@ def active_device(db, request):
 def child_query(actor):
     query = select(Child).where(Child.lifecycle == "active")
     if actor.session.role == "parent":
-        return query.where(Child.parent_id == actor.user.id)
+        query = query.where(Child.parent_id == actor.user.id)
+        if actor.preview_id is not None:
+            query = query.where(Child.id == actor.preview_id)
+        return query
     if actor.session.role == "child-view":
         return query.where(Child.id == actor.session.child_scope_id)
     raise forbidden()

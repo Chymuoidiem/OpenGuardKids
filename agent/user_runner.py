@@ -469,12 +469,7 @@ class EmbeddedChildRunner:
         last_snapshot_sig = None
         while not self.stop_event.is_set():
             if self._was_enrolled and not self.agent.credentials:
-                (self.runtime_dir / PROFILE_META_FILE).unlink(missing_ok=True)
-                self._was_enrolled = False
-                self._simulated_locked = False
-                self._lock_reason = None
-                self._lock_quota_sig = None
-                self._lock_notice = ""
+                self._clear_child_view()
                 self._emit_update()
                 break
             reply = self.bridge.receive(self.session_id, self._build_pulse())
@@ -530,7 +525,7 @@ class EmbeddedChildRunner:
                 sig = (
                     bool(self.agent.credentials),
                     bool(self.agent.anchor is not None),
-                    bool(reply.get("transparency")),
+                    reply.get("transparency"),  # A web window can open without a quota change.
                     reply.get("enrolled"),
                     reply.get("state"),
                     reply.get("version"),
@@ -540,11 +535,6 @@ class EmbeddedChildRunner:
                     remaining_sec,
                     used_sec,
                     local_today,
-                    today_report.get("quota_sec"),
-                    today_report.get("reward_sec"),
-                    today_report.get("remaining_sec"),
-                    today_report.get("study_used_sec"),
-                    (reply.get("transparency") or {}).get("bonus_seconds_today"),
                     f1_state.get("pause_until", 0),
                     bool((f1_state.get("pause_until") or 0) > now_ts),
                     reply.get("override_until") or 0,
@@ -743,7 +733,14 @@ class EmbeddedChildRunner:
         """Stop the runner and clear local pairing state so the user can pair again."""
         self.stop()
         self.agent._revoke_local()
+        self._clear_child_view()
+        self._emit_update()
+
+    def _clear_child_view(self) -> None:
         (self.runtime_dir / PROFILE_META_FILE).unlink(missing_ok=True)
+        self._was_enrolled = False
+        self._last_results_seen.clear()
+        self._last_action_id = None
         self.child_name = ""
         self._simulated_locked = False
         self._lock_reason = None
@@ -752,7 +749,6 @@ class EmbeddedChildRunner:
         self._lock_notice = ""
         self._last_view = {}
         self._last_job_feedback = ""
-        self._emit_update()
 
     def status_snapshot(self) -> dict:
         creds = self.agent.credentials or {}

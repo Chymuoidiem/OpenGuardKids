@@ -97,7 +97,8 @@ def test_ui4_review_and_task_history_preserve_scope_and_single_reward(client, ap
         {"kind": "more_time", "operation_id": str(uuid4())},
         {"kind": "blocked_by_mistake", "domain": "sample.test", "operation_id": str(uuid4())},
     ]
-    first, second = [expect(mutation(client, "POST", request_list, body), 201) for body in subjects]
+    first, second = [expect(client.post(API + "/agent/requests", headers=bearer(device), json=body), 201)
+                     for body in subjects]
     request_approve = f"/agent/requests/{first['id']}"
     request_reject = f"/agent/requests/{second['id']}"
     approve = {"status": "approved", "feedback": "Đồng ý thêm giờ."}
@@ -126,3 +127,43 @@ def test_ui4_review_and_task_history_preserve_scope_and_single_reward(client, ap
     tasks = expect(client.get(API + base + "/tasks"), 200)["items"]
     assert {row["state"] for row in tasks} == {"approved", "rejected", "expired"}
     assert expect(client.get(f"{API}/reports/{child_id}"), 200)["today"]["reward_sec"] == 1500
+
+
+def test_request_pages_include_older_pending_and_preserve_device_contract(client, app, clock):
+    from server.app.agent_models import AgentChildRequest
+    from server.app.db import transaction
+
+    parent(client)
+    scope = child(client)["id"]
+    other = child(client, "Bé Lan")["id"]
+    headers = bearer(enroll(client, scope))
+    endpoint = f"{API}/children/{scope}/agent-requests"
+    ids = sorted(str(uuid4()) for _ in range(52))
+    with transaction(app.state.engine) as db:
+        for i, request_id in enumerate(ids):
+            db.add(AgentChildRequest(id=request_id, child_id=scope, kind="more_time",
+                                     created_at=clock(), status="pending" if i == 0 else "approved"))
+    first = expect(client.get(endpoint), 200)
+    assert first["pending_count"] == 1 and first["next_cursor"] == ids[2]
+    assert [x["id"] for x in first["items"]] == ids[:1:-1]
+    second = expect(client.get(endpoint, params={"cursor": first["next_cursor"]}), 200)
+    assert second["next_cursor"] is None and second["items"][-1]["status"] == "pending"
+    assert [x["id"] for x in second["items"]] == ids[1::-1]
+    expect(client.get(endpoint.replace(scope, other), params={"cursor": first["next_cursor"]}), 404)
+    assert expect(client.get(endpoint, headers=headers), 200) == {"items": first["items"]}
+
+
+def test_parent_live_tasks_follow_submission_and_expiration(client, clock):
+    parent(client)
+    scope = child(client)["id"]
+    headers = bearer(enroll(client, scope))
+    path = f"{API}/reports/{scope}/live"
+    assert expect(client.get(path), 200)["task_counts"] == {}
+    task = expect(mutation(client, "POST", f"/children/{scope}/tasks", {
+        "operation_id": str(uuid4()), "title": "Đọc sách", "reward_sec": 60, "deadline": clock()+10}), 200)
+    assert expect(client.get(path), 200)["task_counts"] == {"open": 1}
+    expect(client.post(f"{API}/tasks/{task['id']}/submit", headers=headers), 200)
+    assert expect(client.get(path), 200)["task_counts"] == {"submitted": 1}
+    assert "task_counts" not in expect(client.get(path, headers={"X-Child-Preview": scope}), 200)
+    clock.advance(10)
+    assert expect(client.get(path), 200)["task_counts"] == {}

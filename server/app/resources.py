@@ -189,9 +189,11 @@ def replace_policy(child_id: UUID, body: PolicyDraft | PresetChange, request: Re
         except ValueError:
             raise ApiError(422, "policy_invalid", "Policy chứa quy tắc trùng hoặc giá trị không hợp lệ.") from None
         child.timezone = body.timezone
+        before, after = filter_audit(current.payload), filter_audit(revision.payload)
+        changed = sorted(key for key in before.keys() | after.keys() if before.get(key) != after.get(key))
         audit(db, request, actor.user.id, "policy.updated", revision.id, child_id=child.id,
-              old=summarize(current) | {"filters": filter_audit(current.payload)},
-              new=summarize(revision) | {"filters": filter_audit(revision.payload)})
+              old=summarize(current) | {"filters": before},
+              new=summarize(revision) | {"filters": after, "changed": changed})
         save_receipt(db, replay, revision.id)
         response.headers["ETag"] = tag(revision)
         result = summarize(revision)
@@ -235,7 +237,7 @@ def audit_history(child_id: UUID, request: Request, cursor: UUID | None = None,
         actor = browser(db, request, roles={"parent", "child-view"})
         child = owned_child(db, actor, child_id)
         query = select(Audit).where(Audit.child_id == child.id)
-        if actor.session.role == "child-view":
+        if not actor.is_parent:
             query = query.where(Audit.action.in_(CHILD_AUDIT_ACTIONS))
 
         if cursor:
@@ -248,7 +250,7 @@ def audit_history(child_id: UUID, request: Request, cursor: UUID | None = None,
         for row in rows[:limit]:
             item = {"id": row.id, "actor": row.actor, "action": row.action, "target": row.target,
                     "timestamp": utc_text(row.timestamp), "old": row.old_redacted, "new": row.new_redacted}
-            if actor.session.role == "parent" and row.source_ip_cipher:
+            if actor.is_parent and row.source_ip_cipher:
                 item["source_ip"] = decrypt(
                     settings(request).master_key, f"audit/{row.id}/ip", row.source_ip_cipher,
                 ).decode()

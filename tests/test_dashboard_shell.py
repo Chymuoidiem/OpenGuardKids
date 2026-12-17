@@ -112,11 +112,14 @@ def test_child_dashboard_entry_points_and_category_sections(client):
     ids = markup.ids
     assert {"childRing", "childDate", "childStats", "childApps", "childNoticePanel", "childReportSlot"} <= ids.keys()
     assert ids["childPrivacyLink"][1]["href"] == "#childPrivacy"
-    assert ids["falseBlock"][0] == "form"
+    assert {"moreTime", "falseBlock", "reportedDomain", "sendFalseBlock", "childRequestsPanel"}.isdisjoint(ids)
+    assert ids["exitPreview"][0] == "button"
+    assert ids["previewStatus"][1]["role"] == "status"
+    script = client.get("/dashboard.js").text
+    assert "sendChildRequest" not in script and "/auth/child-session" not in script
     assert ids["childQuickActions"][1]["role"] == "group"
     assert ids["childQuickActions"][1]["aria-label"] == "Thao tác nhanh"
-    assert ids["moreTime"][0] == "button"
-    for action, destination in (("childReportMistake", "childRequestsPanel"), ("childReportShortcut", "reports"),
+    for action, destination in (("childRulesShortcut", "childRulesPanel"), ("childAuditShortcut", "childAuditPanel"), ("childReportShortcut", "reports"),
                                 ("childInboxShortcut", "childResponses")):
         tag, attrs = ids[action]
         assert tag == "a"
@@ -124,12 +127,11 @@ def test_child_dashboard_entry_points_and_category_sections(client):
         assert destination in ids
     assert ids["childResponses"][0] == "section"
     assert ids["childResponses"][1]["aria-labelledby"] == "childResponsesTitle"
-    assert ids["childRequestsPanel"][1]["aria-labelledby"] == "childRequestsTitle"
     assert ids["childHistory"][1]["role"] == "list"
     assert ids["childRuleQuota"][0] == "dl"
     assert ids["themeToggle"][0] == "button"
     assert ids["themeToggle"][1]["aria-pressed"] == "false"
-    for field in ("childRequestResult", "falseBlockResult", "childAuditStatus", "childHistoryStatus"):
+    for field in ("childAuditStatus", "childHistoryStatus"):
         assert ids[field][1]["role"] == "status"
 
     for prefix in ("overview", "child"):

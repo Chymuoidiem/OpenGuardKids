@@ -581,3 +581,34 @@ Kiểm thử: 12 ca mới trong `tests/test_tailscale_https.py`. Có bắt tay T
 - `server/app/certificates.py`, `server/app/serve.py` kiểm tra SAN và thời hạn ở lần nạp đầu tiên và khi đổi tệp. Giữ cặp cũ nếu cặp mới không hợp lệ.
 - Thêm 5 ca hồi quy trong `tests/test_tailscale_https.py`. Tổng cộng 316 ca đạt trên Windows với Python 3.14.3 qua ba lượt pytest. Nhóm F1 có 34 ca, nhóm còn lại có 280 ca, hai ca Windows được chạy riêng để truy cập named pipe tạm và đọc trạng thái phiên. Cả 5 ca tái hiện độc lập từ lần review cũng đạt. Dùng chứng chỉ thử nghiệm và mô phỏng CLI Tailscale.
 - Còn cần kiểm tra trên máy thử nghiệm việc chuyển Agent sang IP, cấp và gia hạn bằng Tailscale thật, đồng thời mở dashboard trên điện thoại. Xem [kế hoạch](IMPLEMENTATION_PLAN.md) và [ma trận yêu cầu](REQUIREMENTS_MATRIX.md).
+
+## Bảng của trẻ trên Windows (2026-12-16)
+
+- `agent/child_board.py`, `agent/tray.py`, `start_openguardkids.py` dùng chung bảng có lời chào, đồng hồ, các thẻ thời gian, nút thao tác, báo cáo, phản hồi, nhiệm vụ, quy tắc và thông tin riêng tư. Giữ ghép đôi và hướng dẫn tiện ích ở Tray. Giữ mở khóa phụ huynh ở bản mô phỏng.
+- `server/app/agent_control.py` bổ sung các trường hiển thị cho hồ sơ được cấp quyền. Cập nhật hướng dẫn trong README và các tài liệu theo dõi P07/P11, D80, NT05.
+- Bốn ca mới trong `tests/test_child_board.py` kiểm tra lịch, thời gian, phạm vi hồ sơ, duyệt thêm 15 phút, điều hướng, gửi nhiệm vụ và tự đổi cột. Đã phát hiện và sửa lỗi đồng hồ mô phỏng lấy số liệu cũ.
+- Pytest trên Windows đạt 85 ca trong các nhóm child_board, dashboard_ui6, windows_agent, child_installer, sync_fixes, extension_block, task5, study_time. Hai ca khác về phiên Windows và bắt tay WebSocket localhost gặp lỗi trong môi trường hạn chế, đều đạt khi chạy riêng bên ngoài. Tổng 87 ca đạt. Đã khởi tạo thử cửa sổ Tray không chạy IPC và cả hai chế độ launcher.
+- Chưa cài vào Windows Service hoặc nghiệm thu hai máy thật. Tiếp theo kiểm tra trên VM với gói xuất mới, hồ sơ thử và xác nhận của phụ huynh.
+
+## Quy tắc web và ứng dụng trên Máy Con (2026-12-16)
+
+- Đối chiếu NT3–NT5 và F2–F3 trong đề Word với chế độ xem của trẻ trên web. Cập nhật `agent/child_board.py`, `agent/user_runner.py`, `server/app/agent_control.py`, `server/app/reports.py`, `agent/ipc.py` và README. Xem D81 về giới hạn danh sách.
+- Bổ sung 3 ca trong `tests/test_child_board.py` về thời điểm mở lại, số dư nhóm, ẩn thông tin kỹ thuật, đồng bộ khi đổi phiên bản, trạng thái mất mạng, bố cục và kích thước bản tin. Đã mở bản xem thử dùng dữ liệu mẫu. Đã đo bố cục ở 420, 780, 800 và 1040 px.
+- Hồi quy Windows đạt tổng cộng 100 ca. 96 ca đạt trong lượt chạy nhóm child_board, profile_presets, study_time, dashboard_ui6, windows_agent, child_installer, live_sse, task6 và sync_fixes. Ca ghép đôi WSS hết thời gian chờ và đạt khi chạy lại riêng. Ba ca khác về named pipe, phiên Windows và WebSocket localhost đạt khi chạy riêng ngoài vùng hạn chế.
+- Chưa thử trên hai máy thật. Bước tiếp theo theo kế hoạch P07 và P11 là kiểm tra chuyển khung giờ và thay đổi chính sách trên VM.
+
+## Xem trước trên dashboard và ghép đôi Máy Con (2026-12-16)
+
+- D82. Cập nhật `dashboard/index.html`, `dashboard/dashboard.js`, `server/app/http.py`, `reports.py`, `resources.py` và `agent_control.py` để giới hạn bản xem trước theo hồ sơ, giữ phiên phụ huynh và chỉ nhận yêu cầu từ thiết bị. Bỏ thao tác mở web của trẻ trong `start_openguardkids.py` và `agent/child_board.py`. Đồng bộ README, tài liệu API, ánh xạ UI, thiết kế và tài liệu theo dõi.
+- `node --check dashboard/dashboard.js` đạt. Pytest đạt 98 ca trong 13 nhóm và thêm 2 ca mô phỏng ghép đôi, kết nối lại trong `test_child_board.py`. Các nhóm đã sửa khác gồm `test_dashboard_shell.py`, `test_dashboard_ui4.py`, `test_dashboard_ui6.py`, `test_task5.py`.
+- Playwright trên Chrome với HTTPS cục bộ, SQLite tạm và hai hồ sơ giả đã kiểm tra chọn hồ sơ, mở bản xem trước, xem báo cáo, quay lại cùng phiên và đổi hồ sơ ở 390 px. Không tràn ngang ở 390 px.
+- Chưa nghiệm thu với hai máy thật. Bước tiếp theo là thử gói mới trên VM Windows với Tray và dịch vụ, kiểm tra sau khi ghép đôi và khởi động lại.
+
+## Kiểm tra tích hợp hai giao diện ngày 17/12/2026
+
+- Đối chiếu SHA-256 của đề Word với ma trận và rà soát NT1–NT6, F1–F5, M1–M6. Bổ sung D83–D85. Các thay đổi chính ở `agent/{child_board,ipc,tray,user_runner}.py`, `start_openguardkids.py`, `dashboard/{index.html,dashboard.js}` và `server/app/{agent_control,http,quota,reports,resources}.py`. Cập nhật hướng dẫn, tài liệu API và kiểm thử trong `test_child_board.py`, `test_dashboard_shell.py`, `test_dashboard_ui4.py`, `test_dashboard_ui6.py` và `test_task5.py`.
+- Trên Windows với Python 3.14.3, lượt đầu trong sandbox gặp lỗi khởi tạo Tk, quyền mở named pipe và đọc trạng thái phiên Windows. Chạy lại ngoài sandbox và dùng chung một Tcl interpreter cho các cửa sổ kiểm thử. Kết quả cuối **331/331 đạt**, không bỏ qua. Lệnh `python -B -m pytest -q -p no:cacheprovider -k "not test_fractional_counter_one_hour_and_foreground_switches"` đạt 330 ca trong 232,98 giây. Lệnh `python -B -m pytest -q -p no:cacheprovider tests/test_f1.py::test_fractional_counter_one_hour_and_foreground_switches` đạt ca còn lại trong 281,52 giây.
+- Đã biên dịch kiểm tra 90 nguồn Python, chạy Ruff với E9/F63/F7/F82, kiểm tra cú pháp JS cả phần nhúng trong HTML, đọc cú pháp 4 script PowerShell và tạo được đặc tả OpenAPI gồm 56 đường dẫn. Không có ID trùng trong HTML.
+- Dùng Playwright trên Chrome, FastAPI HTTPS cục bộ, SQLite và chứng chỉ tạm. Thử tạo, đổi tên, chuyển giữa hai hồ sơ và đăng xuất. Mã ghép đôi từ web dùng được với Agent. Bảng Tk hiện đúng tên hồ sơ. Thử tải CSV, thay đổi hạn mức và thêm quy tắc chặn ứng dụng, website. Tk hiển thị đúng tên và lý do chặn. Kiểm tra không tràn ngang ở 390 và 1440 px cho phụ huynh, thêm 320 px cho bản xem trước.
+- Dùng nút trên Tk qua TrayBridge và Agent, phụ huynh nhận thông tin nộp nhiệm vụ qua SSE. Trên Chrome đã duyệt nhiệm vụ và xin giờ, từ chối báo chặn nhầm, xem yêu cầu cũ với 52 mục ban đầu. Tk nhận phản hồi. Hai giao diện cùng hiển thị 65 phút từ 35 phút ban đầu cộng hai khoản 15 phút. Đây là kiểm tra đồng bộ với dữ liệu giả. Không chạy khóa phiên, chặn tiến trình hay thay đổi cấu hình mạng của máy chủ.
+- Chưa nghiệm thu bản này trên hai máy thật. Cần đo thời gian khóa, độ trễ mạng, phục hồi khi mất kết nối và các mục còn mở của P13 trên VM được phép. Trong Tray, lịch sử yêu cầu mặc định là 50 mục gần nhất. Nhiệm vụ tối đa 100 mục, ưu tiên mục đang mở và đã nộp còn hạn. Khi bản tin quá lớn, Tray thông báo danh sách đã rút gọn.

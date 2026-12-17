@@ -200,8 +200,10 @@ def test_child_approval_and_audit_are_scoped(client, app):
         expect(mutation(child_browser, "POST", "/auth/child-session", {"child_id": kid["id"]}), 201)
         body = {"operation_id": str(uuid4()), "kind": "more_time"}
         endpoint = "/children/" + kid["id"] + "/agent-requests"
-        request = expect(mutation(child_browser, "POST", endpoint, body), 201)
-        expect(mutation(child_browser, "POST", "/children/" + sibling["id"] + "/agent-requests", body), 404)
+        expect(mutation(child_browser, "POST", endpoint, body), 405)
+        expect(child_browser.get(API + "/children/" + sibling["id"] + "/agent-requests"), 404)
+        device = bearer(enroll(client, kid["id"]))
+        request = expect(client.post(API + "/agent/requests", headers=device, json=body), 201)
         expect(mutation(child_browser, "PATCH", "/agent/requests/" + request["id"],
                         {"status": "approved", "feedback": "Đồng ý"}), 403)
         for _ in range(2):

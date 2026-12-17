@@ -275,6 +275,22 @@ def serialize_pool(base, reward, consumed, reserved):
     }
 
 
+def read_pools(db, child_id, policy, day, *, historical=False):
+    """Read a quota snapshot without creating accounts or adding ledger entries."""
+    pools = ["common", *(lease_pools(policy, group["group_id"])[-1] for group in policy["group_budgets"])]
+    accounts = {row.pool: row for row in db.scalars(select(QuotaAccount).where(
+        QuotaAccount.child_id == child_id, QuotaAccount.day == day.isoformat(),
+        QuotaAccount.pool.in_(set(pools) | {STUDY_POOL})))}
+    balances = {}
+    for pool in dict.fromkeys(pools):
+        row = accounts.get(pool)
+        base = row.base_sec if historical and row else limit(policy, day, pool)
+        reward, consumed, reserved = (row.reward_sec, row.consumed_sec, row.reserved_sec) if row else (0, 0, 0)
+        balances[pool] = serialize_pool(base, reward, consumed, reserved)
+    study = accounts.get(STUDY_POOL)
+    return balances, study.consumed_sec if study else 0
+
+
 def open_reservations(db, child_id, day_iso, stamp):
     return [
         {
@@ -351,13 +367,22 @@ def close(lease_id: UUID, body: Usage, request: Request):
 @router.get("/quota/{child_id}")
 def balances(child_id: UUID, request: Request, day: date | None = None):
     with transaction(engine(request)) as db:
-        child = child_context(db, request, child_id)
+        if request.headers.get("authorization"):
+            child = child_context(db, request, child_id)
+            child_view = False
+        else:
+            actor = browser(db, request, roles={"parent", "child-view"})
+            child = owned_child(db, actor, child_id)
+            child_view = not actor.is_parent
         revision = current_revision(db, child.id)
         stamp = now(request)
         today = local_day(stamp, revision.payload)
         chosen = day or today
         if not today - timedelta(days=7) <= chosen <= today + timedelta(days=2):
             raise ApiError(422, "quota_day", "Ngày nằm ngoài phạm vi ngân sách.")
+        if child_view:
+            pools, _ = read_pools(db, child.id, revision.payload, chosen, historical=chosen < today)
+            return {"day": chosen.isoformat(), "pause_until": pause_until(db, child.id, stamp), "pools": pools}
         pools = ["common"] + [lease_pools(revision.payload, row["group_id"])[-1]
                               for row in revision.payload["group_budgets"]]
         rows = [account(db, child.id, chosen, pool, revision, stamp) for pool in pools]
@@ -427,15 +452,20 @@ def create_task(child_id: UUID, body: TaskDraft, request: Request):
                              **body.model_dump(exclude={"operation_id", "description"}))
             db.add(row)
             audit(db, request, actor.user.id, "quota.task_created", row.id, child_id=child.id)
-        return task_view(row, now(request), settings(request).master_key)
+        result = task_view(row, now(request), settings(request).master_key)
+    publish_live(request, child_id)
+    return result
 
 
 @router.get("/children/{child_id}/tasks")
 def tasks(child_id: UUID, request: Request):
     with transaction(engine(request)) as db:
         child = child_context(db, request, child_id)
-        return {"items": [task_view(row, now(request), settings(request).master_key) for row in db.scalars(select(ParentTask).where(
-            ParentTask.child_id == child.id).order_by(ParentTask.deadline.desc()).limit(100))]}
+        stamp = now(request)
+        pending = ParentTask.state.in_(("open", "submitted")) & (ParentTask.deadline > stamp)
+        rows = db.scalars(select(ParentTask).where(ParentTask.child_id == child.id).order_by(
+            pending.desc(), ParentTask.deadline.desc(), ParentTask.id.desc()).limit(100))
+        return {"items": [task_view(row, stamp, settings(request).master_key) for row in rows]}
 
 
 @router.post("/tasks/{task_id}/submit")
@@ -448,7 +478,10 @@ def submit_task(task_id: UUID, request: Request):
         if row.deadline <= now(request) or row.state not in ("open", "submitted"):
             raise conflict()
         row.state = "submitted"
-        return task_view(row, now(request), settings(request).master_key)
+        child_id = row.child_id
+        result = task_view(row, now(request), settings(request).master_key)
+    publish_live(request, child_id)
+    return result
 
 
 @router.post("/tasks/{task_id}/decision")

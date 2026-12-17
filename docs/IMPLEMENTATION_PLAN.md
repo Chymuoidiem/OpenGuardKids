@@ -447,3 +447,21 @@ Chạy hồi quy heartbeat có quota, nâng cấp dữ liệu sự kiện và t�
 ## PR #17 và HTTPS Tailscale (2026-12-16)
 
 Kiểm thử tự động việc giữ pin khi tên Agent trùng tên dashboard, từ chối chứng chỉ thay thế không hợp lệ và xuất gói Máy Con ngoại tuyến. Bước tiếp theo trên máy thử nghiệm là kiểm tra nhịp tim trước và sau khi chuyển Agent sang IP, rồi mở dashboard bằng chứng chỉ Tailscale thật trên điện thoại.
+
+## P07 và P11 · Bảng của trẻ trên Windows (2026-12-16)
+
+Đã dùng chung giao diện cho Tray và chế độ mô phỏng. Đã kiểm tra điều hướng, hạn mức và phản hồi qua API bằng hồ sơ thử. Bước tiếp theo trong P13 là cài gói mới trong máy ảo Windows được phép, mở bằng tài khoản Standard User, kiểm tra tỉ lệ hiển thị và đối chiếu giờ cùng phản hồi với dashboard trên máy thứ hai.
+
+## P07 và P11 · Nội dung được phép và hạn chế (2026-12-16)
+
+Đã thêm hai thẻ danh mục và trang chi tiết có thời lượng, giờ mở lại, quy tắc ứng dụng và tên miền. Bước tiếp theo trên VM là thay đổi quy tắc từ dashboard bằng hồ sơ thử, đối chiếu khi đến giờ mở lại, khi ngắt mạng và khi kết nối lại.
+
+## P07 và P11 · Xem trước cho phụ huynh (2026-12-16)
+
+Đã tách thao tác xem trước trên web khỏi luồng gửi yêu cầu trên Máy Con theo D82. Đã kiểm tra đổi hồ sơ và quay lại trên Chrome. Bước tiếp theo ở P13 là ghép đôi và khởi động lại gói mới trên VM Windows, kiểm tra trình duyệt vẫn đóng và đối chiếu phản hồi giữa hai máy.
+
+## P07, P11 và P13 · Kiểm tra tích hợp ngày 17/12/2026
+
+Đã thử từ dashboard đến bảng Tk và chiều ngược lại trên HTTPS cục bộ. Các luồng gồm cập nhật hạn mức, quy tắc ứng dụng và website, phân trang yêu cầu, trả lời báo chặn nhầm, duyệt giờ và nhiệm vụ. Xem nhật ký trong [PROGRESS.md](PROGRESS.md).
+
+Bước tiếp theo của P13 là nghiệm thu gói mới trên hai máy Windows được phép, gồm khởi động lại dịch vụ, mất mạng, thực thi DNS và khóa phiên thật. Các phép đo M1–M6 tiếp tục theo [kế hoạch kiểm thử](TEST_PLAN.md).

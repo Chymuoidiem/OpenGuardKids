@@ -19,6 +19,9 @@ let liveReconnectTimer = null;
 let liveReconnectDelay = 1000;
 let lastLiveDay = null;
 let lastLivePendingCount = null;
+let lastTaskCounts = null;
+let requestCursor = null;
+let requestRead = 0;
 let lastLiveDevicesKey = null;
 let lastLivePauseUntil = null;
 
@@ -90,11 +93,12 @@ function setSessionView(role) {
   for (const id of ['regularBrand', 'regularBrandTitle', 'regularTagline']) $(id).hidden = child;
   $('childBrand').hidden = !child;
   $('childPublic').hidden = !child;
-  $('accountRole').textContent = parent ? 'Phụ huynh' : child ? 'Chế độ xem của trẻ' : '';
+  $('accountRole').textContent = parent ? 'Phụ huynh' : child ? 'Xem trước · Chỉ đọc' : '';
   $('accountMenu').querySelector('summary').setAttribute('aria-label', 'Tài khoản · ' + $('accountRole').textContent);
   $('logout').hidden = !parent;
   $('parentSecurityLink').hidden = !parent;
-  $('childLogout').hidden = !child;
+  $('exitPreview').hidden = !child;
+  if (!child) $('previewStatus').hidden = true;
   $('childPrivacyLink').hidden = !child;
   if (!parent) $('startChildView').hidden = true;
   if (!parent) {
@@ -144,7 +148,7 @@ $('loginFactors').onchange = () => {
 };
 
 function errorText(error) {
-  if (childScope) return 'Chưa thực hiện được. Em hãy kiểm tra thông tin hoặc thử lại sau.';
+  if (childScope) return 'Chưa tải được bản xem trước. Hãy thử lại.';
   return error instanceof TypeError ? 'Chưa kết nối được máy chủ. Hãy thử lại.' : error.message;
 }
 
@@ -301,14 +305,12 @@ function renderPendingRequests(requests) {
     return item;
   });
   $('recentRequests').replaceChildren(...(recent.length ? recent : [node('li', 'Chưa có yêu cầu.')]));
-  const count = requests.filter(request => request.status === 'pending').length;
-  const capped = requests.length === 50;
-  if (!capped) lastLivePendingCount = count;
-  const label = capped && count ? 'Ít nhất ' + count : String(count);
-  $('pendingToday').textContent = capped && !count ? '0 trong 50 gần nhất' : label;
+  const count = lastLivePendingCount ?? requests.filter(request => request.status === 'pending').length;
+  const label = String(count);
+  $('pendingToday').textContent = label;
   for (const id of ['navRequestCount', 'notificationCount']) {
     const badge = $(id);
-    badge.textContent = label === String(count) ? String(count) : count + '+';
+    badge.textContent = label;
     badge.setAttribute('aria-label', label + ' yêu cầu đang chờ');
     badge.hidden = count === 0;
   }
@@ -961,6 +963,10 @@ function resetParentActivity() {
   parentReportData = null;
   lastLiveDay = null;
   lastLivePendingCount = null;
+  lastTaskCounts = null;
+  requestCursor = null;
+  ++requestRead;
+  $('moreRequests').hidden = true;
   lastLiveDevicesKey = null;
   lastLivePauseUntil = null;
   $('taskForm').reset();
@@ -1027,7 +1033,11 @@ function requestCard(row) {
 function renderRequestRows() {
   const awaiting = requestRows.filter(row => row.status === 'pending');
   const history = requestRows.filter(row => row.status !== 'pending');
-  $('pendingRequestCards').replaceChildren(...(awaiting.length ? awaiting.map(requestCard) : [node('p', 'Không có yêu cầu chờ duyệt.')]));
+  const cards = awaiting.map(requestCard);
+  const unseen = (lastLivePendingCount || 0) - awaiting.length;
+  if (requestCursor && unseen > 0) cards.push(node('p', 'Còn ' + unseen + ' yêu cầu chờ trong các trang cũ hơn.'));
+  $('pendingRequestCards').replaceChildren(...(cards.length ? cards : [node('p', 'Không có yêu cầu chờ duyệt.')]));
+  $('moreRequests').hidden = !requestCursor;
   $('requestHistoryCards').replaceChildren(...(history.length ? history.map(requestCard) : [node('p', 'Chưa có yêu cầu đã xử lý.')]));
   const falseBlocks = requestRows.filter(row => row.kind === 'blocked_by_mistake').map(row => {
     const item = node('li');
@@ -1041,25 +1051,31 @@ function renderRequestRows() {
   renderPendingRequests(requestRows);
 }
 
-async function refreshRequests({silent = false} = {}) {
+async function refreshRequests({silent = false, more = false} = {}) {
   const scope = currentParentScope();
-  if (!scope.id) return;
+  if (!scope.id || (more && !requestCursor)) return;
+  const sequence = ++requestRead;
+  const current = () => scope.current() && sequence === requestRead;
   if (!silent || $('childRequests').hidden) {
     $('childRequests').hidden = true;
+    $('moreRequests').hidden = true;
     $('falseBlockRequests').replaceChildren(node('li', 'Đang tải yêu cầu…'));
     featureState('request', 'loading', 'Đang tải yêu cầu…');
   }
   try {
-    const {data} = await api('/children/' + scope.id + '/agent-requests');
-    if (!scope.current()) return;
-    requestRows = data.items;
+    const query = more ? '?cursor=' + encodeURIComponent(requestCursor) : '';
+    const {data} = await api('/children/' + scope.id + '/agent-requests' + query);
+    if (!current()) return;
+    requestRows = more ? requestRows.concat(data.items) : data.items;
+    requestCursor = data.next_cursor;
+    lastLivePendingCount = data.pending_count;
     renderRequestRows();
     $('childRequests').hidden = false;
     featureState('request', 'ready');
   } catch (error) {
-    if (!scope.current()) return;
+    if (!current()) return;
     if (error.status === 401 && await hasExpiredSession()) return location.reload();
-    if (!scope.current()) return;
+    if (!current()) return;
     const text = 'Chưa tải được yêu cầu.';
     featureState('request', 'error', text + ' ' + errorText(error));
     $('falseBlockRequests').replaceChildren(node('li', text));
@@ -1087,7 +1103,8 @@ function openRequestDecision(row, status) {
   $('requestFeedback').focus();
 }
 
-$('retryRequests').onclick = refreshRequests;
+$('retryRequests').onclick = () => refreshRequests();
+$('moreRequests').onclick = () => busyControl($('moreRequests'), () => refreshRequests({silent:true, more:true}));
 $('cancelRequestDecision').onclick = () => $('requestDialog').close();
 $('requestDialog').addEventListener('cancel', event => {
   if (requestDecision?.busy) event.preventDefault();
@@ -1129,6 +1146,9 @@ $('requestDecisionForm').onsubmit = event => {
     }
     if (!decision.scope.current()) return;
     $('requestDialog').close();
+    if (requestRows.some(row => row.id === updated.id && row.status === 'pending') && lastLivePendingCount > 0) {
+      --lastLivePendingCount;
+    }
     requestRows = requestRows.map(row => row.id === updated.id ? updated : row);
     renderRequestRows();
     $('requestHistoryTitle').focus({preventScroll:true});
@@ -1579,6 +1599,11 @@ function applyLiveSnapshot(live) {
     renderReportPeriodAndCharts(parentReportData, false);
   }
 
+  if (live.task_counts) {
+    const counts = JSON.stringify(live.task_counts);
+    if (counts !== lastTaskCounts) void refreshTasks(true);
+    lastTaskCounts = counts;
+  }
   if (dayChanged) {
     lastLiveDay = live.today.day;
     void Promise.all([loadReport($('week').value, undefined, {silent: true}), refreshRequests({silent: true})]);
@@ -1588,7 +1613,6 @@ function applyLiveSnapshot(live) {
       if (lastLivePendingCount !== null && live.pending_requests !== lastLivePendingCount) {
         void refreshRequests({silent: true});
       }
-      lastLivePendingCount = live.pending_requests;
     }
   }
 }
@@ -2103,53 +2127,37 @@ async function loadChildOverview(id) {
     api('/policy/' + id), api('/children/' + id), api('/reports/' + id),
     api('/quota/' + id).catch(error => { if (error.status === 401) throw error; return null; }),
   ]);
-  if (sequence !== childRead || id !== childScope) return;
+  if (sequence !== childRead || id !== childScope) return false;
   const payload = current.data.payload;
   childTimeZone = profile.data.timezone;
   childProfileName = profile.data.nickname;
   $('childGreeting').textContent = 'Xin chào, ' + childProfileName + ' 👋';
   renderChildRules(payload);
   renderChildOverview(report.data, payload, balance?.data, report.serverTime || new Date());
+  $('previewStatus').hidden = true;
+  $('childMode').hidden = false;
   if ($('week').value === week) await loadReport(week, !week || week === report.data.week ? report : null);
+  return sequence === childRead && id === childScope;
 }
 
 async function refreshChild(includeAudit = true) {
   const id = childScope;
-  const overview = loadChildOverview(id).catch(error => {
-    if (error.status === 401) throw error;
-    $('childSchedule').textContent = 'Chưa cập nhật được lịch và thời gian. Em hãy thử lại.';
-    $('childApps').replaceChildren();
-    clearChildCategories();
-    $('childAppNote').textContent = 'Chưa kiểm tra được quy tắc mới nhất.';
-    $('childRulesStatus').textContent = 'Chưa cập nhật được quy tắc. Em có thể bấm Cập nhật để thử lại.';
-    $('childNoticePanel').hidden = true;
-    if ($('reportData').hidden) featureState('report', 'error', 'Chưa tải được báo cáo. ' + errorText(error));
-  });
-  await Promise.all([overview, overview.then(() => loadChildRequests(id)).catch(error => {
-    if (error.status === 401) throw error;
-    if (id === childScope) $('childHistoryStatus').textContent = 'Chưa cập nhật được yêu cầu. Em có thể bấm Cập nhật để thử lại.';
-  }), includeAudit ? overview.then(() => showAudit(id, true)) : null]);
-}
-
-async function sendChildRequest(kind, domain, statusId) {
-  const body = {kind, domain};
-  const key = 'child-request/' + kind;
-  const status = $(statusId);
-  status.textContent = 'Đang gửi cho bố mẹ…';
-  let submitted;
+  const sequence = childRead + 1;
   try {
-    submitted = await api('/children/' + childScope + '/agent-requests', 'POST', {...body, operation_id:operation(key, body)});
+    if (!await loadChildOverview(id)) return;
   } catch (error) {
-    status.textContent = 'Chưa gửi được. ' + errorText(error);
+    if (id !== childScope || sequence !== childRead) return;
     if (error.status === 401) throw error;
-    return false;
+    $('childMode').hidden = true;
+    $('previewStatus').hidden = false;
+    $('previewMessage').textContent = errorText(error);
+    $('retryPreview').hidden = false;
+    return;
   }
-  pending.delete(key);
-  ++childRequestRead;
-  const row = submitted.data;
-  renderChildRequests([row, ...childRequests.filter(item => item.id !== row.id)]);
-  status.textContent = 'Đã gửi cho bố mẹ · ' + requestState(row) + '.';
-  return true;
+  await Promise.all([loadChildRequests(id).catch(error => {
+    if (error.status === 401) throw error;
+    if (id === childScope) $('childHistoryStatus').textContent = 'Chưa cập nhật được yêu cầu. Hãy bấm Cập nhật để thử lại.';
+  }), includeAudit ? showAudit(id, true) : null]);
 }
 
 async function reauth(purpose) {
@@ -2270,27 +2278,6 @@ function clearPairCode() {
   $('pairExpiry').textContent = '';
 }
 
-$('moreTime').onclick = () => busyControl($('moreTime'), () => sendChildRequest('more_time', null, 'childRequestResult'));
-$('falseBlock').onsubmit = event => {
-  event.preventDefault();
-  busyControl($('sendFalseBlock'), async () => {
-    const input = $('reportedDomain');
-    const initial = input.value;
-    let domain = initial.trim().replace(/\.$/, '');
-    try {
-      if (!domain || /[\s/@:#?\\%]/.test(domain)) throw new Error();
-      domain = new URL('https://' + domain).hostname.replace(/\.$/, '');
-      const labels = domain.split('.');
-      if (labels.length < 2 || /^\d+$/.test(labels.at(-1)) ||
-          labels.some(label => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) throw new Error();
-    } catch {
-      $('falseBlockResult').textContent = 'Em chỉ cần nhập tên miền, ví dụ school.example.';
-      input.focus();
-      return;
-    }
-    if (await sendChildRequest('blocked_by_mistake', domain, 'falseBlockResult') && input.value === initial) event.target.reset();
-  });
-};
 $('week').onchange = $('retryReport').onclick = () => run(() => loadReport($('week').value));
 $('closeReauth').onclick = () => $('reauthDialog').close();
 $('deleteProfile').onclick = async () => {
@@ -2431,27 +2418,96 @@ window.addEventListener('pagehide', () => {
   clearRecoveryCodes();
   clearPairCode();
 });
-$('startChildView').onclick = () => run(async () => {
-  if (sessionRole !== 'parent' || parentScopeState !== 'ready') return;
-  const childId = $('child').value;
-  const nickname = $('child').selectedOptions[0].textContent;
-  const confirmed = await confirmAction('Mở chế độ xem của trẻ?',
-    'Bạn sẽ xem giao diện của ' + nickname + '. Để trở về giao diện phụ huynh, hãy đăng nhập lại.', 'Mở chế độ xem');
-  if (!confirmed || childId !== $('child').value) return;
-  $('startChildView').disabled = true;
-  try {
-    await api('/auth/child-session', 'POST', {child_id:childId});
-    location.replace(location.pathname);
-  } finally {
-    $('startChildView').disabled = false;
+// The parent session stays signed in. Only scoped GET requests run in the preview.
+const previewReportTitles = {
+  reportTitle:'Báo cáo của em',
+  reportWeekLabel:'Chọn tuần em muốn xem',
+  dailyChartTitle:'Mỗi ngày em dùng máy bao lâu?',
+  weeklyChartTitle:'Thời gian dùng máy qua từng tuần',
+  reportWebCategoriesTitle:'Nhóm website máy hỏi địa chỉ hôm nay',
+};
+let parentReturn = null;
+
+async function enterPreview(id) {
+  if (!id || childScope) return;
+  if (currentActor.role === 'parent') {
+    parentReturn = {week:$('week').value, scroll:window.scrollY};
   }
+  childScope = id;
+  ++reportSequence;
+  childRequestState.clear();
+  childAuditCursor = null;
+  $('childHistory').replaceChildren();
+  $('childAudit').replaceChildren();
+  $('childMoreAudit').hidden = true;
+  $('childHistoryStatus').textContent = 'Đang tải yêu cầu…';
+  $('childAuditStatus').textContent = 'Đang tải thay đổi…';
+  $('childReportSlot').append($('reports'));
+  for (const [key, title] of Object.entries(previewReportTitles)) {
+    $(key).dataset.parentTitle = $(key).textContent;
+    $(key).textContent = title;
+  }
+  $('week').value = '';
+  $('reports').tabIndex = -1;
+  $('reports').hidden = false;
+  $('reportData').hidden = true;
+  $('downloadCsv').hidden = true;
+  $('downloadCsv').removeAttribute('href');
+  dismissToast();
+  setSessionView('child-view');
+  $('childMode').hidden = true;
+  $('previewMessage').textContent = 'Đang tải bản xem trước…';
+  $('previewStatus').hidden = false;
+  $('retryPreview').hidden = true;
+  $('exitPreview').textContent = parentReturn ? '← Quay lại trang phụ huynh' : 'Đăng xuất';
+  $('exitPreview').focus({preventScroll:true});
+  window.scrollTo(0, 0);
+  await refreshChild();
+}
+
+$('startChildView').onclick = () => run(async () => {
+  if (sessionRole === 'parent' && parentScopeState === 'ready') await enterPreview($('child').value);
 });
-$('childLogout').onclick = $('logout').onclick;
+$('retryPreview').onclick = () => busyControl($('retryPreview'), refreshChild);
+$('exitPreview').onclick = () => {
+  if (!parentReturn) return $('logout').click();
+  const {week, scroll} = parentReturn;
+  parentReturn = null;
+  childScope = null;
+  ++childRead;
+  ++childRequestRead;
+  ++childAuditRead;
+  ++reportSequence;
+  dismissToast();
+  $('parentReportSlot').append($('reports'));
+  $('reports').removeAttribute('tabindex');
+  for (const key of Object.keys(previewReportTitles)) $(key).textContent = $(key).dataset.parentTitle;
+  $('week').value = week;
+  setSessionView('parent');
+  $('startChildView').hidden = parentScopeState !== 'ready';
+  renderNavigation();
+  startLiveStream();
+  $('accountMenu').querySelector('summary').focus({preventScroll:true});
+  if (parentReportData) {
+    renderReport(parentReportData, false, $('child').value);
+    $('reportData').hidden = false;
+    featureState('report', 'ready');
+  } else {
+    void loadReport(week);
+  }
+  window.scrollTo(0, scroll);
+};
 $('refreshPrivacy').onclick = () => busyControl($('refreshPrivacy'), updateDeletionList);
 $('childRefresh').onclick = () => busyControl($('childRefresh'), refreshChild);
 $('childMoreAudit').onclick = () => busyControl($('childMoreAudit'), () => showAudit(childScope, true, childAuditCursor));
 for (const link of [$('childPrivacyLink'), ...$('childMode').querySelectorAll('a[href^="#"]')]) {
-  link.addEventListener('click', () => $(link.hash.slice(1))?.focus({preventScroll:true}));
+  link.addEventListener('click', event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const target = $(link.hash.slice(1));
+    target.focus({preventScroll:true});
+    target.scrollIntoView({block:'start'});
+  });
 }
 let childPolling = false;
 setInterval(async () => {

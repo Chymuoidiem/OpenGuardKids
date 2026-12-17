@@ -654,16 +654,13 @@ pre { white-space: pre-wrap; font: inherit; }
   border-radius: 16px; text-align: start; font-size: 1rem; line-height: 1.25; font-weight: 750; }
 .child-actions .metric-icon { border-radius: 10px; height: 36px; width: 36px; }
 .child-actions .metric-icon .icon { width: 20px; height: 20px; }
-#moreTime { background: var(--child-violet-fill); }
-#moreTime .metric-icon { background: rgb(255 255 255 / 18%); color: #fff; }
-#moreTime:hover { background: #42298e; }
-#childReportMistake { background: var(--child-amber-soft); color: var(--child-amber); border-color: var(--child-amber-line); }
+#childRulesShortcut { background: var(--child-violet-soft); color: var(--child-violet); border-color: var(--child-violet-line); }
+#childAuditShortcut { background: var(--child-amber-soft); color: var(--child-amber); border-color: var(--child-amber-line); }
 #childReportShortcut { background: var(--child-blue-soft); color: var(--child-blue); border-color: var(--child-blue-line); }
 .child-actions .action-link .metric-icon { background: var(--surface); color: inherit; }
 .child-actions .action-link:hover { border-color: currentColor; box-shadow: var(--child-shadow); }
-#childRequestResult:not(:empty), #falseBlockResult:not(:empty) { margin-block-start: 10px; padding: 8px 12px;
-  border-radius: 10px; background: var(--child-violet-soft); color: var(--child-violet); }
-
+#previewStatus { margin: 16px 0; padding: 16px; color: var(--child-violet); background: var(--child-violet-soft); border-radius: 16px; }
+#childPublic { font-weight: 650; }
 #childCategoryNote:not(:empty) { margin-block-start: var(--child-gap); }
 #childCategories { align-items: stretch; margin: 8px 0 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
 #childCategories .category-group { --child-panel-accent: var(--child-teal); flex-basis: 260px; padding: 14px 16px; border-radius: 16px;
@@ -683,9 +680,6 @@ pre { white-space: pre-wrap; font: inherit; }
 .child-app-panel > summary { min-height: var(--touch); list-style: none; font-weight: 750; }
 .child-app-panel > summary .child-disclosure { margin-inline-start: auto; }
 .child-app-panel[open] .child-disclosure { rotate: 180deg; }
-.child-quick { display: flex; flex-wrap: wrap; gap: 8px; margin-block: var(--child-gap); }
-.child-quick .action-link { --action-hover: var(--child-violet-soft); --action-border: var(--child-violet-line);
-  --action-ink: var(--child-violet); }
 .child-apps, .child-notices { list-style: none; padding: 0; margin: 12px 0 0; }
 .child-apps li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px 12px;
   align-items: start; padding: 13px 0; border-block-end: 1px solid var(--border); }
@@ -1077,10 +1071,6 @@ body:not(.child-view) .header-actions details[open] .icon-button { background: v
   --section-tint: var(--child-violet-soft); --section-line: var(--child-violet-line);
   border: 1px solid var(--section-line); border-radius: 20px;
 }
-#childMode #childRequestsPanel {
-  --section-ink: var(--child-amber); --section-fill: var(--child-amber-fill);
-  --section-tint: var(--child-amber-soft); --section-line: var(--child-amber-line);
-}
 #childMode #childResponses, #childMode #childAuditPanel {
   --section-ink: var(--child-rose); --section-fill: var(--child-rose-fill);
   --section-tint: var(--child-rose-soft); --section-line: var(--child-rose-line);
@@ -1106,9 +1096,6 @@ body:not(.child-view) .header-actions details[open] .icon-button { background: v
 .child-emblem .icon, #childReportSlot .banner-icon .icon { width: 24px; height: 24px; }
 #childMode .child-panel h3 { font-size: 1.05rem; }
 #childMode .child-panel:focus-visible, #childReportSlot > #reports:focus-visible { outline-offset: 4px; }
-#childRequestsPanel .feature-form { align-items: end; }
-#childRequestsPanel .feature-form button { background: var(--section-fill); color: #fff; }
-#childRequestsPanel .feature-form button:hover { background: var(--button-hover, var(--header)); }
 #childHistoryStatus:empty, #childAuditStatus:empty, #childRulesStatus:empty { display: none; }
 .child-history {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
@@ -1484,14 +1471,14 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         <p class="brand-name" id="regularBrand">OpenGuard Kids</p>
         <p class="brand-title" id="regularBrandTitle">Người Bạn Đồng Hành</p>
         <p class="tagline" id="regularTagline">Đồng hành cùng trẻ sử dụng máy tính an toàn, minh bạch.</p>
-        <p class="brand-title" id="childBrand" hidden>OpenGuard Kids</p>
-        <p class="tagline" id="childPublic" hidden><span aria-hidden="true">●</span> Ứng dụng đang chạy công khai</p>
+        <p class="brand-title" id="childBrand" hidden>Xem trước giao diện của con</p>
+        <p class="tagline" id="childPublic" hidden>Chỉ xem · Con gửi yêu cầu từ ứng dụng trên Máy Con.</p>
       </div>
     </div>
     <div class="header-actions">
       <span id="connectionBadge" class="status-badge" data-tone="warning" role="status"><span class="status-dot" aria-hidden="true"></span><span id="connectionText">Đang kết nối</span></span>
       <a id="childPrivacyLink" class="action-link" href="#childPrivacy" hidden>Quyền riêng tư của em</a>
-      <button id="childLogout" type="button" class="icon-button" hidden>Thoát chế độ xem</button>
+      <button id="exitPreview" type="button" class="icon-button" hidden>← Quay lại trang phụ huynh</button>
       <button id="themeToggle" class="icon-button" type="button" aria-pressed="false">
         <svg class="icon theme-moon" aria-hidden="true"><use href="#icon-moon"></use></svg>
         <svg class="icon theme-sun" aria-hidden="true"><use href="#icon-sun"></use></svg>
@@ -1508,7 +1495,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       <details id="accountMenu" hidden>
         <summary class="icon-button" aria-label="Tài khoản"><svg class="icon" aria-hidden="true"><use href="#icon-users-round"></use></svg><span id="accountRole"></span><svg class="icon" aria-hidden="true"><use href="#icon-chevron-down"></use></svg></summary>
         <div class="header-popover">
-          <button id="startChildView" type="button" class="secondary" hidden>Mở chế độ xem của trẻ</button>
+          <button id="startChildView" type="button" class="secondary" hidden>Xem trước giao diện của con</button>
           <a id="parentSecurityLink" class="action-link" href="#security" hidden>Bảo mật tài khoản</a>
           <button id="logout" type="button" class="secondary" hidden>Đăng xuất</button>
         </div>
@@ -1964,6 +1951,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
               <div id="requestHistoryCards"></div>
             </section>
           </div>
+          <button id="moreRequests" type="button" class="secondary" hidden>Xem yêu cầu cũ hơn</button>
         </section>
       </div>
       <div class="data-view" data-page="tasks" data-scoped hidden>
@@ -2118,6 +2106,10 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     </main>
   </div>
   <dialog id="sidebarDrawer" class="sidebar-panel" aria-label="Menu phụ huynh"></dialog>
+<div id="previewStatus" role="status" hidden>
+  <span id="previewMessage"></span>
+  <button id="retryPreview" type="button" class="secondary" hidden>Thử lại</button>
+</div>
 <main id="childMode" class="hidden" tabindex="-1">
   <section class="child-home" aria-labelledby="childGreeting">
     <div class="child-hero">
@@ -2139,12 +2131,11 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     </div>
     <div class="child-action-area">
       <div id="childQuickActions" class="child-actions" role="group" aria-label="Thao tác nhanh">
-        <button id="moreTime" type="button"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-clock-3"></use></svg></span>Xin thêm giờ</button>
-        <a id="childReportMistake" class="action-link" href="#childRequestsPanel"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-messages-square"></use></svg></span>Báo trang bị chặn nhầm</a>
+        <a id="childRulesShortcut" class="action-link" href="#childRulesPanel"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg></span>Quy tắc dùng máy</a>
+        <a id="childAuditShortcut" class="action-link" href="#childAuditPanel"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg></span>Thay đổi quy tắc</a>
         <a id="childInboxShortcut" class="action-link" href="#childResponses"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-messages-square"></use></svg></span>Yêu cầu và phản hồi</a>
         <a id="childReportShortcut" class="action-link" href="#reports"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-chart-no-axes-column"></use></svg></span>Báo cáo của em</a>
       </div>
-      <p id="childRequestResult" role="status"></p>
     </div>
     <p id="childCategoryNote" class="hint" role="status"></p>
     <section id="childCategories" class="category-panel" aria-label="Danh mục website hôm nay" hidden>
@@ -2168,23 +2159,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       <p id="childAppNote" class="hint"></p>
       <ul id="childApps" class="child-apps"></ul>
     </details>
-    <nav class="child-quick" aria-label="Quy tắc và quyền riêng tư">
-      <a class="action-link" href="#childRulesPanel"><svg class="icon" aria-hidden="true"><use href="#icon-shield"></use></svg>Quy tắc dùng máy</a>
-      <a class="action-link" href="#childAuditPanel"><svg class="icon" aria-hidden="true"><use href="#icon-history"></use></svg>Thay đổi quy tắc</a>
-      <a class="action-link" href="#childPrivacy"><svg class="icon" aria-hidden="true"><use href="#icon-shield-check"></use></svg>Quyền riêng tư</a>
-    </nav>
-  </section>
-  <section id="childRequestsPanel" class="child-panel" tabindex="-1" aria-labelledby="childRequestsTitle">
-    <header class="child-section-head">
-      <span class="child-emblem"><svg class="icon" aria-hidden="true"><use href="#icon-globe"></use></svg></span>
-      <div><h2 id="childRequestsTitle">Báo trang bị chặn nhầm</h2><p>Nếu trang em cần bị chặn, em có thể nhờ ba mẹ xem lại.</p></div>
-    </header>
-    <form id="falseBlock" class="feature-form">
-      <label>Tên miền website<input id="reportedDomain" maxlength="253" required placeholder="school.example" aria-describedby="childDomainHelp" autocapitalize="none" spellcheck="false"></label>
-      <div><button id="sendFalseBlock" type="submit">Gửi cho bố mẹ</button></div>
-      <p id="childDomainHelp" class="hint full">Em chỉ cần nhập tên miền, ví dụ school.example.</p>
-    </form>
-    <p id="falseBlockResult" role="status"></p>
   </section>
   <section id="childResponses" class="child-panel" tabindex="-1" aria-labelledby="childResponsesTitle">
     <header class="child-section-head">
@@ -2341,6 +2315,10 @@ const fields=['timezone','quota','schedule','application_rules','domain_rules','
 function message(text) { showToast(text); }
 function operation(key,body){let serialized=JSON.stringify(body), old=pending.get(key);if(!old||old.serialized!==serialized){old={serialized,id:crypto.randomUUID()};pending.set(key,old)}return old.id}
 async function api(path, method = 'GET', body, headers = {}) {
+  if (childScope && currentActor?.role === 'parent') {
+    if (method !== 'GET') throw Error('Bản xem trước chỉ cho phép đọc dữ liệu.');
+    headers = {...headers, 'X-Child-Preview':childScope};
+  }
   let response;
   try {
     response = await fetch('/api/v1' + path, {method,
@@ -2378,18 +2356,8 @@ async function init(selected) {
   const {data:actor} = await api('/auth/me');
   currentActor = actor;
   if (actor.role === 'child-view' && actor.child_scope_id) {
-    childScope = actor.child_scope_id;
-    $('childReportSlot').append($('reports'));
-    $('reports').hidden = false;
-    $('reportTitle').textContent = 'Báo cáo của em';
-    $('reportWeekLabel').textContent = 'Chọn tuần em muốn xem';
-    $('dailyChartTitle').textContent = 'Mỗi ngày em dùng máy bao lâu?';
-    $('weeklyChartTitle').textContent = 'Thời gian dùng máy qua từng tuần';
-    $('reportWebCategoriesTitle').textContent = 'Nhóm website máy hỏi địa chỉ hôm nay';
-    $('reports').tabIndex = -1;
-    $('downloadCsv').hidden = true;
-    setSessionView(actor.role);
-    await refreshChild();
+    // Older scoped sessions cannot return to a parent account without signing in.
+    await enterPreview(actor.child_scope_id);
     return;
   }
   if (actor.role !== 'parent' || actor.child_scope_id) throw Error('Phiên hiện tại không có quyền xem hồ sơ.');
