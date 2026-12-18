@@ -920,11 +920,11 @@ def test_two_way_season_sync_central_config_ping_pong_and_child_isolation(tmp_pa
     assert "if (localStorage.getItem(key) !== null) return;" not in html
     assert "ogk-season-rev" in html
 
-    # 6. Child UI prefs remain 100% isolated from root season toggles
+    # 6. Child UI prefs remain 100% isolated from root season toggles (and locked to Light Mode Only)
     child_prefs = tmp_path / "child_ui_prefs.json"
-    save_child_ui_prefs(True, "dark", prefs_path=child_prefs)
+    save_child_ui_prefs(True, "light", prefs_path=child_prefs)
     save_ui_config(tmp_path, {"season": "default"})
     assert load_ui_config(tmp_path)["season"] == "default"
-    assert load_child_ui_prefs(child_prefs) == {"child_christmas": True, "child_theme": "dark"}
+    assert load_child_ui_prefs(child_prefs) == {"child_christmas": True, "child_theme": "light"}
     assert json.loads(child_prefs.read_text(encoding="utf-8"))["child_christmas"] is True
 
