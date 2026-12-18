@@ -17,7 +17,17 @@ import win32gui
 import win32ts
 
 from .ipc import TRAY_START_TIMEOUT, exchange
-from .child_board import CANVAS, INK, MUTED, SURFACE, ChildBoard, scrollable
+from .child_board import (
+    CANVAS,
+    INK,
+    MUTED,
+    SURFACE,
+    ChildBoard,
+    apply_tk_dwm_titlebar,
+    enable_windows_dpi_awareness,
+    get_window_dpr,
+    scrollable,
+)
 from .notices import STARTUP, block_message, friendly_notice
 from .protocol import normalize_domain
 from .activity_windows import tray_sample
@@ -62,26 +72,43 @@ class Tray:
         self.last_action = None
         self.last_result = {}
         self.pending = {}
+        self._ext_win_frame = None
+        self._ext_win_cards: list[tk.Frame] = []
+        self._ext_win_labels: list[tuple[tk.Label, str, str]] = []
+
+        enable_windows_dpi_awareness()
         self.root = tk.Tk()
+        self.dpr = get_window_dpr(self.root)
         self.root.title(TITLE_FULL)
-        self.root.geometry(f"780x{min(780, max(410, self.root.winfo_screenheight() - 100))}")
+        init_w = int(round(780 * self.dpr))
+        init_h = min(int(round(780 * self.dpr)), max(int(round(410 * self.dpr)), self.root.winfo_screenheight() - 100))
+        self.root.geometry(f"{init_w}x{init_h}")
         self.root.minsize(420, 410)
         self.root.configure(background=CANVAS)
         self.root.protocol("WM_DELETE_WINDOW", self.root.withdraw)
+
+        self.style = ttk.Style(self.root)
+        try:
+            self.style.theme_use("clam")
+        except tk.TclError:
+            pass
+        self.style.configure("Child.TButton", font=("Segoe UI", 11), padding=(10, 7))
+
         self.board = ChildBoard(
             self.root, refresh=lambda: self.enqueue("refresh_view"),
             more_time=lambda: self.submit("more_time", None), report_domain=self.report_domain,
             submit_task=lambda task: self.enqueue("task_submit", task_id=task),
             emergency=self.emergency, pair=self.pair,
+            on_appearance_change=self._apply_board_appearance,
         )
         self.banner, self.block = self.board.banner, self.board.block
         self.feedback, self.request_notice = self.board.feedback, self.board.request_notice
-        ttk.Style(self.root).configure("Child.TButton", font=("Segoe UI", 11), padding=(10, 7))
         self.extension_status = tk.StringVar()
         self.extension_box = tk.Frame(self.board.extras, bg=SURFACE, padx=16, pady=8)
-        self.label(self.extension_box, text="Tiện ích trình duyệt", bg=SURFACE, bold=True)
-        self.label(self.extension_box, textvariable=self.extension_status, bg=SURFACE)
+        self._ext_box_title = self.label(self.extension_box, text="Tiện ích trình duyệt", bg=SURFACE, bold=True)
+        self._ext_box_status = self.label(self.extension_box, textvariable=self.extension_status, bg=SURFACE)
         self.extension_button = self.button(self.extension_box, "Hướng dẫn cài tiện ích", self.extension_guide)
+        self._apply_board_appearance(self.board.palette())
 
         self.taskbar_created = win32gui.RegisterWindowMessage("TaskbarCreated")
         cls = win32gui.WNDCLASS()
@@ -192,6 +219,70 @@ class Tray:
         except OSError:
             self.extension_note.set("Chưa mở được trình duyệt. Em hãy tự mở Edge hoặc Chrome.")
 
+    def _apply_board_appearance(self, pal: dict):
+        canvas_bg = str(pal.get("canvas", CANVAS))
+        surface_bg = str(pal.get("surface", SURFACE))
+        ink_fg = str(pal.get("ink", INK))
+        muted_fg = str(pal.get("muted", MUTED))
+        border_col = str(pal.get("border") or "#d6ccfa")
+        primary_bg = str(pal.get("primary_bg", "#603cb5"))
+        primary_fg = str(pal.get("primary_fg", "#ffffff"))
+        active_bg = str(pal.get("active_bg", "#5037ad"))
+        active_fg = str(pal.get("active_fg", "#ffffff"))
+        dis_fg = str(pal.get("disabled_fg", "#94a3b8"))
+        dark = bool(pal.get("dark", False))
+
+        self.root.configure(background=canvas_bg)
+        apply_tk_dwm_titlebar(self.root, canvas_bg, ink_fg, dark=dark)
+
+        self.style.configure(
+            "Child.TButton",
+            font=("Segoe UI", 11, "bold" if pal.get("christmas") else "normal"),
+            padding=(10, 7),
+            background=primary_bg if pal.get("christmas") else surface_bg,
+            foreground=primary_fg if pal.get("christmas") else ink_fg,
+            bordercolor=border_col,
+            fieldbackground=surface_bg,
+            insertcolor=ink_fg,
+            disabledforeground=dis_fg,
+        )
+        self.style.map(
+            "Child.TButton",
+            background=[("active", active_bg), ("disabled", surface_bg)],
+            foreground=[("active", active_fg), ("disabled", dis_fg)],
+        )
+
+        if hasattr(self, "extension_box") and self.extension_box.winfo_exists():
+            self.extension_box.configure(
+                bg=surface_bg,
+                highlightbackground=border_col,
+                highlightthickness=1 if pal.get("christmas") else 0,
+            )
+            self._ext_box_title.configure(bg=surface_bg, fg=ink_fg)
+            self._ext_box_status.configure(bg=surface_bg, fg=muted_fg if pal.get("christmas") else ink_fg)
+
+        ext_win = getattr(self, "extension_window", None)
+        if ext_win is not None and ext_win.winfo_exists():
+            ext_win.configure(bg=canvas_bg)
+            if self._ext_win_frame is not None and self._ext_win_frame.winfo_exists():
+                self._ext_win_frame.configure(bg=canvas_bg)
+                self._ext_win_frame._scroll_canvas.configure(bg=canvas_bg)
+                self._ext_win_frame._scroll_outer.configure(bg=canvas_bg)
+            for card in self._ext_win_cards:
+                if card.winfo_exists():
+                    card.configure(
+                        bg=surface_bg,
+                        highlightbackground=border_col,
+                        highlightthickness=1 if pal.get("christmas") else 0,
+                    )
+            for lbl, bg_role, fg_role in self._ext_win_labels:
+                if lbl.winfo_exists():
+                    lbl.configure(
+                        bg=surface_bg if bg_role == "surface" else canvas_bg,
+                        fg=muted_fg if fg_role == "muted" else ink_fg,
+                    )
+            apply_tk_dwm_titlebar(ext_win, canvas_bg, ink_fg, dark=dark)
+
     def extension_guide(self):
         """Step-by-step install of agent/study_extension in this child's own browser profile.
         Edge/Chrome only install extensions silently from their stores, and they refuse edge://
@@ -199,14 +290,32 @@ class Tray:
         if getattr(self, "extension_window", None) is not None and self.extension_window.winfo_exists():
             self.extension_window.lift()
             return
-        window = self.extension_window = tk.Toplevel(self.root, bg=CANVAS)
+        pal = self.board.palette()
+        canvas_bg = str(pal.get("canvas", CANVAS))
+        surface_bg = str(pal.get("surface", SURFACE))
+        ink_fg = str(pal.get("ink", INK))
+        muted_fg = str(pal.get("muted", MUTED))
+        window = self.extension_window = tk.Toplevel(self.root, bg=canvas_bg)
         window.title("Cài tiện ích OpenGuard Kids")
-        window.geometry("560x560")
-        frame = scrollable(window)
+        win_sz = int(round(560 * self.dpr))
+        window.geometry(f"{win_sz}x{min(win_sz, max(440, self.root.winfo_screenheight() - 100))}")
+        frame = self._ext_win_frame = scrollable(window, bg=canvas_bg)
+        self._ext_win_cards = []
+        self._ext_win_labels = []
         self.extension_note = tk.StringVar()
-        self.label(frame, text="Cài tiện ích OpenGuard Kids", size=15, bold=True)
-        self.label(frame, text="Tiện ích giúp đóng ngay trang bố mẹ vừa chặn và tính giờ học. "
-                               "Tiện ích chỉ gửi tên miền của tab đang mở cho ứng dụng trên máy này.", fg=MUTED)
+        self._ext_win_labels.append((
+            self.label(frame, text="Cài tiện ích OpenGuard Kids", bg=canvas_bg, fg=ink_fg, size=15, bold=True),
+            "canvas", "ink",
+        ))
+        self._ext_win_labels.append((
+            self.label(
+                frame,
+                text="Tiện ích giúp đóng ngay trang bố mẹ vừa chặn và tính giờ học. "
+                     "Tiện ích chỉ gửi tên miền của tab đang mở cho ứng dụng trên máy này.",
+                bg=canvas_bg, fg=muted_fg,
+            ),
+            "canvas", "muted",
+        ))
         steps = (
             ("1. Mở trình duyệt Edge (hoặc Chrome).", "Mở trình duyệt", self.open_browser),
             (f"2. Dán địa chỉ {EXTENSION_PAGE} vào thanh địa chỉ rồi nhấn Enter. "
@@ -220,13 +329,24 @@ class Tray:
             ("6. Mở một trang web bất kỳ. Ô Tiện ích trình duyệt trong OpenGuard Kids sẽ báo đã kết nối.", None, None),
         )
         for text, button, action in steps:
-            card = tk.Frame(frame, bg=SURFACE, padx=12, pady=8)
+            card = tk.Frame(frame, bg=surface_bg, padx=12, pady=8)
             card.pack(fill="x", padx=12, pady=4)
-            self.label(card, text=text, bg=SURFACE)
+            self._ext_win_cards.append(card)
+            self._ext_win_labels.append((
+                self.label(card, text=text, bg=surface_bg, fg=ink_fg),
+                "surface", "ink",
+            ))
             if button:
                 self.button(card, button, action)
-        self.label(frame, text=f"Thư mục tiện ích: {EXTENSION_DIR}", fg=MUTED, size=9)
-        self.label(frame, textvariable=self.extension_note, bold=True)
+        self._ext_win_labels.append((
+            self.label(frame, text=f"Thư mục tiện ích: {EXTENSION_DIR}", bg=canvas_bg, fg=muted_fg, size=9),
+            "canvas", "muted",
+        ))
+        self._ext_win_labels.append((
+            self.label(frame, textvariable=self.extension_note, bg=canvas_bg, fg=ink_fg, bold=True),
+            "canvas", "ink",
+        ))
+        self._apply_board_appearance(pal)
 
     def emergency(self):
         messagebox.showinfo(TITLE, "Nếu em cần giúp đỡ, hãy gọi Tổng đài bảo vệ trẻ em 111. "

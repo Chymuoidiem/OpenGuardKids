@@ -830,3 +830,61 @@ def test_bridge_festive_sync_and_watch_over_real_https_spki_pin(app, tmp_path, m
         assert offline["server_online"] is False
         assert offline["standalone"] is True
         assert elapsed < 1.5
+
+
+def test_two_way_season_sync_central_config_ping_pong_and_child_isolation(tmp_path):
+    """Verify Central (.ogk-launcher-config.json + FestiveAudioCoordinator) <-> Desktop sync,
+    ping-pong guard, and 100% Child UI independence (dashboard/ kept untouched from main)."""
+    import json
+    import os
+    from agent.child_board import load_child_ui_prefs, save_child_ui_prefs
+
+    themes_dir = tmp_path / "themes"
+    (themes_dir / "christmas").mkdir(parents=True)
+    (themes_dir / "christmas" / "carol.mp3").write_bytes(b"ID3" + b"\x00" * 32)
+
+    # 1. Start with central config on christmas (rev 1)
+    save_ui_config(tmp_path, {"season": "christmas"})
+    coord = FestiveAudioCoordinator(themes_dir=themes_dir, config_root=tmp_path)
+    pl = coord.list_playlists()
+    assert pl["season"] == "christmas"
+    assert pl["season_seq"] >= 1
+
+    # 2. Central toggles Christmas OFF -> updates coordinator AND persists .ogk-launcher-config.json
+    res_off = coord.handle_lease(
+        {"client_id": "web-1", "kind": "web", "action": "set_season", "season": "default", "want_play": False},
+        client_host="127.0.0.1",
+    )
+    assert res_off["season"] == "default"
+    seq_after_off = res_off["season_seq"]
+    assert load_ui_config(tmp_path)["season"] == "default"
+
+    # 3. Ping-pong guard: identical set_season does NOT increment season_seq
+    res_dup = coord.handle_lease(
+        {"client_id": "web-1", "kind": "web", "action": "set_season", "season": "default", "want_play": False},
+        client_host="127.0.0.1",
+    )
+    assert res_dup["season_seq"] == seq_after_off
+
+    # 4. Desktop (Root UI) toggles Christmas ON via BaseBridgeAPI -> updates .ogk-launcher-config.json
+    #    and coordinator adopts it on refresh_active_theme() / list_playlists()
+    api = BaseBridgeAPI(tmp_path)
+    try:
+        api.set_season("christmas", seq=1)
+        assert load_ui_config(tmp_path)["season"] == "christmas"
+        cfg_file = tmp_path / ".ogk-launcher-config.json"
+        st = cfg_file.stat()
+        os.utime(cfg_file, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000))
+        assert coord.refresh_active_theme() is True
+        assert coord.list_playlists()["season"] == "christmas"
+    finally:
+        api.stop_pusher()
+
+    # 5. Child UI prefs remain 100% isolated from root season toggles (and locked to Light Mode Only)
+    child_prefs = tmp_path / "child_ui_prefs.json"
+    save_child_ui_prefs(True, "light", prefs_path=child_prefs)
+    save_ui_config(tmp_path, {"season": "default"})
+    assert load_ui_config(tmp_path)["season"] == "default"
+    assert load_child_ui_prefs(child_prefs) == {"child_christmas": True, "child_theme": "light"}
+    assert json.loads(child_prefs.read_text(encoding="utf-8"))["child_christmas"] is True
+
