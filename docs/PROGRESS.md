@@ -1,5 +1,21 @@
 # Tiến độ OpenGuard Kids
 
+## Cập nhật giao diện Desktop WebView2 & Web Dashboard lễ hội trên nhánh riêng (18/12/2026)
+
+- Hạng mục hoàn thành:
+  - Hợp nhất gói giao diện mới vào nhánh riêng `feat/ui-refresh-festive` mà không chạm vào bất kỳ tệp thực thi hệ thống/Agent/CSDL/API nghiệp vụ nào (`agent/*`, `install_child_agent.py`, `hyperv_lab.py`, `run_app.*`, `run_lan_server.py`, `scripts/*`, `server/migrations/*`, `server/seed/*`, các mô-đun nghiệp vụ trong `server/app/*`).
+  - Nâng cấp Web Dashboard ([`dashboard/index.html`](../dashboard/index.html), [`dashboard/dashboard.js`](../dashboard/dashboard.js)) với hệ thống 4 bảng màu (Sáng/Tối × Mặc định/Giáng sinh), hiệu ứng tuyết rơi Canvas hỗ trợ `prefers-reduced-motion` và đồng bộ nhạc Web Audio API dưới nguyên trạng `DASHBOARD_CSP`, giữ nguyên 100% tính năng mới trên `main` (xem trước chỉ đọc `X-Child-Preview`, hủy khóa `cancel_lock`, bật/tắt quy tắc website, phân trang yêu cầu theo con trỏ thời gian + ID, SSE nhiệm vụ).
+  - Bổ sung giao diện Trung tâm điều khiển Desktop trên Edge WebView2 ([`ui/*`](../ui/index.html), [`server/app/desktop_shell.py`](../server/app/desktop_shell.py), [`server/app/desktop_bridge.py`](../server/app/desktop_bridge.py), [`start_openguardkids.py`](../start_openguardkids.py)) hỗ trợ đầy đủ 30 phương thức bridge: quản lý mật khẩu `demo.parent` (che nhật ký, Hiện/Sao chép/Đặt lại theo đúng CSDL chế độ đang chọn), chọn IP Tailscale và mở `browser_origin` chứng chỉ công khai, mở cửa sổ mô phỏng `--demo-child` (`ChildBoard`), điều khiển VM Hyper-V và xác thực mở khóa theo SPKI pin hồ sơ đã lưu.
+  - Bổ sung bộ điều phối âm thanh lễ hội [`server/app/festive_sync.py`](../server/app/festive_sync.py) và các route `/festive-audio/*` trong [`server/app/main.py`](../server/app/main.py) kèm tài nguyên cục bộ `audio/themes/*` và `svg/*` (100% ngoại tuyến, không gọi Google Fonts/CDN).
+- Tệp thay đổi: `.gitignore`, `pyproject.toml`, `uv.lock`, `dashboard/index.html`, `dashboard/dashboard.js`, `start_openguardkids.py`, `server/app/main.py`, `server/app/desktop_shell.py`, `server/app/desktop_bridge.py`, `server/app/festive_sync.py`, `ui/{index.html,tokens.css,styles.css,components.js,festive.js,app.js}`, `svg/{desktop-festive-symbols.svg,web-icons-and-festive-symbols.svg}`, `audio/themes/{christmas/christmas-1..3.mp3,classic/README.txt}`, `tests/test_festive_ui_bridge.py`, `docs/{DECISIONS.md,PROGRESS.md,IMPLEMENTATION_PLAN.md,REQUIREMENTS_MATRIX.md}`.
+- Kiểm thử đã chạy và kết quả thực tế:
+  - `uv lock --check` và `python -m compileall -q server agent start_openguardkids.py install_child_agent.py tests`: đạt, không lỗi.
+  - `node --check` trên `dashboard/dashboard.js`, `ui/app.js`, `ui/components.js`, `ui/festive.js`: đạt, 0 lỗi cú pháp.
+  - Toàn bộ bộ kiểm thử tự động `.\.venv\Scripts\python.exe -m pytest -q -rA`: **342 passed in 321.90s** (0 failed, 0 skipped), gồm toàn bộ 331 ca kiểm thử hệ thống/thuật toán sẵn có và 11 ca mới trong [`tests/test_festive_ui_bridge.py`](../tests/test_festive_ui_bridge.py).
+- Giới hạn hiện có & công việc còn lại:
+  - Kiểm thử tự động xác minh cầu nối `pywebview`, DWM `ctypes`, TLS SPKI pin và DOM/CSS/JS; bước trải nghiệm trực quan cửa sổ WebView2 trên DPI cao cùng các bài nghiệm thu phần cứng hai máy/điện thoại 4G/5G và VM sạch vẫn tiếp tục theo kế hoạch E2E.
+- Bước tiếp theo: nghiệm thu E2E trên VM sạch và thiết bị thứ hai theo [kế hoạch triển khai](IMPLEMENTATION_PLAN.md).
+
 ## Đổi Wi-Fi làm dừng khay và khóa nhầm hết giờ (13/12/2026)
 
 - Thử hai thiết bị: laptop Windows 10 làm Máy Con, máy chủ trên PC qua Tailscale (`Dùng IP Tailscale`). Cùng Wi-Fi và qua điểm phát di động (Tailscale DERP Singapore, ping 93–213 ms) đều ghép đôi, báo trực tuyến, gửi và duyệt yêu cầu thêm giờ được. Phát hiện hai lỗi.

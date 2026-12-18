@@ -1,5 +1,11 @@
 # Ma trận yêu cầu OpenGuard Kids
 
+## Cập nhật tầng giao diện Desktop & Web trên nhánh `feat/ui-refresh-festive` ngày 18/12/2026
+
+| Phạm vi | Đã kiểm chứng | Còn cần kiểm tra |
+|---|---|---|
+| ARC04, F504, NT02, D26, D49 | `tests/test_festive_ui_bridge.py` (11 ca) cùng toàn bộ **342/342 ca** pytest xác nhận tài nguyên 100% nội bộ (không CDN/Google Fonts), không có HTML sink hay inline event handler, giữ nguyên `DASHBOARD_CSP`, đồng bộ âm thanh qua TLS gắn SPKI pin và tương thích đầy đủ 19 ca `test_dashboard_*` cùng `test_child_board.py`. | Kiểm tra hiển thị trực quan cửa sổ Edge WebView2 ở các mức phóng đại DPI khác nhau trên Windows 10/11 và thiết bị di động thật. |
+
 ## Kiểm tra liên kết giao diện ngày 17/12/2026
 
 | Phạm vi | Đã kiểm chứng | Còn cần kiểm tra |
