@@ -926,58 +926,63 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
     import tkinter as tk
     from tkinter import filedialog, messagebox, simpledialog, ttk
 
-    from agent import child_board as board
-
-    CANVAS, SURFACE, BORDER = board.CANVAS, board.SURFACE, board.BORDER
-    HEADER = "#103C2F" if board.CHRISTMAS else board.BUTTON
-    HEADER_SUB = "#E3F3EC"
-    ACCENT, ACCENT_HOVER, ACCENT_ACTIVE = board.BUTTON, "#144D3B", "#10382C"
-    ACCENT_SOFT, ACCENT_BORDER = board.MINT, board.ACCENT
-    INK, MUTED, SUBTLE_BG = board.INK, board.MUTED, board.SUBTLE
-    OK_BG, OK_BORDER, OK_FG = board.MINT, BORDER, board.TEAL
-    WARN_BG, WARN_BORDER, WARN_FG = board.PEACH, BORDER, board.AMBER
-    ERR_BG, ERR_BORDER, ERR_FG = board.PINK, BORDER, board.ROSE
+    CANVAS = "#f3f5fa"
+    SURFACE = "#ffffff"
+    BORDER = "#dfe5f0"
+    HEADER = "#2b2546"
+    HEADER_SUB = "#cbd5e1"
+    ACCENT = "#4f46e5"
+    ACCENT_HOVER = "#4338ca"
+    ACCENT_ACTIVE = "#3730a3"
+    ACCENT_SOFT = "#eef2ff"
+    ACCENT_BORDER = "#818cf8"
+    INK = "#1e293b"
+    MUTED = "#64748b"
+    SUBTLE_BG = "#f8fafc"
+    OK_BG, OK_BORDER, OK_FG = "#ecfdf5", "#a7f3d0", "#047857"
+    WARN_BG, WARN_BORDER, WARN_FG = "#fffbeb", "#fde68a", "#b45309"
+    ERR_BG, ERR_BORDER, ERR_FG = "#fef2f2", "#fecaca", "#b91c1c"
     LOG_BG, LOG_FG = "#0f172a", "#e2e8f0"
 
     BTN_PALETTES = {
         "primary": {
             "bg": ACCENT, "fg": "#ffffff", "hover": ACCENT_HOVER, "active": ACCENT_ACTIVE,
-            "border": ACCENT, "dis_bg": SUBTLE_BG, "dis_fg": MUTED, "dis_border": BORDER,
+            "border": ACCENT, "dis_bg": "#a5b4fc", "dis_fg": "#f8fafc", "dis_border": "#a5b4fc",
             "font": ("Segoe UI", 10, "bold"), "padx": 14, "pady": 7,
         },
         "secondary": {
-            "bg": SUBTLE_BG, "fg": INK, "hover": ACCENT_SOFT, "active": ACCENT_SOFT,
-            "border": BORDER, "dis_bg": SUBTLE_BG, "dis_fg": MUTED, "dis_border": BORDER,
+            "bg": "#f8fafc", "fg": INK, "hover": "#eef2ff", "active": "#e0e7ff",
+            "border": "#cbd5e1", "dis_bg": "#f1f5f9", "dis_fg": "#94a3b8", "dis_border": "#e2e8f0",
             "font": ("Segoe UI", 10), "padx": 11, "pady": 7,
         },
         "ghost": {
-            "bg": ACCENT_SOFT, "fg": board.ACCENT, "hover": ACCENT_SOFT, "active": BORDER,
-            "border": BORDER, "dis_bg": SUBTLE_BG, "dis_fg": MUTED, "dis_border": BORDER,
+            "bg": "#eef2ff", "fg": ACCENT, "hover": "#e0e7ff", "active": "#c7d2fe",
+            "border": "#c7d2fe", "dis_bg": "#f1f5f9", "dis_fg": "#94a3b8", "dis_border": "#e2e8f0",
             "font": ("Segoe UI", 10, "bold"), "padx": 11, "pady": 7,
         },
         "safety": {
-            "bg": OK_BG, "fg": OK_FG, "hover": OK_BG, "active": OK_BG,
-            "border": OK_BORDER, "dis_bg": SUBTLE_BG, "dis_fg": MUTED, "dis_border": BORDER,
+            "bg": OK_BG, "fg": OK_FG, "hover": "#d1fae5", "active": "#a7f3d0",
+            "border": OK_BORDER, "dis_bg": "#f1f5f9", "dis_fg": "#94a3b8", "dis_border": "#e2e8f0",
             "font": ("Segoe UI", 10, "bold"), "padx": 11, "pady": 7,
         },
         "danger": {
-            "bg": ERR_BG, "fg": ERR_FG, "hover": ERR_BG, "active": ERR_BG,
-            "border": ERR_BORDER, "dis_bg": SUBTLE_BG, "dis_fg": MUTED, "dis_border": BORDER,
+            "bg": ERR_BG, "fg": ERR_FG, "hover": "#fee2e2", "active": "#fecaca",
+            "border": ERR_BORDER, "dis_bg": "#f8fafc", "dis_fg": "#94a3b8", "dis_border": "#e2e8f0",
             "font": ("Segoe UI", 10, "bold"), "padx": 11, "pady": 7,
         },
         "compact": {
-            "bg": SURFACE, "fg": INK, "hover": ACCENT_SOFT, "active": ACCENT_SOFT,
-            "border": BORDER, "dis_bg": SUBTLE_BG, "dis_fg": MUTED, "dis_border": BORDER,
+            "bg": "#ffffff", "fg": INK, "hover": "#eef2ff", "active": "#e0e7ff",
+            "border": "#cbd5e1", "dis_bg": "#f1f5f9", "dis_fg": "#94a3b8", "dis_border": "#e2e8f0",
             "font": ("Segoe UI", 9, "bold"), "padx": 10, "pady": 4,
         },
         "compact_primary": {
             "bg": ACCENT, "fg": "#ffffff", "hover": ACCENT_HOVER, "active": ACCENT_ACTIVE,
-            "border": ACCENT, "dis_bg": SUBTLE_BG, "dis_fg": MUTED, "dis_border": BORDER,
+            "border": ACCENT, "dis_bg": "#a5b4fc", "dis_fg": "#f8fafc", "dis_border": "#a5b4fc",
             "font": ("Segoe UI", 9, "bold"), "padx": 11, "pady": 4,
         },
         "compact_ghost": {
-            "bg": ACCENT_SOFT, "fg": board.ACCENT, "hover": ACCENT_SOFT, "active": BORDER,
-            "border": BORDER, "dis_bg": SUBTLE_BG, "dis_fg": MUTED, "dis_border": BORDER,
+            "bg": "#eef2ff", "fg": ACCENT, "hover": "#e0e7ff", "active": "#c7d2fe",
+            "border": "#c7d2fe", "dis_bg": "#f1f5f9", "dis_fg": "#94a3b8", "dis_border": "#e2e8f0",
             "font": ("Segoe UI", 9, "bold"), "padx": 10, "pady": 4,
         },
     }
@@ -1081,7 +1086,7 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
                             or (2 < y <= 12 and dx >= 7.3)
                             or (y > 12 and dx >= 8.5 * (1.0 - ((y - 12) / 10.5) ** 1.35) - 1.3)
                         )
-                        img.put(ACCENT_BORDER if edge else ACCENT, (x, y))
+                        img.put("#818cf8" if edge else "#4f46e5", (x, y))
             for px, py in ((8, 12), (9, 13), (10, 14), (11, 13), (12, 12), (13, 11), (14, 10), (15, 9)):
                 img.put("#ffffff", (px, py))
                 img.put("#ffffff", (px, py + 1))
@@ -1091,12 +1096,11 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
 
     root = tk.Tk()
     root.title("OpenGuard Kids – Trung Tâm Điều Khiển")
-    BASE_W, BASE_H = 880, min(740, max(590, root.winfo_screenheight() - 90))
+    BASE_W, BASE_H = 820, 590  # +30 px for the demo.parent password row
     root.geometry(f"{BASE_W}x{BASE_H}")
     root.minsize(720, 510)
     root.configure(background=CANVAS)
 
-    board.style_window(root)
     app_icon = make_shield_icon(root)
     if app_icon is not None:
         try:
@@ -1109,11 +1113,11 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
         style.theme_use("clam")
     except tk.TclError:
         pass
-    style.configure("OGK.TEntry", fieldbackground=SURFACE, foreground=INK, bordercolor=BORDER,
+    style.configure("OGK.TEntry", fieldbackground=SURFACE, foreground=INK, bordercolor="#cbd5e1",
                     lightcolor=SURFACE, darkcolor=SURFACE, padding=(8, 5))
     style.map("OGK.TEntry", bordercolor=[("focus", ACCENT)])
-    style.configure("OGK.TCombobox", fieldbackground=SURFACE, background=SUBTLE_BG, foreground=INK,
-                    bordercolor=BORDER, arrowcolor=MUTED, padding=(8, 4))
+    style.configure("OGK.TCombobox", fieldbackground=SURFACE, background="#f1f5f9", foreground=INK,
+                    bordercolor="#cbd5e1", arrowcolor=MUTED, padding=(8, 4))
     style.map("OGK.TCombobox",
               fieldbackground=[("readonly", SURFACE)],
               bordercolor=[("focus", ACCENT)],
@@ -1122,10 +1126,10 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
     style.configure("OGK.TCheckbutton", background=SURFACE, foreground=INK, font=("Segoe UI", 9))
     style.map("OGK.TCheckbutton", background=[("active", SURFACE)])
     style.configure("OGK.TNotebook", background=CANVAS, borderwidth=0)
-    style.configure("OGK.TNotebook.Tab", background=BORDER, foreground=MUTED,
+    style.configure("OGK.TNotebook.Tab", background="#e2e8f0", foreground=MUTED,
                     font=("Segoe UI", 9, "bold"), padding=(14, 7), borderwidth=0)
     style.map("OGK.TNotebook.Tab",
-              background=[("selected", SURFACE), ("active", ACCENT_SOFT)],
+              background=[("selected", SURFACE), ("active", "#eef2ff")],
               foreground=[("selected", ACCENT), ("active", INK)])
 
     defaults = infer_server_trust_defaults(ROOT, include_demo_profile=demo_child)
@@ -1201,7 +1205,7 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
     shield_cv.pack(side="left", padx=(0, 12))
     shield_cv.create_polygon(
         19, 3, 33, 8, 33, 19, 29, 28, 19, 35, 9, 28, 5, 19, 5, 8,
-        fill=ACCENT, outline=BORDER, width=1.6, smooth=False,
+        fill=ACCENT, outline="#a5b4fc", width=1.6, smooth=False,
     )
     shield_cv.create_line(13, 19, 17, 23, 25, 14, fill="#ffffff", width=2.4, capstyle="round", joinstyle="round")
 
@@ -1217,7 +1221,7 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
     ).pack(fill="x", pady=(2, 0))
 
     header_pill = tk.Label(
-        hdr, textvariable=header_pill_var, bg=HEADER, fg=HEADER_SUB,
+        hdr, textvariable=header_pill_var, bg="#3b345c", fg="#e2e8f0",
         font=("Segoe UI", 9, "bold"), padx=11, pady=5,
     )
     header_pill.pack(side="right", padx=(10, 0))
@@ -1286,8 +1290,8 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
             bg, bd, title_fg = ACCENT_SOFT, ACCENT, ACCENT
             c["badge"].configure(text="✓ Đang chọn", bg=ACCENT, fg="#ffffff")
         elif hovered:
-            bg, bd, title_fg = SUBTLE_BG, BORDER, INK
-            c["badge"].configure(text="Chọn", bg=ACCENT_SOFT, fg=board.ACCENT)
+            bg, bd, title_fg = "#f8faff", "#a5b4fc", INK
+            c["badge"].configure(text="Chọn", bg="#eef2ff", fg=ACCENT)
         else:
             bg, bd, title_fg = SURFACE, BORDER, INK
             c["badge"].configure(text="", bg=SURFACE, fg=MUTED)
@@ -1989,13 +1993,13 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
             snap = state["child_snapshot"]
             if snap.get("online"):
                 header_pill_var.set("🔒 Chế độ Trẻ · Online")
-                header_pill.configure(bg=OK_BG, fg=OK_FG)
+                header_pill.configure(bg="#065f46", fg="#d1fae5")
             elif child_running:
                 header_pill_var.set("🔒 Chế độ Trẻ · Đang đồng bộ")
                 header_pill.configure(bg="#78350f", fg="#fef3c7")
             else:
                 header_pill_var.set("🔒 Chế độ Trẻ")
-                header_pill.configure(bg=HEADER, fg=HEADER_SUB)
+                header_pill.configure(bg="#3b345c", fg="#e2e8f0")
             return
 
         if starting:
@@ -2007,22 +2011,22 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
             live_status_var.set(f"● Server & Máy Con đang chạy · {origin_var.get().strip()}")
             status_lbl.configure(fg=OK_FG)
             header_pill_var.set("● Server + Máy Con")
-            header_pill.configure(bg=OK_BG, fg=OK_FG)
+            header_pill.configure(bg="#065f46", fg="#d1fae5")
         elif running:
             live_status_var.set(f"● Server đang chạy · {origin_var.get().strip()}")
             status_lbl.configure(fg=OK_FG)
             header_pill_var.set("● Server đang chạy")
-            header_pill.configure(bg=OK_BG, fg=OK_FG)
+            header_pill.configure(bg="#065f46", fg="#d1fae5")
         elif child_running:
             live_status_var.set(f"● Máy Con đang chạy · {origin_var.get().strip()}")
             status_lbl.configure(fg=OK_FG)
             header_pill_var.set("● Máy Con đang chạy")
-            header_pill.configure(bg=OK_BG, fg=OK_FG)
+            header_pill.configure(bg="#065f46", fg="#d1fae5")
         else:
             live_status_var.set("○ Chưa chạy")
             status_lbl.configure(fg=MUTED)
             header_pill_var.set("○ Chưa chạy")
-            header_pill.configure(bg=HEADER, fg=HEADER_SUB)
+            header_pill.configure(bg="#3b345c", fg="#e2e8f0")
 
     def refresh_environment():
         cands = detect_lan_candidates_safe(ROOT)

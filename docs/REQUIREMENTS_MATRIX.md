@@ -4,7 +4,8 @@
 
 | Phạm vi | Đã kiểm chứng | Còn cần kiểm tra |
 |---|---|---|
-| Dashboard và giao diện con | 12 mục phụ huynh ở 390 và 1280 px không tràn ngang. Kiểm thử bảng màu trong `tests/test_bright_appearance.py`. | Đối chiếu trực quan bốn chế độ Tk trên nhiều mức DPI. |
+| Ứng dụng Máy Con | `tests/test_child_board.py` kiểm tra ngôi sao, nút và vòng thời gian màu tím theo `934c8ec`. | Kiểm tra bản cài trên máy ảo ở nhiều mức DPI. |
+| Dashboard và trình cài đặt | 12 mục phụ huynh ở 390 và 1280 px không tràn ngang. Kiểm thử bảng màu trong `tests/test_bright_appearance.py`. | Đối chiếu trực quan bốn chế độ của trình cài đặt trên nhiều mức DPI. |
 | Web Giáng sinh sáng | Chrome không tràn ngang ở 7 kích thước từ 320 đến 1586 px trên màn hình đăng nhập, tổng quan và giao diện con. Cả 12 mục phụ huynh đã được kiểm tra ở 390, 1024 và 1440 px. | Kiểm tra trên WebView2 của bản đóng gói. |
 
 ## Cập nhật tầng giao diện Desktop & Web trên nhánh `feat/ui-refresh-festive` ngày 18/12/2026

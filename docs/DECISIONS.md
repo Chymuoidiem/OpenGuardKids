@@ -236,5 +236,6 @@ Nhận định pháp lý trong DOCX được giữ dưới dạng mục tiêu LO
 
 ## Giao diện Giáng sinh trên Bright (18/12/2026)
 
-- D88 — Chỉ lưu mùa web khi người dùng chọn. Trình cài đặt độc lập và bảng của trẻ đọc cấu hình giao diện cục bộ khi khởi động. Màu nền tối Giáng sinh lấy theo `ui/tokens.css` (#040B07), thanh tiêu đề theo `desktop_shell.py` (0x00050604). Trang báo chặn nhận `season=christmas` khi được yêu cầu rõ ràng.
+- D88 — Chỉ lưu mùa web khi người dùng chọn. Trình cài đặt độc lập đọc cấu hình giao diện cục bộ khi khởi động. Bảng của trẻ dùng giao diện cố định theo D90. Màu nền tối Giáng sinh lấy theo `ui/tokens.css` (#040B07), thanh tiêu đề theo `desktop_shell.py` (0x00050604). Trang báo chặn nhận `season=christmas` khi được yêu cầu rõ ràng.
 - D89 — Trong chế độ Giáng sinh sáng, dùng chung một ảnh WebP trong suốt lưu trên máy chủ Bright. Tách ba vùng ảnh bằng CSS để bố trí xe tuần lộc, cụm nhà và cây thông theo chiều rộng màn hình. Giữ nguyên tùy chọn mùa và giao diện tối.
+- D90 — Bảng Máy Con, khay Windows và cửa sổ Tk dùng giao diện của `934c8ec`, độc lập với chủ đề WebView2. Cửa sổ Tk phục vụ cả bản mô phỏng và chế độ dự phòng.

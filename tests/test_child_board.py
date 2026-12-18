@@ -85,6 +85,17 @@ def descendants(widget):
         yield from descendants(item)
 
 
+def test_child_board_uses_classic_star_and_purple_timer(board):
+    _, ui, _ = board
+    assert ui.greeting["bg"] == "#eee8ff"
+    assert ui.actions[0]["bg"] == ui.pair["bg"] == "#603cb5"
+    assert ui.ring.itemcget(ui.arc, "outline") == "#7554d5"
+    assert ui.ring.itemcget(ui.clock, "fill") == "#5037ad"
+    assert any(widget.itemcget(item, "fill") == "#ffda62"
+               for widget in descendants(ui.frame) if isinstance(widget, tk.Canvas)
+               for item in widget.find_all() if widget.type(item) == "polygon")
+
+
 def test_board_navigation_and_updates(board):
     root, ui, calls = board
     ui.render({"enrolled": False})

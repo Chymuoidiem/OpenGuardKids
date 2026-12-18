@@ -2,6 +2,8 @@
 
 ## Xem thử Bright (18/12/2026)
 
+Đã khôi phục giao diện Máy Con theo `934c8ec`. Khi thử gói cài mới trên máy ảo Windows, kiểm tra ngôi sao và vòng thời gian màu tím ở các mức DPI khác nhau.
+
 Đã hoàn thành giao diện Giáng sinh sáng trên web. Khi đóng gói, kiểm tra lại việc phân phối `dashboard/winter-light.webp` trong bản cài đặt.
 
 Đã kiểm tra bố cục web trên Chrome và mở các cửa sổ Windows với dữ liệu mẫu. Bước tiếp theo là đối chiếu màu thanh tiêu đề và tỷ lệ hiển thị trên nhiều màn hình Windows.

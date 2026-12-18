@@ -1,5 +1,11 @@
 # Tiến độ OpenGuard Kids
 
+## Khôi phục giao diện ứng dụng Máy Con (18/12/2026)
+
+- `agent/child_board.py`, `agent/tray.py` và `start_openguardkids.py` khớp với `934c8ec`. WebView2, dashboard, trình cài đặt và trang báo chặn giữ nguyên.
+- Cập nhật `tests/test_child_board.py` và `tests/test_bright_appearance.py`. Cả 36 kiểm thử đã chọn đều đạt, gồm giao diện Tk, trình cài, WebView2, khay Windows và ghép đôi bằng gói xuất trong môi trường mô phỏng.
+- Chưa thử bản cài trên máy Windows riêng. Bước tiếp theo là kiểm tra giao diện từ khay hệ thống trên máy ảo.
+
 ## Xem thử Giáng sinh trên Bright (18/12/2026)
 
 - Cập nhật `dashboard/index.html`, `dashboard/dashboard.js`, `install_child_agent.py`, `start_openguardkids.py`, `agent/child_board.py`, `agent/tray.py` và `agent/study_extension/blocked.{html,js}`.
