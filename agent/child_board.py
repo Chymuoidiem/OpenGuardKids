@@ -1374,12 +1374,18 @@ class _BLENDFUNCTION(ctypes.Structure):
 
 
 class _Win32SnowOverlay:
-    """Full-window, 100% click-through, per-pixel alpha 3-layer snowfall overlay on Windows.
+    """Full-window, 100% click-through snowfall matching the Parent Desktop UI (ui/festive.js).
 
-    Uses Win32 UpdateLayeredWindow + msimg32.AlphaBlend (< 1 ms/frame) so blurred bokeh
-    snowflakes and 6-branch icy-blue crystals glide smoothly across the entire ChildBoard
-    without blocking any click, scroll, or focus and with 0% CPU when disabled.
+    Replicates ui/festive.js Light Christmas mode faithfully via Win32 UpdateLayeredWindow
+    + msimg32.AlphaBlend (< 1 ms/frame):
+      - Rotating double-branched 6-point icy-slate snow crystals
+      - Twinkling 4-point warm gold stars (pulsing alpha)
+      - Scroll-responsive parallax acceleration, wind drift & burst snowfalls
+      - Live accumulating anti-aliased bottom snowbank (icy aura + white snowdrift + sky-blue rim)
     """
+
+    BIN_SIZE = 18
+    BURST_CAP = 24
 
     def __init__(self, target_widget, dpr: float = 1.0):
         self._target = target_widget
@@ -1389,14 +1395,30 @@ class _Win32SnowOverlay:
         self._active = False
         self._paused = False
         self._after_id: str | None = None
+        self._last_ts = 0.0
         self._buf_w = 0
         self._buf_h = 0
         self._mem_dc = 0
         self._hbmp = 0
         self._old_bmp = 0
         self._bits_ptr = 0
+        self._bank_dc = 0
+        self._bank_bmp = 0
+        self._bank_old = 0
+        self._bank_bits = 0
+        self._bank_w = 0
+        self._bank_h = 0
+        self._bank_dirty = True
+        self._bank_frame_skip = 0
+        self._bin_count = 0
+        self._bin_dx = float(self.BIN_SIZE)
+        self._snow_map: list[float] = []
+        self._snow_cap: list[float] = []
+        self._scroll_vel = 0.0
+        self._wind_vel = 0.0
         self._sprites: dict[str, list[tuple[int, int, int, int, int]]] = {}
-        self._particles: list[dict[str, float | int | str]] = []
+        self._particles: list[dict[str, float | int | str | bool]] = []
+        self._burst_pool: list[dict[str, float | int | str | bool]] = []
         self._win32_ready = False
         self._init_win32_api()
 
@@ -1462,119 +1484,114 @@ class _Win32SnowOverlay:
             return
         s = self._dpr
 
-        # Layer 1: Close Blur Bokeh (12px-22px) — bright #FFFFFF core -> #93C5FD/#60A5FA icy halo + blue glow
-        bokeh_list = []
-        for base_d, halo_rgb, peak_a in (
-            (22, (96, 165, 250), 0.56),
-            (17, (147, 197, 253), 0.52),
-            (14, (59, 130, 246), 0.46),
+        # 1) Double-branched 6-point snow crystals matching ui/festive.js drawCrystal()
+        #    3 sizes x 6 rotation angles (smooth rotation, icy-slate blue #5C7C91 visible on light bg)
+        for tier, base_r, stroke_rgb in (
+            ("crystal_lg", 5.2, (74, 114, 146)),
+            ("crystal_md", 4.1, (82, 122, 152)),
+            ("crystal_sm", 3.1, (92, 130, 158)),
         ):
-            dim = max(12, int(round(base_d * s)))
+            frames = []
+            rad = base_r * s
+            dim = max(9, int(ceil(rad * 2.45)) | 1)
             cx = cy = dim * 0.5
-            mr = dim * 0.48
-            buf = bytearray(dim * dim * 4)
-            pos = 0
-            for y in range(dim):
-                for x in range(dim):
-                    d = hypot((x + 0.5) - cx, (y + 0.5) - cy) / mr
-                    if d < 1.0:
-                        if d < 0.34:
-                            mix = d / 0.34
-                            r = 255 + (halo_rgb[0] - 255) * (mix * 0.38)
-                            g = 255 + (halo_rgb[1] - 255) * (mix * 0.38)
-                            b = 255 + (halo_rgb[2] - 255) * (mix * 0.25)
-                            a = peak_a * (1.0 - 0.14 * mix)
-                        else:
-                            t = (d - 0.34) / 0.66
-                            r = halo_rgb[0] * (1.0 - 0.22 * t) + 59 * (0.22 * t)
-                            g = halo_rgb[1] * (1.0 - 0.22 * t) + 130 * (0.22 * t)
-                            b = halo_rgb[2] * (1.0 - 0.12 * t) + 246 * (0.12 * t)
-                            a = peak_a * ((1.0 - t) ** 1.75)
-                        pa = max(0.0, min(1.0, a))
-                        buf[pos] = int(b * pa + 0.5)
-                        buf[pos + 1] = int(g * pa + 0.5)
-                        buf[pos + 2] = int(r * pa + 0.5)
-                        buf[pos + 3] = int(pa * 255.0 + 0.5)
-                    pos += 4
-            sp = self._make_dib_sprite(dim, bytes(buf))
-            if sp:
-                bokeh_list.append(sp)
-        self._sprites["bokeh"] = bokeh_list
+            line_hw = max(0.55, 0.55 * s)
+            aa_edge = max(1.35, 1.35 * s)
+            for rot_i in range(6):
+                rot = rot_i * (pi / 18.0)
+                segs: list[tuple[float, float, float, float]] = []
+                for k in range(3):
+                    a = rot + k * (pi / 3.0)
+                    ca, sa = cos(a), sin(a)
+                    segs.append((cx - ca * rad, cy - sa * rad, cx + ca * rad, cy + sa * rad))
+                    if base_r >= 3.3:
+                        la, ra = a + pi / 3.0, a - pi / 3.0
+                        tip = rad * 0.28
+                        for sign in (1.0, -1.0):
+                            bx, by = cx + sign * ca * rad * 0.62, cy + sign * sa * rad * 0.62
+                            segs.append((bx, by, bx + sign * cos(la) * tip, by + sign * sin(la) * tip))
+                            segs.append((bx, by, bx + sign * cos(ra) * tip, by + sign * sin(ra) * tip))
+                        if base_r >= 4.0:
+                            tip2 = rad * 0.19
+                            for sign in (1.0, -1.0):
+                                ix, iy = cx + sign * ca * rad * 0.36, cy + sign * sa * rad * 0.36
+                                segs.append((ix, iy, ix + sign * cos(la) * tip2, iy + sign * sin(la) * tip2))
+                                segs.append((ix, iy, ix + sign * cos(ra) * tip2, iy + sign * sin(ra) * tip2))
+                buf = bytearray(dim * dim * 4)
+                pos = 0
+                for y in range(dim):
+                    py = y + 0.5
+                    for x in range(dim):
+                        px = x + 0.5
+                        md = 999.0
+                        for ax, ay, bx, by in segs:
+                            dd = _seg_dist(px, py, ax, ay, bx, by)
+                            if dd < md:
+                                md = dd
+                        if md < aa_edge:
+                            cov = 1.0 if md <= line_hw else (1.0 - (md - line_hw) / (aa_edge - line_hw))
+                            a = max(0.0, min(1.0, cov * 0.88))
+                            buf[pos] = int(stroke_rgb[2] * a + 0.5)
+                            buf[pos + 1] = int(stroke_rgb[1] * a + 0.5)
+                            buf[pos + 2] = int(stroke_rgb[0] * a + 0.5)
+                            buf[pos + 3] = int(a * 255.0 + 0.5)
+                        pos += 4
+                sp = self._make_dib_sprite(dim, bytes(buf))
+                if sp:
+                    frames.append(sp)
+            self._sprites[tier] = frames
 
-        # Layer 2: Midground 6-branch icy-blue Snow Crystals (10px-18px, 3 angles) with soft blue-slate glow
-        crystal_list = []
-        for base_d, rot_off in ((18, 0.0), (15, 0.26), (12, 0.52)):
-            dim = max(11, int(round(base_d * s)))
+        # 2) Twinkling 4-point warm gold stars matching ui/festive.js drawStar4() (#825E18 / #B8892D)
+        star_frames = []
+        star_rgb = (182, 134, 42)
+        for base_r, rot in ((4.2, 0.0), (3.5, 0.20), (3.0, 0.40), (4.0, 0.60)):
+            rad = base_r * s
+            inner = rad * 0.34
+            dim = max(9, int(ceil(rad * 2.5)) | 1)
             cx = cy = dim * 0.5
-            rad = dim * 0.42
-            segs: list[tuple[float, float, float, float]] = []
-            for k in range(3):
-                ang = rot_off + k * pi / 3.0
-                dx, dy = cos(ang) * rad, sin(ang) * rad
-                segs.append((cx - dx, cy - dy, cx + dx, cy + dy))
-                for sign in (-1.0, 1.0):
-                    bx, by = cx + sign * dx * 0.56, cy + sign * dy * 0.56
-                    for off in (pi / 3.0, -pi / 3.0):
-                        tx = bx + sign * cos(ang + off) * (rad * 0.34)
-                        ty = by + sign * sin(ang + off) * (rad * 0.34)
-                        segs.append((bx, by, tx, ty))
+            pts = []
+            for k in range(8):
+                ang = rot + k * (pi / 4.0)
+                rr = rad if k % 2 == 0 else inner
+                pts.append((cx + cos(ang) * rr, cy + sin(ang) * rr))
+            sub = (0.25, 0.75)
             buf = bytearray(dim * dim * 4)
             pos = 0
-            core_w = max(0.85, 0.95 * s)
-            glow_w = max(2.2, 2.35 * s)
             for y in range(dim):
-                py = y + 0.5
                 for x in range(dim):
-                    px = x + 0.5
-                    md = 999.0
-                    for ax, ay, bx, by in segs:
-                        dd = _seg_dist(px, py, ax, ay, bx, by)
-                        if dd < md:
-                            md = dd
-                    if md < glow_w:
-                        if md <= core_w:
-                            # Crisp icy white-blue crystal stroke (#DBEAFE/#BAE6FD)
-                            a = 0.86
-                            r, g, b = 224, 242, 254
-                        else:
-                            # Soft cool blue-slate shadow/outline rgba(59, 130, 246, 0.42)
-                            t = (md - core_w) / (glow_w - core_w)
-                            a = 0.46 * ((1.0 - t) ** 1.35)
-                            r, g, b = 59, 130, 246
-                        buf[pos] = int(b * a + 0.5)
-                        buf[pos + 1] = int(g * a + 0.5)
-                        buf[pos + 2] = int(r * a + 0.5)
+                    hits = 0
+                    for oy in sub:
+                        for ox in sub:
+                            if _point_in_poly(x + ox, y + oy, pts):
+                                hits += 1
+                    if hits:
+                        a = (hits / 4.0) * 0.92
+                        buf[pos] = int(star_rgb[2] * a + 0.5)
+                        buf[pos + 1] = int(star_rgb[1] * a + 0.5)
+                        buf[pos + 2] = int(star_rgb[0] * a + 0.5)
                         buf[pos + 3] = int(a * 255.0 + 0.5)
                     pos += 4
             sp = self._make_dib_sprite(dim, bytes(buf))
             if sp:
-                crystal_list.append(sp)
-        self._sprites["crystal"] = crystal_list
+                star_frames.append(sp)
+        self._sprites["star"] = star_frames
 
-        # Layer 3: Background Soft Dust Flakes (4px-8px, #BFDBFE / #CBD5E1)
-        dust_list = []
-        for base_d, rgb, peak_a in ((8, (191, 219, 254), 0.55), (6, (147, 197, 253), 0.48), (5, (203, 213, 225), 0.52)):
-            dim = max(5, int(round(base_d * s)))
-            cx = cy = dim * 0.5
-            mr = dim * 0.47
-            buf = bytearray(dim * dim * 4)
-            pos = 0
-            for y in range(dim):
-                for x in range(dim):
-                    d = hypot((x + 0.5) - cx, (y + 0.5) - cy) / mr
-                    if d < 1.0:
-                        a = peak_a * ((1.0 - d * d) ** 1.45)
-                        buf[pos] = int(rgb[2] * a + 0.5)
-                        buf[pos + 1] = int(rgb[1] * a + 0.5)
-                        buf[pos + 2] = int(rgb[0] * a + 0.5)
-                        buf[pos + 3] = int(a * 255.0 + 0.5)
-                    pos += 4
-            sp = self._make_dib_sprite(dim, bytes(buf))
-            if sp:
-                dust_list.append(sp)
-        self._sprites["dust"] = dust_list
+    def _free_bank(self) -> None:
+        if self._bank_dc:
+            if self._bank_old:
+                self._g.SelectObject(self._bank_dc, self._bank_old)
+                self._bank_old = 0
+            if self._bank_bmp:
+                self._g.DeleteObject(self._bank_bmp)
+                self._bank_bmp = 0
+            self._g.DeleteDC(self._bank_dc)
+            self._bank_dc = 0
+        self._bank_bits = 0
+        self._bank_w = 0
+        self._bank_h = 0
 
     def _free_backbuffer(self) -> None:
+        self._free_bank()
         if self._mem_dc:
             if self._old_bmp:
                 self._g.SelectObject(self._mem_dc, self._old_bmp)
@@ -1587,6 +1604,78 @@ class _Win32SnowOverlay:
         self._bits_ptr = 0
         self._buf_w = 0
         self._buf_h = 0
+
+    def _init_snow_grid(self, w: int, h: int) -> None:
+        next_count = max(24, int(ceil(w / self.BIN_SIZE)) + 1)
+        old_map = self._snow_map
+        old_count = self._bin_count
+        max_center = min(34.0 * self._dpr, max(18.0 * self._dpr, h * 0.044))
+        max_edge = min(68.0 * self._dpr, max(36.0 * self._dpr, h * 0.088))
+        next_map = [0.0] * next_count
+        next_cap = [0.0] * next_count
+        for i in range(next_count):
+            u = i / (next_count - 1)
+            edge_boost = cos(u * pi) ** 2
+            hill = 0.86 + 0.14 * sin(u * pi * 3.0 + 0.6)
+            cap = (max_center + (max_edge - max_center) * edge_boost) * hill
+            next_cap[i] = cap
+            if old_map and old_count >= 2:
+                pos = u * (old_count - 1)
+                i0 = int(pos)
+                i1 = min(old_count - 1, i0 + 1)
+                t = pos - i0
+                next_map[i] = min(cap, old_map[i0] * (1.0 - t) + old_map[i1] * t)
+            else:
+                # Start with a gentle fresh winter dusting so the icy snowbank edge is subtly visible immediately
+                next_map[i] = min(cap, (3.2 + 5.0 * edge_boost) * hill * self._dpr)
+        self._bin_count = next_count
+        self._bin_dx = w / max(1, next_count - 1)
+        self._snow_map = next_map
+        self._snow_cap = next_cap
+        self._smooth_snow_step(2)
+        self._bank_dirty = True
+
+    def _sample_snow_at(self, x: float) -> float:
+        if not self._snow_map or self._bin_count < 2:
+            return 0.0
+        pos = max(0.0, min(float(self._bin_count - 1), x / self._bin_dx))
+        i0 = int(pos)
+        i1 = min(self._bin_count - 1, i0 + 1)
+        t = pos - i0
+        return self._snow_map[i0] * (1.0 - t) + self._snow_map[i1] * t
+
+    def _deposit_snow_at(self, x: float, amount: float) -> None:
+        if not self._snow_map or self._bin_count < 3:
+            return
+        idx = max(0, min(self._bin_count - 1, int(round(x / self._bin_dx))))
+        for offset, weight in ((-2, 0.10), (-1, 0.22), (0, 0.36), (1, 0.22), (2, 0.10)):
+            b = idx + offset
+            if 0 <= b < self._bin_count:
+                cap = self._snow_cap[b]
+                headroom = max(0.18, 1.0 - self._snow_map[b] / max(1.0, cap))
+                self._snow_map[b] = min(cap, self._snow_map[b] + amount * weight * headroom)
+        self._bank_dirty = True
+
+    def _smooth_snow_step(self, passes: int = 1) -> None:
+        n = self._bin_count
+        if n < 3 or not self._snow_map:
+            return
+        sm = self._snow_map
+        cap = self._snow_cap
+        for _ in range(passes):
+            sc = list(sm)
+            for i in range(n - 1):
+                diff = sc[i] - sc[i + 1]
+                if diff > 1.8:
+                    move = (diff - 1.8) * 0.24
+                    sc[i] -= move
+                    sc[i + 1] += move
+                elif diff < -1.8:
+                    move = (-diff - 1.8) * 0.24
+                    sc[i] += move
+                    sc[i + 1] -= move
+            for i in range(n):
+                sm[i] = cap[i] if sc[i] > cap[i] else sc[i]
 
     def _ensure_backbuffer(self, w: int, h: int) -> bool:
         if w <= 8 or h <= 8:
@@ -1614,43 +1703,171 @@ class _Win32SnowOverlay:
         self._bits_ptr = int(bits.value)
         self._buf_w = w
         self._buf_h = h
+        self._init_snow_grid(w, h)
+
+        # Dedicated bottom snowbank strip DIB (<= 96px tall)
+        bank_h = min(96, max(48, int(ceil(max(self._snow_cap) * 1.28)) + 8))
+        sdc2 = self._u.GetDC(0)
+        bdc = self._g.CreateCompatibleDC(sdc2)
+        self._u.ReleaseDC(0, sdc2)
+        if bdc:
+            bbmi = _BITMAPINFOHEADER(
+                biSize=ctypes.sizeof(_BITMAPINFOHEADER),
+                biWidth=w, biHeight=-bank_h, biPlanes=1, biBitCount=32,
+            )
+            bbits = ctypes.c_void_p()
+            bbmp = self._g.CreateDIBSection(bdc, ctypes.byref(bbmi), 0, ctypes.byref(bbits), None, 0)
+            if bbmp and bbits.value:
+                self._bank_old = self._g.SelectObject(bdc, bbmp)
+                self._bank_dc = bdc
+                self._bank_bmp = bbmp
+                self._bank_bits = int(bbits.value)
+                self._bank_w = w
+                self._bank_h = bank_h
+                self._bank_dirty = True
+            else:
+                self._g.DeleteDC(bdc)
         return True
+
+    def _rebuild_snowbank_dib(self) -> None:
+        """Render the exact 3-layer Light-mode snowbank from ui/festive.js onto the bottom strip DIB."""
+        if not self._bank_dc or not self._bank_bits or not self._snow_map:
+            return
+        w, bh = self._bank_w, self._bank_h
+        peak = max(self._snow_map)
+        if peak < 0.25:
+            ctypes.memset(self._bank_bits, 0, w * bh * 4)
+            self._bank_dirty = False
+            return
+
+        # Pre-sample smooth snow surface height & aura height per column (every 2px for ultra-fast <0.5ms rebuild)
+        sm = self._snow_map
+        n_bins = self._bin_count
+        inv_dx = 1.0 / max(1.0, self._bin_dx)
+        step = 2
+        cols = (w + step - 1) // step
+        main_y = [float(bh)] * cols
+        aura_y = [float(bh)] * cols
+        for ci in range(cols):
+            x = ci * step
+            pos = x * inv_dx
+            if pos >= n_bins - 1:
+                hv = sm[n_bins - 1]
+            else:
+                i0 = int(pos)
+                t = pos - i0
+                hv = sm[i0] * (1.0 - t) + sm[i0 + 1] * t
+            if hv > 0.08:
+                main_y[ci] = max(2.0, bh - hv)
+                ripple = sin(pos * 0.42 + 1.35) * min(1.4, hv * 0.22)
+                aura_y[ci] = max(0.0, bh - max(0.0, hv * 1.22 + ripple))
+
+        # Colors matching ui/festive.js renderSnowbank(isLight=True):
+        # Aura: rgba(156, 210, 246, 0.58)
+        # Body: linear gradient rgba(255,255,255,0.99) -> rgba(226,243,255,0.97)
+        # Rim : rgba(66, 168, 232, 0.95), width ~2px
+        aura_px = bytes((int(246 * 0.58), int(210 * 0.58), int(156 * 0.58), int(255 * 0.58)))
+        rim_px = bytes((int(232 * 0.95), int(168 * 0.95), int(66 * 0.95), int(255 * 0.95)))
+        zero_px = b"\x00\x00\x00\x00"
+        buf = bytearray(w * bh * 4)
+        top_row = max(0, int(min(aura_y)) - 1)
+        span = max(1.0, bh - top_row)
+
+        for y in range(top_row, bh):
+            grad_t = (y - top_row) / span
+            br = int((255 + (226 - 255) * grad_t) * 0.98)
+            bg = int((255 + (243 - 255) * grad_t) * 0.98)
+            bb = int(255 * 0.98)
+            body_px = bytes((bb, bg, br, 250))
+            row_off = y * w * 4
+            yf = float(y)
+            for ci in range(cols):
+                my = main_y[ci]
+                ay = aura_y[ci]
+                if yf < ay - 1.0:
+                    continue
+                if yf >= my + 1.6:
+                    px = body_px
+                elif yf >= my - 0.6:
+                    px = rim_px
+                elif yf >= ay:
+                    px = aura_px
+                else:
+                    cov = max(0.0, min(1.0, yf - (ay - 1.0))) * 0.58
+                    px = bytes((int(246 * cov), int(210 * cov), int(156 * cov), int(255 * cov)))
+                off = row_off + (ci * step) * 4
+                buf[off : off + 4] = px
+                if off + 8 <= row_off + w * 4:
+                    buf[off + 4 : off + 8] = px
+        ctypes.memmove(self._bank_bits, bytes(buf), len(buf))
+        self._bank_dirty = False
+
+    def _make_particle(self, w: int, h: int, rng: random.Random, *, random_y: bool, is_burst: bool) -> dict[str, float | int | str | bool]:
+        roll = rng.random()
+        if is_burst:
+            kind = "crystal_lg" if roll < 0.45 else "crystal_md"
+        elif roll < 0.22:
+            kind = "star"
+        elif roll < 0.50:
+            kind = "crystal_lg"
+        elif roll < 0.78:
+            kind = "crystal_md"
+        else:
+            kind = "crystal_sm"
+        return {
+            "kind": kind,
+            "x": rng.uniform(0.0, float(w)),
+            "y": rng.uniform(0.0, float(h)) if random_y else -10.0 - rng.uniform(0.0, 24.0),
+            "vy": (rng.uniform(0.60, 1.25) if is_burst else rng.uniform(0.26, 0.68)) * self._dpr,
+            "depth": rng.uniform(0.9, 1.5) if is_burst else rng.uniform(0.6, 1.25),
+            "amp": rng.uniform(0.16, 0.48) * self._dpr,
+            "freq": rng.uniform(0.006, 0.014),
+            "phase": rng.uniform(0.0, 2.0 * pi),
+            "rot": rng.uniform(0.0, 6.0),
+            "rot_speed": rng.uniform(-0.045, 0.045),
+            "alpha": rng.uniform(0.65, 1.0) if is_burst else rng.uniform(0.54, 0.96),
+            "burst": is_burst,
+            "active": not is_burst,
+        }
 
     def _ensure_particles(self, w: int, h: int) -> None:
         if self._particles:
             return
         rng = random.Random(20261225)
-        # 36 particles total across 3 depth layers (within 28-45 spec)
-        plan = [("bokeh", 9), ("crystal", 13), ("dust", 14)]
-        for layer, count in plan:
-            pool = self._sprites.get(layer) or []
-            if not pool:
-                continue
-            for i in range(count):
-                if layer == "bokeh":
-                    vy = rng.uniform(1.5, 2.5) * self._dpr
-                    amp = rng.uniform(0.55, 1.15) * self._dpr
-                    freq = rng.uniform(0.025, 0.05)
-                elif layer == "crystal":
-                    vy = rng.uniform(0.95, 1.55) * self._dpr
-                    amp = rng.uniform(0.45, 0.95) * self._dpr
-                    freq = rng.uniform(0.035, 0.065)
-                else:
-                    vy = rng.uniform(0.45, 0.85) * self._dpr
-                    amp = rng.uniform(0.18, 0.45) * self._dpr
-                    freq = rng.uniform(0.02, 0.045)
-                self._particles.append({
-                    "layer": layer,
-                    "idx": i % len(pool),
-                    "x": rng.uniform(0.0, float(w)),
-                    "y": rng.uniform(0.0, float(h)),
-                    "vy": vy,
-                    "amp": amp,
-                    "phase": rng.uniform(0.0, 2.0 * pi),
-                    "freq": freq,
-                    "spin": rng.uniform(0.02, 0.05),
-                    "spin_acc": rng.uniform(0.0, 3.0),
-                })
+        target = max(24, min(42, int(round((w * h) / 26000))))
+        self._particles = [self._make_particle(w, h, rng, random_y=True, is_burst=False) for _ in range(target)]
+        self._burst_pool = [self._make_particle(w, h, rng, random_y=False, is_burst=True) for _ in range(self.BURST_CAP)]
+
+    def apply_scroll_impulse(self, dy: float) -> None:
+        """Scroll-responsive parallax acceleration & snow burst matching ui/festive.js."""
+        if not self._active or self._paused or self._buf_w <= 0:
+            return
+        if dy > 1.5:
+            clamped = min(dy, 110.0)
+            self._scroll_vel = min(18.0, self._scroll_vel + clamped * 0.085)
+            self._wind_vel = max(-2.2, min(2.2, self._wind_vel + (random.random() - 0.5) * 0.45))
+            spawn_n = min(6, max(1, int(round(clamped / 18.0))))
+            spawned = 0
+            for bf in self._burst_pool:
+                if spawned >= spawn_n:
+                    break
+                if not bf["active"]:
+                    bf["active"] = True
+                    bf["x"] = random.uniform(0.0, float(self._buf_w))
+                    bf["y"] = -8.0 - random.uniform(0.0, self._buf_h * 0.12)
+                    bf["phase"] = random.uniform(0.0, 2.0 * pi)
+                    bf["vy"] = random.uniform(0.65, 1.35) * self._dpr
+                    spawned += 1
+            # Subtle snowbank settle on scroll
+            ratio = min(0.015, clamped * 0.00014)
+            if self._snow_map and ratio > 0:
+                for i in range(self._bin_count):
+                    floor = self._snow_cap[i] * 0.72
+                    if self._snow_map[i] > floor:
+                        self._snow_map[i] = floor + (self._snow_map[i] - floor) * (1.0 - ratio * 0.45)
+                self._bank_dirty = True
+        elif dy < -1.5:
+            self._scroll_vel = max(-2.2, self._scroll_vel + max(dy, -60.0) * 0.025)
 
     def start(self) -> bool:
         if not self._win32_ready:
@@ -1669,7 +1886,6 @@ class _Win32SnowOverlay:
                 ov.update_idletasks()
                 hwnd = int(ov.winfo_id())
                 ex = int(self._u.GetWindowLongW(hwnd, -20))
-                # WS_EX_LAYERED | WS_EX_TRANSPARENT (click-through) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
                 self._u.SetWindowLongW(hwnd, -20, ex | 0x00080000 | 0x00000020 | 0x08000000 | 0x00000080)
                 ov.deiconify()
                 self._win = ov
@@ -1677,8 +1893,9 @@ class _Win32SnowOverlay:
             else:
                 self._win.deiconify()
             self._ensure_sprites()
+            self._last_ts = time.perf_counter()
             if self._after_id is None:
-                self._after_id = self._target.after(28, self._tick)
+                self._after_id = self._target.after(20, self._tick)
             return True
         except Exception:
             self.stop()
@@ -1705,6 +1922,51 @@ class _Win32SnowOverlay:
         self._paused = False
         self.start()
 
+    def _step_particle(self, p: dict[str, float | int | str | bool], w: int, h: int, dt: float) -> None:
+        kind = str(p["kind"])
+        pool = self._sprites.get(kind)
+        if not pool:
+            return
+        phase = float(p["phase"]) + float(p["freq"]) * dt
+        depth = float(p["depth"])
+        scroll_drop = (self._scroll_vel * 0.28 * depth) if self._scroll_vel > 0 else (self._scroll_vel * 0.08 * depth)
+        ny = float(p["y"]) + (float(p["vy"]) + scroll_drop) * dt
+        nx = float(p["x"]) + (sin(phase) * float(p["amp"]) + self._wind_vel * 0.22 * depth) * dt
+        rot = (float(p["rot"]) + (float(p["rot_speed"]) + self._scroll_vel * 0.008) * dt) % len(pool)
+
+        if nx < -12.0:
+            nx = float(w) + 10.0
+        elif nx > w + 12.0:
+            nx = -10.0
+
+        if kind == "star":
+            if ny > h + 10.0:
+                ny = -10.0
+                nx = random.uniform(0.0, float(w))
+            alpha_f = 0.34 + 0.22 * sin(phase * 1.4)
+        else:
+            surface_y = h - self._sample_snow_at(nx) * 0.92
+            if ny + 3.0 >= surface_y:
+                self._deposit_snow_at(nx, (3.4 if p["burst"] else 2.4) * self._dpr)
+                if p["burst"]:
+                    p["active"] = False
+                    return
+                ny = -10.0
+                nx = random.uniform(0.0, float(w))
+            alpha_f = float(p["alpha"])
+
+        p["phase"], p["x"], p["y"], p["rot"] = phase, nx, ny, rot
+        sp_dc, _, _, sw, sh = pool[int(rot) % len(pool)]
+        dx = int(nx - sw * 0.5)
+        dy = int(ny - sh * 0.5)
+        if dx + sw <= 0 or dy + sh <= 0 or dx >= w or dy >= h:
+            return
+        a_byte = max(20, min(255, int(round(alpha_f * 255.0))))
+        self._m.AlphaBlend(
+            self._mem_dc, dx, dy, sw, sh, sp_dc, 0, 0, sw, sh,
+            _BLENDFUNCTION(0, 0, a_byte, 1),
+        )
+
     def _tick(self) -> None:
         self._after_id = None
         if not self._active or self._paused or not self._win32_ready:
@@ -1728,52 +1990,54 @@ class _Win32SnowOverlay:
             if not self._ensure_backbuffer(w, h):
                 return
             self._ensure_particles(w, h)
+
+            now = time.perf_counter()
+            dt = min(2.5, max(0.2, (now - self._last_ts) / 0.0166667)) if self._last_ts else 1.0
+            self._last_ts = now
+            self._scroll_vel *= 0.90 ** dt
+            if abs(self._scroll_vel) < 0.01:
+                self._scroll_vel = 0.0
+            self._wind_vel *= 0.95 ** dt
+            if abs(self._wind_vel) < 0.01:
+                self._wind_vel = 0.0
+
             ctypes.memset(self._bits_ptr, 0, w * h * 4)
-            bf = _BLENDFUNCTION(0, 0, 255, 1)
             for p in self._particles:
-                layer = str(p["layer"])
-                pool = self._sprites.get(layer)
-                if not pool:
-                    continue
-                phase = float(p["phase"]) + float(p["freq"])
-                nx = float(p["x"]) + sin(phase) * float(p["amp"]) + 0.14 * self._dpr
-                ny = float(p["y"]) + float(p["vy"])
-                if ny > h + 20.0:
-                    ny = -20.0
-                    nx = (nx + 53.0) % max(40.0, float(w))
-                if nx > w + 20.0:
-                    nx = -18.0
-                elif nx < -20.0:
-                    nx = float(w) + 16.0
-                p["phase"], p["x"], p["y"] = phase, nx, ny
-                if layer == "crystal":
-                    p["spin_acc"] = (float(p["spin_acc"]) + float(p["spin"])) % len(pool)
-                    sp_idx = int(p["spin_acc"])
-                else:
-                    sp_idx = int(p["idx"]) % len(pool)
-                sp_dc, _, _, sw, sh = pool[sp_idx]
-                dx = int(nx - sw * 0.5)
-                dy = int(ny - sh * 0.5)
-                if dx + sw <= 0 or dy + sh <= 0 or dx >= w or dy >= h:
-                    continue
-                self._m.AlphaBlend(self._mem_dc, dx, dy, sw, sh, sp_dc, 0, 0, sw, sh, bf)
+                self._step_particle(p, w, h, dt)
+            for bf in self._burst_pool:
+                if bf["active"]:
+                    self._step_particle(bf, w, h, dt)
+
+            self._smooth_snow_step(1)
+            self._bank_frame_skip = (self._bank_frame_skip + 1) % 3
+            if self._bank_dirty and self._bank_frame_skip == 0:
+                self._rebuild_snowbank_dib()
+            if self._bank_dc and self._bank_h > 0:
+                self._m.AlphaBlend(
+                    self._mem_dc, 0, h - self._bank_h, self._bank_w, self._bank_h,
+                    self._bank_dc, 0, 0, self._bank_w, self._bank_h,
+                    _BLENDFUNCTION(0, 0, 255, 1),
+                )
 
             sdc = self._u.GetDC(0)
             pt_dst = _wintypes.POINT(rx, ry)
             sz = _wintypes.SIZE(w, h)
             pt_src = _wintypes.POINT(0, 0)
+            bf_full = _BLENDFUNCTION(0, 0, 255, 1)
             self._u.UpdateLayeredWindow(
                 self._hwnd, sdc, ctypes.byref(pt_dst), ctypes.byref(sz),
-                self._mem_dc, ctypes.byref(pt_src), 0, ctypes.byref(bf), 2,
+                self._mem_dc, ctypes.byref(pt_src), 0, ctypes.byref(bf_full), 2,
             )
             self._u.ReleaseDC(0, sdc)
-            self._after_id = self._target.after(28, self._tick)
+            self._after_id = self._target.after(22, self._tick)
         except Exception:
             self._after_id = None
 
     def stop(self) -> None:
         self._active = False
         self._paused = False
+        self._scroll_vel = 0.0
+        self._wind_vel = 0.0
         if self._after_id is not None:
             try:
                 self._target.after_cancel(self._after_id)
@@ -1781,6 +2045,10 @@ class _Win32SnowOverlay:
                 pass
             self._after_id = None
         self._particles.clear()
+        self._burst_pool.clear()
+        self._snow_map.clear()
+        self._snow_cap.clear()
+        self._bin_count = 0
         if self._win is not None:
             try:
                 if self._win.winfo_exists():
@@ -2334,6 +2602,12 @@ class ChildBoard:
         self.frame.bind("<Unmap>", self._on_unmap, add="+")
         self.frame.bind("<Map>", self._on_map, add="+")
         self.frame.bind("<Destroy>", self._on_destroy, add="+")
+        self.frame.winfo_toplevel().bind(
+            "<MouseWheel>",
+            lambda e: self._snow_overlay.apply_scroll_impulse(-float(getattr(e, "delta", 0)) * 0.55)
+            if self.christmas else None,
+            add="+",
+        )
 
         if self.christmas:
             self.apply_appearance()
