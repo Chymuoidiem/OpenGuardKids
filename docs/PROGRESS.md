@@ -1,5 +1,12 @@
 # Tiến độ OpenGuard Kids
 
+## Xem thử Giáng sinh trên Bright (18/12/2026)
+
+- Cập nhật `dashboard/index.html`, `dashboard/dashboard.js`, `install_child_agent.py`, `start_openguardkids.py`, `agent/child_board.py`, `agent/tray.py` và `agent/study_extension/blocked.{html,js}`.
+- Cả 114 kiểm thử liên quan đều đạt. Sau lần chỉnh CSS cuối, chạy lại 30 kiểm thử web và cầu nối, tất cả đều đạt. Tám kiểm thử mới trong `tests/test_bright_appearance.py` xác minh bảng màu và cấu hình lỗi. Node kiểm tra cú pháp thành công cho cả hai tệp JavaScript.
+- Đã xem thử 12 mục phụ huynh, đăng nhập, giao diện của con và hai trạng thái báo chặn bằng dữ liệu mẫu. Các cửa sổ Windows dùng hồ sơ riêng. Chưa nghiệm thu ghép đôi hay cài dịch vụ trên máy thật.
+- Đã cập nhật nền Giáng sinh sáng trong `dashboard/index.html`, `dashboard/dashboard.js` và `dashboard/winter-light.webp`. Thêm đường dẫn phục vụ ảnh trong `server/app/main.py` và kiểm thử trong `tests/test_dashboard_shell.py`. Sau lần chỉnh bố cục cuối, 51 kiểm thử liên quan đều đạt. Chrome đã kiểm tra chuyển sáng/tối, bật/tắt Giáng sinh và giảm chuyển động với dữ liệu mẫu.
+
 ## Cập nhật giao diện Desktop WebView2 & Web Dashboard lễ hội trên nhánh riêng (18/12/2026)
 
 - Hạng mục hoàn thành:

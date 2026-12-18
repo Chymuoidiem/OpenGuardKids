@@ -184,3 +184,13 @@ def test_dashboard_action_links_keep_navigation_and_download_semantics(client):
     assert tag == "a"
     assert "action-link" in attrs["class"].split()
     assert "download" in attrs
+
+
+def test_light_christmas_art_is_served_locally(client):
+    page = client.get("/").text
+    assert 'url("/winter-light.webp")' in page
+    art = client.get("/winter-light.webp")
+    assert art.status_code == 200
+    assert art.headers["content-type"] == "image/webp"
+    assert art.headers["x-content-type-options"] == "nosniff"
+    assert art.content[:4] == b"RIFF" and art.content[8:12] == b"WEBP"

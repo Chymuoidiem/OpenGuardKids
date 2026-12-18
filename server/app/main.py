@@ -144,6 +144,11 @@ def create_app(config: Settings | None = None, *, clock=time.time):
         return FileResponse(DASHBOARD / "dashboard.js", media_type="text/javascript",
                             headers={"X-Content-Type-Options": "nosniff"})
 
+    @app.get("/winter-light.webp", include_in_schema=False)
+    def winter_illustrations():
+        return FileResponse(DASHBOARD / "winter-light.webp", media_type="image/webp",
+                            headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=86400"})
+
     async def _parse_festive_json(request: Request) -> dict:
         raw = await request.body()
         if len(raw) > 4096:

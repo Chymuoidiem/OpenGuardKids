@@ -233,3 +233,8 @@ Nhận định pháp lý trong DOCX được giữ dưới dạng mục tiêu LO
 
 - D86 — Tầng hiển thị Desktop (`ui/*`, `server/app/desktop_shell.py`, `server/app/desktop_bridge.py`, `start_openguardkids.py`) chạy trên Edge WebView2 qua `pywebview` thuần Python kết hợp `ctypes` đồng bộ màu thanh tiêu đề Windows DWM (4 bảng màu Sáng/Tối × Mặc định/Giáng sinh) và gom thông điệp đẩy UI chu kỳ 55 ms. Chế độ `--demo-child` và môi trường thiếu `ui/index.html` (như gói cài Máy Con đã xuất) tự động chuyển về giao diện Tkinter sẵn có (`ChildBoard`) mà không sửa đổi `agent/*` hay `install_child_agent.py`.
 - D87 — Đồng bộ nhạc và mùa lễ hội (`/festive-audio/*`, `server/app/festive_sync.py`) tách biệt khỏi `/api/v1/*` (`include_in_schema=False`), phát MP3 trên Web bằng `fetch` + Web Audio API dưới nguyên trạng `DASHBOARD_CSP` (`connect-src 'self'`), ưu tiên một nguồn phát trên cùng máy (Web ưu tiên, Desktop nhường quyền qua HTTPS gắn SPKI pin `agent.transport.spki_pin`), không dùng CDN hay tài nguyên mạng ngoài.
+
+## Giao diện Giáng sinh trên Bright (18/12/2026)
+
+- D88 — Chỉ lưu mùa web khi người dùng chọn. Trình cài đặt độc lập và bảng của trẻ đọc cấu hình giao diện cục bộ khi khởi động. Màu nền tối Giáng sinh lấy theo `ui/tokens.css` (#040B07), thanh tiêu đề theo `desktop_shell.py` (0x00050604). Trang báo chặn nhận `season=christmas` khi được yêu cầu rõ ràng.
+- D89 — Trong chế độ Giáng sinh sáng, dùng chung một ảnh WebP trong suốt lưu trên máy chủ Bright. Tách ba vùng ảnh bằng CSS để bố trí xe tuần lộc, cụm nhà và cây thông theo chiều rộng màn hình. Giữ nguyên tùy chọn mùa và giao diện tối.

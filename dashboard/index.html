@@ -67,6 +67,7 @@
       }
     }
     let choice = read();
+    let manual = false;
     function apply(fromUser = false) {
       const active = choice === 'christmas';
       root.dataset.season = active ? 'christmas' : 'default';
@@ -93,6 +94,7 @@
       bind() {
         const toggle = document.getElementById('seasonToggle');
         toggle.addEventListener('click', () => {
+          manual = true;
           choice = root.dataset.season === 'christmas' ? 'default' : 'christmas';
           try { localStorage.setItem(key, choice); } catch {  }
           apply(true);
@@ -100,10 +102,11 @@
         apply(false);
       },
       setExternal(nextSeason) {
+        if (manual) return;
+        try { if (localStorage.getItem(key) !== null) return; } catch {}
         const normalized = nextSeason === 'christmas' ? 'christmas' : 'default';
         if (choice === normalized && root.dataset.season === normalized) return;
         choice = normalized;
-        try { localStorage.setItem(key, choice); } catch {  }
         apply(false);
       },
     };
@@ -1550,78 +1553,12 @@ html:not([data-season=christmas]) .sidebar-festive-card { display: none; }
 #loginPanel[hidden] ~ .festive-login-stage,
 body.child-view .festive-login-stage { display: none !important; }
 
-[data-season=christmas] .festive-stage-card {
-  position: fixed;
-  left: clamp(20px, 3vw, 52px);
-  top: 54%;
-  transform: translateY(-48%);
-  width: clamp(190px, calc((100vw - 560px) / 2), 290px);
-  padding: 20px 16px 18px;
-  border-radius: 20px;
-  border: 1px solid var(--welcome-line);
-  background: var(--surface);
-  box-shadow: inset 0 3px 0 var(--festive-accent), var(--shadow);
-  display: grid;
-  justify-items: center;
-  gap: 10px;
-  color: var(--primary-strong);
-}
-[data-theme=dark][data-season=christmas] .festive-stage-card { color: #f6efe0; }
-[data-season=christmas] .festive-stage-card .wordmark { width: min(232px, 96%); height: 46px; }
 [data-season=christmas] .festive-scene-row {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  gap: 6px;
   width: 100%;
 }
-[data-season=christmas] .festive-scene-row .bell { width: 48px; height: 48px; margin-bottom: 14px; }
-[data-season=christmas] .festive-scene-row .bell.mirror { transform: scaleX(-1); }
-[data-season=christmas] .festive-scene-row .tree { width: 128px; height: 138px; }
-[data-season=christmas] .festive-stage-sub {
-  width: min(170px, 85%);
-  height: 28px;
-  color: var(--festive-gold);
-  border-top: 1px solid var(--welcome-line);
-  padding-top: 8px;
-}
-
-[data-season=christmas] .festive-stage-tags {
-  position: fixed;
-  right: clamp(20px, 3vw, 52px);
-  top: 118px;
-  width: clamp(190px, calc((100vw - 560px) / 2), 296px);
-  display: grid;
-  justify-items: center;
-  gap: 16px;
-  --tag-bg: #143828;
-}
-[data-theme=dark][data-season=christmas] .festive-stage-tags { --tag-bg: #0c261a; }
-[data-season=christmas] .festive-hang-row { display: flex; align-items: flex-start; justify-content: center; gap: 14px; }
-[data-season=christmas] .festive-hang-tag {
-  position: relative;
-  width: 132px;
-  height: 184px;
-  display: grid;
-  place-items: center;
-  transform: rotate(-2.2deg);
-  filter: drop-shadow(0 8px 16px rgb(0 0 0 / 22%));
-}
-[data-season=christmas] .festive-hang-tag.alt { margin-top: 28px; transform: rotate(2.4deg); }
-[data-season=christmas] .festive-hang-tag .tag-frame { position: absolute; inset: 0; width: 100%; height: 100%; }
-[data-season=christmas] .festive-hang-tag .tag-inner {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  justify-items: center;
-  gap: 6px;
-  padding-top: 46px;
-  color: #f6efe0;
-}
-[data-season=christmas] .festive-hang-tag .tag-script { width: 104px; height: 42px; }
-[data-season=christmas] .festive-hang-tag .tag-script-1l { width: 108px; height: 22px; }
-[data-season=christmas] .festive-hang-tag .tag-emblem { width: 72px; height: 68px; }
-[data-season=christmas] .festive-stage-baubles { width: min(195px, 86%); height: 120px; opacity: .94; }
 
 [data-season=christmas] .festive-banner-decor {
   display: flex;
@@ -1669,14 +1606,11 @@ body.child-view .festive-login-stage { display: none !important; }
 @media (min-width: 1220px) {
   [data-season=christmas] body:not(.child-view) #appHeader:has(~ #loginPanel:not([hidden])) .festive-header-greeting { display: flex; }
 }
-@media (min-width: 1510px) {
+@media (min-width: 1024px) {
   [data-season=christmas] body:not(.child-view) .festive-header-greeting { display: flex; }
 }
-@media (min-width: 1120px) {
+@media (min-width: 1024px) {
   [data-season=christmas] .festive-login-stage { display: block; }
-}
-@media (max-width: 1280px) {
-  [data-season=christmas] .festive-hang-tag.alt { display: none; }
 }
 @media (max-width: 760px) {
   [data-season=christmas] .festive-banner-decor .wordmark { display: none; }
@@ -1696,7 +1630,7 @@ body.child-view .festive-login-stage { display: none !important; }
   width: 100vw;
   height: 100vh;
   pointer-events: none;
-  z-index: 2;
+  z-index: 20;
 }
 @media (prefers-reduced-motion: reduce), (forced-colors: active) {
   #festiveSnowCanvas { display: none !important; }
@@ -2003,6 +1937,270 @@ body.child-view .festive-login-stage { display: none !important; }
   [data-season=christmas] .festive-child-greeting,
   [data-season=christmas] .sidebar-festive-card { display: none !important; }
 }
+/* Winter layout. Keep default mode independent of the seasonal artwork. */
+.winter-grove, .winter-lights { display: none; }
+:root[data-season=christmas] {
+  --ink: #111d18; --muted: #43574f; --primary: #14533c;
+  --festive-accent: #b91c1c; --festive-gold: #8a6318;
+  --festive-snow: rgba(79, 127, 162, .69);
+  --swiss-rule: #b8c9c9; --mist: rgb(255 255 255 / 68%);
+  background: radial-gradient(ellipse at 30% 35%, #ffffffa6, transparent 55%),
+    linear-gradient(#eaf0f6, #f4f6f8, #faf8f4) fixed;
+}
+:root[data-theme=dark][data-season=christmas] {
+  --ink: #f1f7f4; --muted: #a5c0b3; --primary: #66c4a3;
+  --festive-accent: #e05a5a; --festive-gold: #d8b266;
+  --swiss-rule: #365448; --mist: rgb(13 36 25 / 82%);
+  background: radial-gradient(ellipse at 60% 40%, #154c3538, transparent 55%),
+    linear-gradient(#040a07, #07140e, #0c1f16) fixed;
+}
+[data-season=christmas] body, :root[data-season=christmas] body.child-view { background: transparent; font-variant-numeric: tabular-nums; }
+[data-season=christmas] .app-shell { position: relative; z-index: 2; }
+[data-season=christmas] .app-shell:has(details[open] .header-popover, .notification-toast:not([hidden])) { z-index: 40; }
+[data-season=christmas] :is(dialog, .header-popover, .notification-toast, #sidebarDrawer, #appHeader:has(details[open])) { z-index: 45; }
+[data-season=christmas] #appHeader { position: relative; }
+[data-season=christmas] #appHeader :focus-visible { outline: 3px solid var(--primary-strong); outline-offset: 3px; }
+[data-season=christmas] :is(#appHeader, #sidebarDesktop, #sidebarContent .sidebar-head, .sidebar-festive-card,
+  #main .overview-hero, #main .card, #main .page-banner, #parentLayout .profile-bar,
+  #main section:not(.page-content, #reports),
+  #timeQuota .time-summary, #main .activity-lane, #childMode .child-hero, #childMode .child-quota, #childMode .child-panel) {
+  background: transparent; border: 0; border-radius: 0; box-shadow: none;
+}
+[data-season=christmas] :is(#appHeader, #sidebarContent .sidebar-head, #main .page-banner, #main .overview-hero) {
+  border-bottom: 1px solid var(--swiss-rule); padding-inline: 0;
+}
+[data-season=christmas] :is(#main .card, #main section:not(.page-content, #reports), #main .activity-lane, #childMode .child-quota, #childMode .child-panel) {
+  border-top: 1px solid var(--swiss-rule);
+  background: linear-gradient(var(--metric-accent, var(--page-accent, var(--festive-gold))) 0 0) no-repeat left top / 36px 2px;
+  padding-inline: 0;
+}
+[data-season=christmas] #parentLayout .profile-bar { padding: 0; }
+[data-season=christmas] :is(#main .metric-card h2, #sidebarContent .nav-group-label) {
+  font-size: .78rem; letter-spacing: .08em; text-transform: uppercase;
+}
+[data-season=christmas] #loginPanel {
+  position: relative; background: var(--mist); box-shadow: none; border: 0;
+  border-top: 2px solid var(--festive-gold); border-radius: 4px; padding: clamp(18px, 3vw, 32px);
+}
+[data-season=christmas] :is(input, select, textarea, .header-popover, dialog, button.secondary, #schedulePanel td) {
+  backdrop-filter: blur(8px);
+}
+[data-season=christmas] :is(.festive-stage-card, .festive-stage-tags) {
+  position: fixed; display: grid; justify-items: center; top: 57%; transform: translateY(-50%);
+  width: clamp(155px, calc(40vw - 240px), 310px); padding: 0;
+}
+[data-season=christmas] .festive-stage-card { left: 5vw; }
+[data-season=christmas] .festive-stage-tags { right: 5vw; }
+[data-season=christmas] .festive-stage-tags .friend { width: 80%; height: auto; aspect-ratio: 112/128; }
+[data-season=christmas] .festive-scene-row .tree { width: 74%; height: auto; aspect-ratio: 55/64; }
+[data-season=christmas] .festive-scene-row .parcel { width: 34%; height: auto; aspect-ratio: 1; margin-left: -23%; z-index: 1; }
+[data-season=christmas] .festive-art-hero { width: 72px; height: 76px; }
+[data-season=christmas] #main .overview-hero { padding-right: 112px; }
+[data-season=christmas] .festive-art-metric { width: 38px; height: 38px; opacity: .52; }
+[data-season=christmas] .festive-art-quota, [data-season=christmas] .festive-art-section { opacity: .48; }
+[data-season=christmas] .festive-art-child-hero { opacity: .88; }
+[data-season=christmas] #childMode .child-hero .child-quota { padding-right: 102px; }
+[data-season=christmas] .winter-grove {
+  display: block; width: 100%; height: min(53vh, 460px); pointer-events: none;
+  position: fixed; inset: auto 0 0; z-index: 0; color: #80acb6; opacity: .13;
+}
+[data-theme=dark][data-season=christmas] .winter-grove { color: #23654d; opacity: .35; }
+[data-season=christmas] body:has(#loginPanel:not([hidden])) .winter-grove { opacity: .24; }
+[data-theme=dark][data-season=christmas] body:has(#loginPanel:not([hidden])) .winter-grove { opacity: .64; }
+[data-season=christmas] .winter-grove use { transform-box: fill-box; transform-origin: bottom center; animation: forest-wind 8s ease-in-out infinite alternate; }
+[data-season=christmas] .winter-grove use:nth-child(even) { animation-duration: 6.4s; animation-delay: -3s; }
+[data-season=christmas] .festive-art-badge, [data-season=christmas] .winter-lights {
+  transform-origin: 50% 0; animation: forest-wind 6.8s ease-in-out -2s infinite alternate; pointer-events: none;
+}
+@keyframes forest-wind { from { transform: rotate(-1.4deg); } to { transform: rotate(2deg); } }
+@media (min-width: 1024px) {
+  [data-season=christmas] :is(.parent-layout, #main .overview-metrics, #main .overview-details) { gap: 24px; }
+  [data-season=christmas] .festive-header-greeting { min-width: 0; }
+  [data-season=christmas] .festive-header-greeting svg.wordmark { width: clamp(142px, 14vw, 204px); }
+  [data-season=christmas] .winter-lights { display: block; width: 168px; height: 46px; margin: -10px auto 4px; color: var(--primary); }
+  [data-season=christmas] .festive-login-kicker { display: none; }
+}
+@media (min-width: 1024px) and (max-width: 1340px) {
+  [data-season=christmas] body:has(#parentLayout:not([hidden])) :is(.theme-label, .season-label, .festive-header-greeting .holly-mini) { display: none; }
+}
+@media (max-width: 760px) {
+  [data-season=christmas] #main .overview-hero { padding-right: 0; }
+  [data-season=christmas] .winter-grove { height: 24vh; }
+  [data-season=christmas] body:has(#parentLayout:not([hidden])) :is(.theme-label, .season-label) { display: none; }
+  [data-season=christmas] :is(.festive-art-hero, .festive-art-child-hero, .festive-art-action, .festive-art-metric) { display: none; }
+  [data-season=christmas] #childMode .child-hero .child-quota { padding-right: 0; }
+}
+@media (prefers-reduced-motion: reduce), (forced-colors: active) {
+  [data-season=christmas] :is(.winter-grove use, .festive-art-badge, .winter-lights) { animation: none; }
+}
+@media (forced-colors: active) {
+  [data-season=christmas] :is(.winter-grove, .winter-lights) { display: none; }
+}
+
+/* The three illustrations share one transparent 1536 × 1024 sprite.
+   The sleigh occupies the top strip, with the village and tree below it. */
+@media (forced-colors: none) {
+  :root[data-theme=light][data-season=christmas] {
+    --winter-art: url("/winter-light.webp");
+    --canvas: #f1f6fd;
+    --ink: #101c19;
+    --muted: #465852;
+    --primary-strong: #085537;
+    --festive-snow: rgb(255 255 255 / 94%);
+    --swiss-rule: #becdd3;
+    background: radial-gradient(ellipse at 47% 49%, #ffffffad, transparent 74%),
+      linear-gradient(#e6f1ff, #f3f7fd 56%, #eff5ff) fixed;
+
+    & .app-shell { padding-top: clamp(12px, 2vh, 24px); }
+    & #appHeader { padding-block: 10px; border: 0; }
+    & #parentLayout { margin-top: clamp(12px, 2vh, 24px); }
+    & #parentLayout .profile-bar { margin-bottom: 8px; }
+    & #main .overview-hero {
+      padding: 4px 0 12px;
+      margin-bottom: 6px;
+      gap: 12px;
+      align-content: center;
+      border: 0;
+    }
+    & #overviewDate { font-size: .9rem; }
+    & #overviewVersion { background: #dcf1e6; color: var(--primary-strong); box-shadow: none; }
+    & #overviewFacts { align-self: start; gap: 6px 9px; font-size: .875rem; }
+    & #main .metric-card { padding-block: 16px 10px; gap: 9px; }
+    & #main .metric-heading { letter-spacing: .045em; }
+    & #main .metric-card:nth-child(2) { --metric-solid: #986809; }
+    & #main .metric-card:nth-child(3) { --metric-solid: #bd3b35; --metric-accent: #b4312b; }
+    & #remainingRing { --ring-fill: #e5ad36; --ring-track: #f5dfae; color: var(--primary-strong); }
+    & #remainingNote { font-size: .8rem; text-align: center; }
+    & #overviewWeek .progress-bar {
+      width: min(74%, 52px);
+      --progress-track: rgb(210 227 223 / 32%);
+      --primary-strong: #71aa74;
+      --secondary: #096345;
+      border-radius: 6px 6px 0 0;
+    }
+    & #overviewWeek .progress-bar::-webkit-progress-value { border-radius: 6px 6px 0 0; }
+    & #overviewWeek .progress-bar::-moz-progress-bar { border-radius: 6px 6px 0 0; }
+    & #overviewWeek li { grid-template-rows: auto 76px auto; }
+    & #main .overview-details > .card { padding-block: 16px; }
+    & :is(.festive-art-hero, .festive-art-metric, .sidebar-festive-card, .festive-stage-card, .festive-stage-tags) {
+      display: none;
+    }
+
+    /* Keep the artwork in the layout so it cannot cover a long name, a link or the chart. */
+    & .overview-hero::after, & #sidebarDesktop::after, & .today-schedule::after,
+    & .festive-login-stage::before, & .festive-login-stage::after {
+      content: "";
+      display: block;
+      background-image: var(--winter-art);
+      background-repeat: no-repeat;
+      pointer-events: none;
+    }
+    & .overview-hero::after {
+      aspect-ratio: 1536 / 416;
+      background-size: 100% auto;
+      width: min(100%, 720px);
+      justify-self: center;
+      align-self: center;
+    }
+    & #sidebarDesktop::after, & .festive-login-stage::before, & .festive-login-stage::after {
+      aspect-ratio: 800 / 544;
+      background-size: 192% auto;
+      background-position: left bottom;
+    }
+    & #sidebarDesktop::after {
+      width: min(100%, max(155px, 25vh));
+      margin: 0 auto;
+    }
+    & #sidebarDesktop { padding: 0; }
+    & #sidebarContent .sidebar-head { padding: 5px 8px 12px; margin-bottom: 9px; }
+    & #sidebarContent .nav-group { border-color: var(--swiss-rule); }
+    & #sidebarContent .nav-group-label { padding-block: 2px; }
+    & #sidebarContent .nav-item[aria-current] { background: #075934; color: #fff; }
+    & #main .today-schedule {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) min(53%, calc(100% - 150px));
+      align-content: start;
+      justify-items: start;
+      column-gap: 8px;
+    }
+    & .today-schedule > * { grid-column: 1; }
+    & .today-schedule > h2 { grid-column: 1 / -1; }
+    & .today-schedule::after {
+      grid-area: 2 / 2 / 5 / 3;
+      width: min(100%, 260px);
+      aspect-ratio: 672 / 576;
+      background-position: right bottom;
+      background-size: 228.5714% auto;
+      align-self: end;
+      justify-self: end;
+    }
+    & #loginPanel { background: rgb(255 255 255 / 88%); box-shadow: 0 1px 4px #173f5b14; }
+    & .app-shell:has(#loginPanel:not([hidden])) { min-height: 100svh; }
+    & .festive-login-stage {
+      position: absolute;
+      inset: auto 0 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: end;
+    }
+    & .festive-login-stage::before, & .festive-login-stage::after { width: min(33%, calc(50% - 228px)); }
+    & .festive-login-stage::after { transform: scaleX(-1); width: min(29%, calc(50% - 228px)); }
+    & .winter-grove { height: min(14vh, 145px); color: #a3c4e3; opacity: .16; }
+    & body:has(#loginPanel:not([hidden])) .winter-grove { height: 22vh; opacity: .24; }
+    & body::before {
+      content: "";
+      position: fixed;
+      pointer-events: none;
+      inset: auto 0 0;
+      height: 8vh;
+      background: radial-gradient(75% 100% at 12% 132%, #d8e7f9, #fafdff 95%, transparent 96%),
+                  radial-gradient(65% 110% at 90% 121%, #dceafa, #fff 93%, transparent 94%);
+    }
+  }
+}
+@media (min-width: 800px) and (forced-colors: none) {
+  [data-theme=light][data-season=christmas] #main .overview-hero {
+    grid-template-columns: minmax(0, 1fr) min(59%, calc(100% - 415px));
+    grid-template-rows: auto auto;
+  }
+  [data-theme=light][data-season=christmas] #main .overview-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  [data-theme=light][data-season=christmas] .overview-hero > div:first-of-type { align-self: end; }
+  [data-theme=light][data-season=christmas] .overview-hero::after { grid-area: 1 / 2 / 3 / 3; }
+}
+@media (min-width: 1024px) and (pointer: fine) and (forced-colors: none) {
+  [data-theme=light][data-season=christmas] #sidebarDesktop .nav-item {
+    min-height: clamp(34px, 4.2vh, 44px); padding-block: 5px;
+  }
+}
+@media (min-width: 800px) and (max-height: 820px) and (forced-colors: none) {
+  :root[data-theme=light][data-season=christmas] {
+    & .app-shell { padding-top: 6px; }
+    & #appHeader { padding-block: 5px; }
+    & #parentLayout { margin-top: 8px; }
+    & #main .overview-hero { gap: 6px; padding-bottom: 4px; }
+    & .overview-hero::after { max-width: 560px; }
+    & #main .metric-card { padding-block: 10px 6px; gap: 6px; }
+    & #remainingRing { --ring-size: 102px; }
+    & #remainingRing strong { font-size: 1.45rem; }
+    & #main .overview-details > .card { padding-block: 10px; }
+    & .today-schedule::after { max-width: 152px; }
+    & #sidebarContent .sidebar-head { padding-block: 0; margin: 0 4px 5px; }
+    & #sidebarContent .sidebar-nav { gap: 4px; }
+    & #sidebarContent .nav-group { padding-top: 2px; }
+    & #sidebarDesktop::after { max-width: 156px; }
+  }
+}
+@media (max-width: 799px) and (forced-colors: none) {
+  :root[data-theme=light][data-season=christmas] {
+    & #main :is(.overview-metrics, .overview-details) { grid-template-columns: minmax(0, 1fr); }
+    & .overview-hero::after { width: min(100%, 385px); }
+    & .festive-login-stage { position: static; }
+    & .festive-login-stage::before { width: 52%; }
+    & .festive-login-stage::after { width: 40%; }
+  }
+}
+
+
   </style>
 </head>
 <body>
@@ -2155,6 +2353,66 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   <symbol id="icon-x" viewBox="0 0 24 24">
   <path d="M18 6 6 18" />
   <path d="m6 6 12 12" />
+  </symbol>
+  <symbol id="art-snowfriend" viewBox="0 0 112 128">
+    <ellipse cx="55" cy="120" rx="45" ry="5" fill="#457383" opacity=".18"/>
+    <g stroke-linecap="round" stroke-linejoin="round">
+      <path d="M30 83 9 62m11 11-1-13M82 80l21-22M93 68l10-1" fill="none" stroke="#905436" stroke-width="4"/>
+      <path d="M52 53c-33 1-51 55-20 64 13 4 42 6 52-6 16-18-1-60-32-58Z" fill="#fcffff" stroke="#90b9cb" stroke-width="2"/>
+      <path d="M71 65c23 43-14 55-44 45 13 16 60 13 61-10 1-14-6-26-17-35Z" fill="#d0eef5"/>
+      <circle cx="53" cy="46" r="26" fill="#fcffff" stroke="#90b9cb" stroke-width="2"/>
+      <path d="M34 67q21 8 40-2l5 10q-27 10-48 1Z" fill="#c52d3d"/>
+      <path d="M65 73q0 15 12 24l10-8Q76 80 77 69Z" fill="#ed4250"/>
+      <path d="m74 90 8-7M39 69l-2 8m11-6-1 8" stroke="#ffc25b" stroke-width="3"/>
+      <g fill="#173b38"><circle cx="44" cy="45" r="2.7"/><circle cx="63" cy="44" r="2.7"/><circle cx="50" cy="89" r="3"/><circle cx="50" cy="102" r="3"/></g>
+      <path d="M52 48q-4 4 1 7l15-4Z" fill="#fa8827"/>
+      <path d="M45 56q7 9 16 1" stroke="#204942" stroke-width="2" fill="none"/>
+      <path d="M29 34Q43-12 89 20L73 19l2 11Z" fill="#e83b49" stroke="#a42435" stroke-width="2"/>
+      <path d="M38 24q8-11 21-10" fill="none" stroke="#ff8174" stroke-width="4"/>
+      <g fill="#fff" stroke="#90b9cb" stroke-width="1.6"><path d="M28 30q18-11 46-6 8 3 2 12-22-5-45 6-8-3-3-12Z"/><circle cx="90" cy="21" r="8"/></g>
+    </g>
+  </symbol>
+  <symbol id="art-spruce" viewBox="0 0 120 140">
+    <ellipse cx="60" cy="133" rx="46" ry="5" fill="#457383" opacity=".16"/>
+    <rect x="51" y="109" width="18" height="25" rx="3" fill="#9F6047"/>
+    <g stroke-linejoin="round" stroke-width="2">
+      <path d="M60 42Q46 72 5 111q55 22 110 0Q76 70 60 42Z" fill="#12644C" stroke="#0E503D"/>
+      <path d="M60 25Q46 57 16 81q42 23 88 0Q74 57 60 25Z" fill="#198563" stroke="#115540"/>
+      <path d="M60 12Q49 39 28 56q31 15 64 0Q72 39 60 12Z" fill="#32A478" stroke="#196B4F"/>
+      <path d="M60 1l5 10 11 1-8 8 2 11-10-5-10 5 2-11-8-8 11-1Z" fill="#FFCE58" stroke="#D28C25"/>
+    </g>
+    <path d="M38 50q17 11 43-5M24 80q32 7 65-15M18 109q41 4 80-18" fill="none" stroke="#F9E29B" stroke-width="3" stroke-linecap="round"/>
+    <g fill="#EB4651" stroke="#9F2838" stroke-width="1.5">
+      <circle cx="51" cy="48" r="6"/><circle cx="71" cy="74" r="6"/><circle cx="42" cy="104" r="7"/><circle cx="87" cy="102" r="6"/>
+    </g>
+    <g fill="white">
+      <circle cx="49" cy="46" r="2"/><circle cx="69" cy="72" r="2"/><circle cx="40" cy="102" r="2"/><circle cx="85" cy="100" r="2"/>
+      <circle cx="68" cy="40" r="3"/><circle cx="44" cy="71" r="3"/><circle cx="66" cy="106" r="3"/>
+    </g>
+  </symbol>
+  <symbol id="art-parcel" viewBox="0 0 80 80">
+    <g stroke-linejoin="round" stroke-width="2">
+      <path d="M39 26C-1-1 44-1 39 26 44-5 76 7 39 26Z" stroke="#d49432" fill="#ffdb77"/>
+      <path d="m10 31 59-1-4 42-25 4-26-5Z" fill="#d83642" stroke="#952334"/>
+      <path d="m40 36 29-5-4 41-25 4Z" fill="#a81e33"/>
+      <path d="m6 22 34 3 33-4-1 14-32 4-33-4Z" fill="#f45150" stroke="#a72b39"/>
+      <path d="m27 24 10 1 1 50-9-2Zm22 0 9-1-3 50-8 1Z" fill="#ffdb77"/>
+      <path d="M15 44h7m-6 9h7m-6 9h6m35-17h6m-7 9h6m-6 9h5" stroke="#fff0bb" stroke-width="3"/>
+    </g>
+  </symbol>
+  <symbol id="art-pine" viewBox="0 0 100 200">
+    <path fill="currentColor" d="M46 200v-26L0 179l24-36-16 3 26-39-20 6 20-32-12 4 17-33-9 5L50 0l21 57-11-5 18 33-12-4 21 32-21-6 26 39-16-3 24 36-46-5v26Z"/>
+    <path fill="#b0dbd7" opacity=".15" d="M50 0 30 57l12-8-17 32 15-8-23 36 24-12-28 44 21-10L3 176l40-22Z"/>
+  </symbol>
+  <symbol id="art-lights" viewBox="0 0 200 54">
+    <path d="M1 2q95 54 198 0" stroke="currentColor" stroke-width="2" fill="none"/>
+    <g stroke="#28554d" stroke-width="2">
+      <ellipse cx="23" cy="22" rx="5" ry="9" fill="#fa5454" transform="rotate(25 23 22)"/>
+      <ellipse cx="58" cy="33" rx="5" ry="9" fill="#ffcc57"/>
+      <ellipse cx="99" cy="39" rx="5" ry="10" fill="#52c9a2"/>
+      <ellipse cx="141" cy="33" rx="5" ry="9" fill="#fa5454"/>
+      <ellipse cx="177" cy="22" rx="5" ry="9" fill="#ffcc57" transform="rotate(-25 177 22)"/>
+    </g>
   </symbol>
   <symbol id="art-festive-tree" viewBox="0 0 550.2 640.3">
     <path fill="#4e2a24" d="M230.6 452.7L230.6 617.6Q273.1 636.3 309.7 617.6L309.7 617.6L309.7 452.7Z"/>
@@ -2428,6 +2686,36 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     <path fill="none" stroke="var(--festive-gold,#d4ad62)" stroke-opacity="0.45" stroke-width="1.2" d="M90 30L162 67C167 70 170 74 170 80V228C170 235 165 240 158 240H22C15 240 10 235 10 228V80C10 74 13 70 18 67Z"/>
   </symbol>
 </svg>
+<svg class="winter-grove" aria-hidden="true" viewBox="0 0 1440 460" preserveAspectRatio="none">
+  <g opacity=".42">
+    <use href="#art-pine" x="-48" y="166" width="162" height="324"/>
+    <use href="#art-pine" x="82" y="278" width="106" height="212"/>
+    <use href="#art-pine" x="182" y="325" width="82" height="165"/>
+    <use href="#art-pine" x="262" y="379" width="55" height="111"/>
+    <use href="#art-pine" x="342" y="411" width="39" height="79"/>
+    <use href="#art-pine" x="417" y="433" width="28" height="57"/>
+    <use href="#art-pine" x="1014" y="420" width="35" height="70"/>
+    <use href="#art-pine" x="1072" y="381" width="54" height="109"/>
+    <use href="#art-pine" x="1144" y="361" width="64" height="129"/>
+    <use href="#art-pine" x="1207" y="298" width="96" height="192"/>
+    <use href="#art-pine" x="1312" y="191" width="149" height="299"/>
+    <use href="#art-pine" x="1402" y="244" width="123" height="246"/>
+  </g>
+  <g opacity=".8">
+    <use href="#art-pine" x="-80" y="40" width="225" height="450"/>
+    <use href="#art-pine" x="50" y="195" width="147" height="295"/>
+    <use href="#art-pine" x="150" y="260" width="115" height="230"/>
+    <use href="#art-pine" x="230" y="335" width="77" height="155"/>
+    <use href="#art-pine" x="310" y="380" width="55" height="110"/>
+    <use href="#art-pine" x="385" y="410" width="40" height="80"/>
+    <use href="#art-pine" x="982" y="392" width="49" height="98"/>
+    <use href="#art-pine" x="1040" y="338" width="76" height="152"/>
+    <use href="#art-pine" x="1112" y="310" width="90" height="180"/>
+    <use href="#art-pine" x="1175" y="223" width="133" height="267"/>
+    <use href="#art-pine" x="1280" y="74" width="208" height="416"/>
+    <use href="#art-pine" x="1370" y="148" width="171" height="342"/>
+  </g>
+</svg>
 <a id="skipLink" class="skip-link" href="#loginPanel" hidden>Đến nội dung chính</a>
 <div class="app-shell">
   <header id="appHeader" class="app-header">
@@ -2484,6 +2772,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
     <button id="retrySession" type="button" class="secondary" hidden>Thử lại</button>
   </div>
   <main id="loginPanel" class="card login-card" tabindex="-1" hidden>
+    <svg class="winter-lights" aria-hidden="true" viewBox="0 0 200 54"><use href="#art-lights"></use></svg>
     <div class="festive-login-kicker" aria-hidden="true">
       <svg><use href="#art-text-merry-christmas"></use></svg>
     </div>
@@ -2515,32 +2804,13 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   </main>
   <div class="festive-login-stage" aria-hidden="true">
     <div class="festive-stage-card">
-      <svg class="wordmark"><use href="#art-text-merry-christmas"></use></svg>
       <div class="festive-scene-row">
-        <svg class="bell"><use href="#art-festive-bell"></use></svg>
-        <svg class="tree"><use href="#art-festive-tree"></use></svg>
-        <svg class="bell mirror"><use href="#art-festive-bell"></use></svg>
+        <svg class="tree"><use href="#art-spruce"></use></svg>
+        <svg class="parcel"><use href="#art-parcel"></use></svg>
       </div>
-      <svg class="festive-stage-sub"><use href="#art-text-best-wishes"></use></svg>
     </div>
     <div class="festive-stage-tags">
-      <div class="festive-hang-row">
-        <div class="festive-hang-tag">
-          <svg class="tag-frame"><use href="#art-tag-frame"></use></svg>
-          <div class="tag-inner">
-            <svg class="tag-script"><use href="#art-text-merry-stacked"></use></svg>
-            <svg class="tag-emblem"><use href="#art-festive-hat"></use></svg>
-          </div>
-        </div>
-        <div class="festive-hang-tag alt">
-          <svg class="tag-frame"><use href="#art-tag-frame"></use></svg>
-          <div class="tag-inner">
-            <svg class="tag-script-1l"><use href="#art-text-winter-season"></use></svg>
-            <svg class="tag-emblem"><use href="#art-festive-tree"></use></svg>
-          </div>
-        </div>
-      </div>
-      <svg class="festive-stage-baubles"><use href="#art-banner-holidays"></use></svg>
+      <svg class="friend"><use href="#art-snowfriend"></use></svg>
     </div>
   </div>
 
@@ -2586,7 +2856,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       </div>
       <div id="overview" data-page="overview">
         <div class="page-heading overview-hero">
-          <svg class="festive-art festive-art-hero" aria-hidden="true"><use href="#art-festive-tree"></use></svg>
+          <svg class="festive-art festive-art-hero" aria-hidden="true"><use href="#art-spruce"></use></svg>
           <div>
             <h1 tabindex="-1">Tổng quan<span id="overviewProfile"></span></h1>
             <p id="overviewDate" class="hint" hidden></p>
@@ -2600,7 +2870,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         <div id="overviewData" hidden>
           <div class="overview-metrics">
             <article class="card metric-card">
-              <svg class="festive-art festive-art-metric" aria-hidden="true"><use href="#art-festive-tree"></use></svg>
+              <svg class="festive-art festive-art-metric" aria-hidden="true"><use href="#art-parcel"></use></svg>
               <h2 class="metric-heading"><span class="metric-icon"><svg class="icon" aria-hidden="true"><use href="#icon-clock-3"></use></svg></span>Thời gian dùng máy hôm nay</h2>
               <p id="usedToday" class="metric-value"></p>
               <p id="quotaLimit" class="metric-note"></p>
@@ -2627,7 +2897,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
               <ol id="overviewWeek" class="week-chart" aria-label="Thời gian dùng máy theo ngày"></ol>
               <a class="action-link" href="#reports">Xem báo cáo <svg class="icon" aria-hidden="true"><use href="#icon-arrow-right"></use></svg></a>
             </section>
-            <section class="card">
+            <section class="card today-schedule">
               <h2>Khung giờ theo lịch hôm nay</h2>
               <p id="scheduleEmpty" class="hint" hidden>Hôm nay không có khung giờ được phép theo lịch.</p>
               <ul id="overviewSchedule" class="overview-list"></ul>
@@ -3152,7 +3422,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
         <button id="childRefresh" type="button" class="secondary" aria-label="Cập nhật số liệu"><svg class="icon" aria-hidden="true"><use href="#icon-refresh-cw"></use></svg><span>Cập nhật</span></button>
       </header>
       <div class="child-quota">
-        <svg class="festive-art festive-art-child-hero" aria-hidden="true"><use href="#art-festive-tree"></use></svg>
+        <svg class="festive-art festive-art-child-hero" aria-hidden="true"><use href="#art-snowfriend"></use></svg>
         <div class="child-ring" id="childRing"><div><strong id="childRemaining">—</strong><small>Còn lại hôm nay</small></div></div>
         <div>
           <h2>Thời gian dùng máy hôm nay</h2>

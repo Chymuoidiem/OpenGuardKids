@@ -1,5 +1,12 @@
 # Ma trận yêu cầu OpenGuard Kids
 
+## Giao diện Bright (18/12/2026)
+
+| Phạm vi | Đã kiểm chứng | Còn cần kiểm tra |
+|---|---|---|
+| Dashboard và giao diện con | 12 mục phụ huynh ở 390 và 1280 px không tràn ngang. Kiểm thử bảng màu trong `tests/test_bright_appearance.py`. | Đối chiếu trực quan bốn chế độ Tk trên nhiều mức DPI. |
+| Web Giáng sinh sáng | Chrome không tràn ngang ở 7 kích thước từ 320 đến 1586 px trên màn hình đăng nhập, tổng quan và giao diện con. Cả 12 mục phụ huynh đã được kiểm tra ở 390, 1024 và 1440 px. | Kiểm tra trên WebView2 của bản đóng gói. |
+
 ## Cập nhật tầng giao diện Desktop & Web trên nhánh `feat/ui-refresh-festive` ngày 18/12/2026
 
 | Phạm vi | Đã kiểm chứng | Còn cần kiểm tra |

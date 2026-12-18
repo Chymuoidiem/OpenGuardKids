@@ -1294,31 +1294,106 @@ def study_extension_path() -> Path:
 
 
 
+def _appearance(directory):
+    try:
+        config = (directory / ".ogk-launcher-config.json").read_text(encoding="utf-8")
+        values = json.loads(config)
+        if isinstance(values, dict):
+            return (str(values.get("theme")).strip().lower() == "dark",
+                    str(values.get("season")).strip().lower() == "christmas")
+    except (OSError, ValueError):
+        pass
+    return False, False
+
+
+def _caption(window, dark, christmas, ink):
+    if sys.platform != "win32":
+        return
+    try:
+        window.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(window.winfo_id()) or window.winfo_id()
+        caption = (0x00050604 if christmas else 0) if dark else (0x00EFF4F6 if christmas else 0x00EFF3F4)
+        text = int.from_bytes(bytes.fromhex(ink[1:]), "little")
+
+        def apply(attribute, color):
+            value = ctypes.c_int(color)
+            return ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                ctypes.c_void_p(hwnd), attribute, ctypes.byref(value), ctypes.sizeof(value))
+
+        if apply(20, int(dark)):
+            apply(19, int(dark))
+        apply(35, caption)
+        apply(36, text)
+    except (AttributeError, OSError, ValueError, ctypes.ArgumentError):
+        pass
+
+
+def _palette(dark, christmas):
+    # App, elevated, subtle, ink, muted, button, accent text, border.
+    if dark and christmas:
+        return "#040B07", "#0A1810", "#0F2217", "#EEF3F0", "#B4CABB", "#1B5C45", "#52AD8E", "#395846"
+    if dark:
+        return "#000000", "#0D0D0E", "#151517", "#FFFFFF", "#BAC2C8", "#386870", "#92D3D9", "#45454A"
+    if christmas:
+        return "#F6F4EF", "#FFFFFF", "#FAF9F5", "#16221C", "#495D53", "#165B43", "#165B43", "#D6CBB7"
+    return "#F4F3EF", "#FFFFFF", "#F8F8F6", "#18181B", "#50585A", "#166534", "#166534", "#D5D5CE"
+
+
+
 def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
 
-    CANVAS, SURFACE, INK, MUTED = "#f8f9fc", "#ffffff", "#293042", "#5f687a"
-    HEADER, LAVENDER, WARN_BG, OK_BG = "#3c344f", "#eceaf5", "#fff3dc", "#e8f6ee"
-    OK_FG, WARN_FG = "#116329", "#8a3c00"
+    dark, christmas = _appearance(ROOT)
+    CANVAS, SURFACE, SUBTLE, INK, MUTED, BUTTON, ACCENT, BORDER = _palette(dark, christmas)
+    HEADER = "#103C2F" if christmas else BUTTON
+    WARN_BG, WARN_FG = ("#312517", "#F0C479") if dark else ("#FFF3DC", "#853B00")
+    OK_BG, OK_FG = ("#142B22", "#9BDDBB") if dark else ("#E6F5ED", "#145338")
 
     root = tk.Tk()
     root.title("OpenGuard Kids – Trình Cài Đặt Máy Trẻ")
-    root.geometry("640x480")
+    root.geometry("720x540")
     root.minsize(580, 450)
     root.configure(background=CANVAS)
 
+    _caption(root, dark, christmas, INK)
     style = ttk.Style(root)
+    if "clam" in style.theme_names():
+        style.theme_use("clam")
+    root.option_add("*TCombobox*Listbox.background", SURFACE)
+    root.option_add("*TCombobox*Listbox.foreground", INK)
+    root.option_add("*TCombobox*Listbox.selectBackground", BUTTON)
+    root.option_add("*TCombobox*Listbox.selectForeground", "white")
+    for name in ("TButton", "TEntry", "TCombobox", "TCheckbutton"):
+        style.configure(name, background=SUBTLE, fieldbackground=SURFACE, foreground=INK,
+                        bordercolor=BORDER, lightcolor=SUBTLE, darkcolor=SUBTLE, arrowcolor=INK,
+                        insertcolor=INK, selectbackground=BUTTON, selectforeground="white",
+                        indicatorbackground=SURFACE, indicatorforeground=ACCENT, font=("Segoe UI", 9))
+        style.map(name, background=[("disabled", CANVAS), ("pressed", BORDER), ("active", OK_BG)],
+                  foreground=[("disabled", MUTED), ("active", OK_FG)], fieldbackground=[("readonly", SUBTLE)],
+                  bordercolor=[("focus", ACCENT)])
+    style.configure("Primary.TButton", background=BUTTON, foreground="white", bordercolor=BUTTON,
+                    lightcolor=BUTTON, darkcolor=BUTTON)
+    style.map("Primary.TButton", background=[("disabled", SUBTLE), ("pressed", "#0C392C"), ("active", "#134C39")],
+              foreground=[("disabled", MUTED), ("!disabled", "white")])
     style.configure("Primary.TButton", font=("Segoe UI", 10, "bold"), padding=(14, 8))
     style.configure("Action.TButton", font=("Segoe UI", 10), padding=(10, 7))
     style.configure("Compact.TButton", font=("Segoe UI", 9), padding=(8, 4))
 
     hdr = tk.Frame(root, bg=HEADER, padx=14, pady=8)
     hdr.pack(fill="x", padx=12, pady=(8, 4))
-    tk.Label(hdr, text="OpenGuard Kids – Cài Đặt Trên Máy Của Trẻ", bg=HEADER, fg=SURFACE,
+    if christmas:
+        gift = tk.Canvas(hdr, width=44, height=44, bg=HEADER, highlightthickness=0)
+        gift.pack(side="right", padx=5)
+        gift.create_rectangle(7, 16, 37, 40, fill="#E6414B", outline="")
+        gift.create_rectangle(4, 13, 40, 20, fill="#FF6660", outline="")
+        gift.create_rectangle(19, 13, 25, 40, fill="#FFDA78", outline="")
+        for x in (10, 22):
+            gift.create_oval(x, 4, x+12, 13, outline="#FFDA78", width=2)
+    tk.Label(hdr, text="OpenGuard Kids – Cài Đặt Trên Máy Của Trẻ", bg=HEADER, fg="white",
              font=("Segoe UI", 13, "bold"), anchor="w").pack(fill="x")
     tk.Label(hdr, text="Tự kiểm tra môi trường, xác minh kết nối Máy Mẹ và cài Windows Service minh bạch",
-             bg=HEADER, fg=LAVENDER, font=("Segoe UI", 9), anchor="w").pack(fill="x", pady=(2, 0))
+             bg=HEADER, fg="#E3F3EC", font=("Segoe UI", 9), anchor="w").pack(fill="x", pady=(2, 0))
 
     defaults = detect_local_defaults(ROOT)
     initial_pins = getattr(initial_args, "pin", None) or defaults["pins"]
@@ -1354,7 +1429,7 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
     main_area.pack(fill="both", expand=True, padx=12, pady=2)
 
     admin_ok = is_admin()
-    ready_box = tk.Frame(main_area, bg=OK_BG, padx=12, pady=6, relief="groove", bd=1)
+    ready_box = tk.Frame(main_area, bg=OK_BG, padx=12, pady=6, relief="flat", highlightbackground=BORDER, highlightthickness=1)
     ready_box.pack(fill="x", pady=(2, 6))
     ready_top = tk.Frame(ready_box, bg=OK_BG)
     ready_top.pack(fill="x")
@@ -1387,7 +1462,7 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
     ready_detail_lbl = tk.Label(ready_box, textvariable=ready_detail_var, bg=OK_BG, fg=WARN_FG,
                                 font=("Segoe UI", 9), anchor="w", justify="left", wraplength=580)
 
-    form_card = tk.LabelFrame(main_area, text=" Thông tin kết nối & tài khoản Windows trên máy trẻ ", bg=SURFACE, fg=HEADER,
+    form_card = tk.LabelFrame(main_area, text=" Thông tin kết nối & tài khoản Windows trên máy trẻ ", bg=SURFACE, fg=ACCENT, relief="flat", highlightbackground=BORDER, highlightthickness=1,
                               font=("Segoe UI", 10, "bold"), padx=12, pady=5)
     form_card.pack(fill="x", pady=(0, 5))
     form_card.columnconfigure(1, weight=1)
@@ -1427,16 +1502,16 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
     btn_remove = ttk.Button(act_row, text="Gỡ cài đặt", style="Action.TButton", state="disabled")
     btn_remove.pack(side="left")
 
-    bottom_bar = tk.Frame(main_area, bg=LAVENDER, padx=12, pady=7)
+    bottom_bar = tk.Frame(main_area, bg=SUBTLE, padx=12, pady=7)
     bottom_bar.pack(fill="x", pady=(0, 4))
-    tk.Label(bottom_bar, textvariable=svc_summary_var, bg=LAVENDER, fg=INK,
+    tk.Label(bottom_bar, textvariable=svc_summary_var, bg=SUBTLE, fg=INK,
              font=("Segoe UI", 9, "bold"), anchor="w").pack(side="left", fill="x", expand=True)
     btn_adv = ttk.Button(bottom_bar, text="Nâng cao...", style="Compact.TButton")
     btn_adv.pack(side="right", padx=(6, 0))
     btn_toggle_log = ttk.Button(bottom_bar, text="Xem nhật ký", style="Compact.TButton")
     btn_toggle_log.pack(side="right")
 
-    log_box = tk.LabelFrame(main_area, text=" Nhật ký cài đặt & hướng dẫn ", bg=SURFACE, fg=HEADER,
+    log_box = tk.LabelFrame(main_area, text=" Nhật ký cài đặt & hướng dẫn ", bg=SURFACE, fg=ACCENT, relief="flat", highlightbackground=BORDER, highlightthickness=1,
                             font=("Segoe UI", 9, "bold"), padx=8, pady=6)
     log_scroll = ttk.Scrollbar(log_box, orient="vertical")
     log_text = tk.Text(log_box, height=8, wrap="word", bg="#1f2430", fg="#e6edf3",
@@ -1459,7 +1534,7 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
         else:
             log_box.pack_forget()
             btn_toggle_log.configure(text="Xem nhật ký")
-            root.geometry(f"{max(root.winfo_width(), 640)}x480")
+            root.geometry(f"{max(root.winfo_width(), 720)}x540")
 
     def log(message: str):
         if state["closing"]:
@@ -1793,13 +1868,14 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
 
         adv = tk.Toplevel(root)
         adv.title("OpenGuard Kids – Tùy Chọn Kỹ Thuật & Nâng Cao")
-        adv.geometry("700x560")
+        adv.geometry("780x610")
         adv.minsize(620, 480)
         adv.configure(background=CANVAS)
         adv.transient(root)
+        _caption(adv, dark, christmas, INK)
         state["adv_win"] = adv
 
-        cfg_card = tk.LabelFrame(adv, text=" Đường dẫn Python / uv & Tin cậy TLS/SPKI ", bg=SURFACE, fg=HEADER,
+        cfg_card = tk.LabelFrame(adv, text=" Đường dẫn Python / uv & Tin cậy TLS/SPKI ", bg=SURFACE, fg=ACCENT, relief="flat", highlightbackground=BORDER, highlightthickness=1,
                                  font=("Segoe UI", 10, "bold"), padx=12, pady=8)
         cfg_card.pack(fill="x", padx=12, pady=(10, 6))
         cfg_card.columnconfigure(1, weight=1)
@@ -1846,7 +1922,7 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
         ttk.Entry(cfg_card, textvariable=pin2_var).grid(row=4, column=1, sticky="ew", padx=6, pady=3)
         ttk.Button(cfg_card, text="Quét lại môi trường", style="Compact.TButton", command=refresh_environment).grid(row=4, column=2, pady=3)
 
-        diag_card = tk.LabelFrame(adv, text=" Kiểm tra kỹ thuật & Cập nhật Pin/CA ", bg=SURFACE, fg=HEADER,
+        diag_card = tk.LabelFrame(adv, text=" Kiểm tra kỹ thuật & Cập nhật Pin/CA ", bg=SURFACE, fg=ACCENT, relief="flat", highlightbackground=BORDER, highlightthickness=1,
                                   font=("Segoe UI", 10, "bold"), padx=12, pady=8)
         diag_card.pack(fill="x", padx=12, pady=6)
 
@@ -1898,7 +1974,7 @@ def launch_gui(initial_args: argparse.Namespace | None = None) -> int:
                    command=lambda: _run_ps_bg("Kiểm tra Service (CheckService)", build_test_ps_script(stage="CheckService"))).pack(side="left", padx=(0, 6))
         ttk.Button(d_row, text="CheckChild", style="Compact.TButton", command=do_check_child).pack(side="left")
 
-        extra_card = tk.LabelFrame(adv, text=" Xuất gói, Tiện ích trình duyệt & DNS Lab F2 ", bg=SURFACE, fg=HEADER,
+        extra_card = tk.LabelFrame(adv, text=" Xuất gói, Tiện ích trình duyệt & DNS Lab F2 ", bg=SURFACE, fg=ACCENT, relief="flat", highlightbackground=BORDER, highlightthickness=1,
                                    font=("Segoe UI", 10, "bold"), padx=12, pady=8)
         extra_card.pack(fill="x", padx=12, pady=(6, 10))
 

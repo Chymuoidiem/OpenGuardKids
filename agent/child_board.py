@@ -1,4 +1,8 @@
 """Child dashboard shared by the Windows tray and the optional demo launcher."""
+import ctypes
+import json
+from pathlib import Path
+import sys
 from datetime import date, datetime
 from math import ceil, cos, pi, sin
 import time
@@ -8,13 +12,74 @@ from zoneinfo import ZoneInfo
 
 from .notices import PRIVACY, STARTUP
 
-CANVAS, SURFACE, INK, MUTED = "#f7f6ff", "#ffffff", "#30245c", "#544d73"
-VIOLET, LILAC = "#5037ad", "#eee8ff"
-BLUE, SKY = "#145985", "#e1f3ff"
-TEAL, MINT = "#126353", "#dcf8ee"
-AMBER, PEACH = "#805016", "#ffefd1"
-ROSE, PINK = "#9b315d", "#ffe5f1"
-PURPLE = "#603cb5"
+
+def _appearance(directory):
+    try:
+        config = (directory / ".ogk-launcher-config.json").read_text(encoding="utf-8")
+        values = json.loads(config)
+        if isinstance(values, dict):
+            return (str(values.get("theme")).strip().lower() == "dark",
+                    str(values.get("season")).strip().lower() == "christmas")
+    except (OSError, ValueError):
+        pass
+    return False, False
+
+
+def _caption(window, dark, christmas, ink):
+    if sys.platform != "win32":
+        return
+    try:
+        window.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(window.winfo_id()) or window.winfo_id()
+        caption = (0x00050604 if christmas else 0) if dark else (0x00EFF4F6 if christmas else 0x00EFF3F4)
+        text = int.from_bytes(bytes.fromhex(ink[1:]), "little")
+
+        def apply(attribute, color):
+            value = ctypes.c_int(color)
+            return ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                ctypes.c_void_p(hwnd), attribute, ctypes.byref(value), ctypes.sizeof(value))
+
+        if apply(20, int(dark)):
+            apply(19, int(dark))
+        apply(35, caption)
+        apply(36, text)
+    except (AttributeError, OSError, ValueError, ctypes.ArgumentError):
+        pass
+
+
+def _palette(dark, christmas):
+    # App, elevated, subtle, ink, muted, button, accent text, border.
+    if dark and christmas:
+        return "#040B07", "#0A1810", "#0F2217", "#EEF3F0", "#B4CABB", "#1B5C45", "#52AD8E", "#395846"
+    if dark:
+        return "#000000", "#0D0D0E", "#151517", "#FFFFFF", "#BAC2C8", "#386870", "#92D3D9", "#45454A"
+    if christmas:
+        return "#F6F4EF", "#FFFFFF", "#FAF9F5", "#16221C", "#495D53", "#165B43", "#165B43", "#D6CBB7"
+    return "#F4F3EF", "#FFFFFF", "#F8F8F6", "#18181B", "#50585A", "#166534", "#166534", "#D5D5CE"
+
+
+
+DARK, CHRISTMAS = _appearance(Path(__file__).resolve().parents[1])
+CANVAS, SURFACE, SUBTLE, INK, MUTED, BUTTON, ACCENT, BORDER = _palette(DARK, CHRISTMAS)
+BLUE, SKY = ("#A4D9EA", "#122833") if DARK else ("#165265", "#E4F1F4")
+TEAL, MINT = (ACCENT, SUBTLE) if DARK else (ACCENT, "#E2F0E9")
+AMBER, PEACH = ("#E4BF77", "#2C2315") if DARK else ("#825E18", "#FBF1DC")
+ROSE, PINK = ("#FFACAB", "#321B20") if DARK else ("#991B1B", "#FBEAE8")
+
+
+def style_window(window):
+    _caption(window, DARK, CHRISTMAS, INK)
+    style = ttk.Style(window)
+    if style.theme_use() != "clam" and "clam" in style.theme_names():
+        style.theme_use("clam")
+    style.configure("Child.TButton", font=("Segoe UI", 11), padding=(10, 7), background=BUTTON,
+                    foreground="white", bordercolor=BUTTON, lightcolor=BUTTON, darkcolor=BUTTON)
+    style.map("Child.TButton", background=[("disabled", SUBTLE), ("pressed", SURFACE), ("active", MINT)],
+              foreground=[("disabled", MUTED), ("pressed", INK), ("active", ACCENT)])
+    style.configure("TEntry", fieldbackground=SURFACE, foreground=INK, insertcolor=INK,
+                    bordercolor=BORDER, selectbackground=BUTTON, selectforeground="white")
+
+
 DAYS = ("Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ nhật")
 REQUEST_STATUS = {"pending": "Đang chờ", "reviewed": "Đã xem xét", "approved": "Đã duyệt", "rejected": "Đã từ chối"}
 TASK_STATUS = {"open": "Chưa gửi", "submitted": "Đang chờ duyệt", "approved": "Đã thưởng",
@@ -249,7 +314,19 @@ def draw_star(parent):
     """Local illustration, no image files or emoji fonts needed."""
     art = tk.Canvas(parent, width=96, height=78, highlightthickness=0, bg=parent["bg"])
     art.grid(row=0, column=0, padx=(0, 8))
-    for i, color in enumerate(("#a89aff", "#f498c1", "#54ccbd")):
+    if CHRISTMAS:
+        for x, y in ((12, 28), (75, 15), (87, 48)):
+            art.create_line(x-4, y, x+4, y, fill=AMBER, width=2)
+            art.create_line(x, y-4, x, y+4, fill=AMBER, width=2)
+        art.create_rectangle(43, 56, 51, 73, fill="#996338", outline="")
+        for top, half, green in ((31, 31, "#186248"), (21, 24, "#218062"), (11, 17, "#32A17A")):
+            art.create_polygon(47, top, 47-half, top+31, 47+half, top+31, fill=green)
+        for x, y, color in ((42, 35, "#FFE278"), (57, 45, "#FF7070"), (32, 55, "#FF7070"), (60, 56, "#FFE278")):
+            art.create_oval(x-3, y-3, x+3, y+3, fill=color, outline="")
+        art.create_polygon(47, 2, 50, 8, 57, 9, 52, 14, 53, 21, 47, 17,
+                           41, 21, 42, 14, 37, 9, 44, 8, fill="#F8C34E", outline="#BC821F")
+        return
+    for i, color in enumerate((ACCENT, AMBER, BLUE)):
         art.create_line(6+i*7, 43+i*10, 50, 30+i*9, width=5, capstyle="round", fill=color)
     points = []
     for i in range(10):
@@ -257,11 +334,11 @@ def draw_star(parent):
         points.extend((54 + cos(angle)*radius, 38 + sin(angle)*radius))
     art.create_polygon(points, fill="#ffda62", outline="#e48b28", width=3, joinstyle="round")
     for x in (47, 61):
-        art.create_oval(x-2, 34, x+2, 40, fill=INK, outline="")
+        art.create_oval(x-2, 34, x+2, 40, fill="#243531", outline="")
     for x in (42, 66):
         art.create_oval(x-3, 41, x+3, 45, fill="#ef8578", outline="")
-    art.create_arc(49, 38, 59, 47, start=200, extent=140, style="arc", outline=INK, width=2)
-    for x, y, color in ((15, 18, PURPLE), (85, 56, "#0f958c"), (81, 12, ROSE)):
+    art.create_arc(49, 38, 59, 47, start=200, extent=140, style="arc", outline="#243531", width=2)
+    for x, y, color in ((15, 18, ACCENT), (85, 56, "#0f958c"), (81, 12, ROSE)):
         art.create_polygon(x, y-7, x+2, y-2, x+6, y, x+2, y+2, x, y+7, x-2, y+2, x-6, y,
                            x-2, y-2, fill=color)
 
@@ -279,14 +356,14 @@ class ChildBoard:
         self.request_notice = tk.StringVar(parent)
         self.block = tk.StringVar(parent)
 
-        header = self.card(self.frame, LILAC)
+        header = self.card(self.frame, SUBTLE)
         draw_star(header)
-        self.reload = self.button(header, "↻  Cập nhật", refresh, VIOLET, SURFACE)
+        self.reload = self.button(header, "↻  Cập nhật", refresh, ACCENT, SURFACE)
         header.columnconfigure(1, weight=1)
         self.reload.tile.grid(row=0, column=2, padx=(6, 0))
         header.bind("<Configure>", lambda e: self.reload.tile.grid_configure(
             row=1 if e.width < 510 else 0, column=1 if e.width < 510 else 2))
-        title = tk.Frame(header, bg=LILAC)
+        title = tk.Frame(header, bg=SUBTLE)
         title.grid(row=0, column=1, sticky="ew")
         label(title, "OpenGuard Kids   •   Đang chạy công khai", fg=TEAL, size=10, bold=True)
         self.greeting = label(title, "Xin chào, em!", size=19, bold=True)
@@ -296,16 +373,16 @@ class ChildBoard:
         self.connection.pack_configure(padx=22, pady=(7, 0))
         self.pair = None
         if pair:
-            self.pair = self.button(self.frame, "Ghép đôi với phụ huynh", pair, SURFACE, PURPLE)
+            self.pair = self.button(self.frame, "Ghép đôi với phụ huynh", pair, "white", BUTTON)
 
         self.alerts = tk.Frame(self.frame, bg=CANVAS)
         self.alerts.pack(fill="x", padx=14)
-        for variable, color in ((self.block, AMBER), (self.feedback, VIOLET), (self.request_notice, ROSE)):
+        for variable, color in ((self.block, AMBER), (self.feedback, ACCENT), (self.request_notice, ROSE)):
             self.message(variable, color)
         self.home = tk.Frame(self.frame, bg=CANVAS)
         self.home.pack(fill="x")
         self.detail = tk.Frame(self.frame, bg=CANVAS)
-        self.back = self.button(self.detail, "←  Về trang của em", self.go_home, VIOLET, LILAC)
+        self.back = self.button(self.detail, "←  Về trang của em", self.go_home, ACCENT, SUBTLE)
         self.back.tile.pack(fill="x", padx=14, pady=(8, 0))
         self.content = tk.Frame(self.detail, bg=CANVAS)
         self.content.pack(fill="x")
@@ -316,12 +393,12 @@ class ChildBoard:
         actions = tk.Frame(self.home, bg=CANVAS)
         actions.pack(fill="x", padx=9, pady=(6, 0))
         self.actions = [
-            self.button(actions, "＋  Xin thêm giờ", more_time, SURFACE, PURPLE),
+            self.button(actions, "＋  Xin thêm giờ", more_time, "white", BUTTON),
             self.button(actions, "⚑  Báo trang bị chặn nhầm", report_domain, AMBER, PEACH),
             self.button(actions, "✉  Yêu cầu và phản hồi", lambda: self.open("history"), ROSE, PINK),
             self.button(actions, "▥  Báo cáo của em", lambda: self.open("report"), BLUE, SKY),
             self.button(actions, "★  Nhiệm vụ của em", lambda: self.open("tasks"), TEAL, MINT),
-            self.button(actions, "☷  Quy tắc dùng máy", lambda: self.open("rules"), VIOLET, LILAC),
+            self.button(actions, "☷  Quy tắc dùng máy", lambda: self.open("rules"), ACCENT, SUBTLE),
         ]
         actions.bind("<Configure>", lambda e: self.layout_actions(actions, e.width))
         self.columns = 0
@@ -345,8 +422,8 @@ class ChildBoard:
 
     def button(self, parent, text, command, fg, bg):
         body = panel(parent, bg, pad=8)
-        widget = tk.Button(body, text=text, command=command, fg=fg, bg=bg, activebackground=VIOLET,
-                           activeforeground=SURFACE, disabledforeground="#9186ac", font=("Segoe UI", 11, "bold"),
+        widget = tk.Button(body, text=text, command=command, fg=fg, bg=bg, activebackground=BUTTON,
+                           activeforeground="white", disabledforeground=MUTED, font=("Segoe UI", 11, "bold"),
                            relief="flat", bd=0, cursor="hand2", pady=5, padx=6, wraplength=220,
                            highlightthickness=1, highlightcolor=INK, highlightbackground=bg)
         widget.tile = body.master
@@ -437,9 +514,9 @@ class ChildBoard:
             self.section(title, lines or ["Không có nhóm nào."], fg, bg)
         access = report.get("access")
         if not access:
-            self.section("Ứng dụng", ["Chưa có thông tin ứng dụng từ máy chủ."], VIOLET, LILAC)
+            self.section("Ứng dụng", ["Chưa có thông tin ứng dụng từ máy chủ."], ACCENT, SUBTLE)
             return
-        self.section("Ứng dụng và thời gian theo nhóm", app_details(report), VIOLET, LILAC)
+        self.section("Ứng dụng và thời gian theo nhóm", app_details(report), ACCENT, SUBTLE)
         if access["sites"]:
             lines = []
             for row in access["sites"]:
@@ -454,10 +531,10 @@ class ChildBoard:
         body = self.card(self.home)
         self.ring = tk.Canvas(body, width=160, height=160, bg=SURFACE, highlightthickness=0)
         self.ring.pack(side="left", padx=(0, 14))
-        self.ring.create_oval(9, 9, 151, 151, outline="#e4dcff", width=10)
+        self.ring.create_oval(9, 9, 151, 151, outline=BORDER, width=10)
         self.arc = self.ring.create_arc(9, 9, 151, 151, style="arc", start=90, extent=0,
-                                        outline="#7554d5", width=10)
-        self.clock = self.ring.create_text(80, 73, text="—", fill=VIOLET, font=("Segoe UI", -24, "bold"))
+                                        outline=ACCENT, width=10)
+        self.clock = self.ring.create_text(80, 73, text="—", fill=ACCENT, font=("Segoe UI", -24, "bold"))
         self.caption = self.ring.create_text(80, 99, text="Còn lại hôm nay", fill=MUTED, font=("Segoe UI", -14))
         stats = tk.Frame(body, bg=SURFACE)
         stats.pack(fill="both", expand=True)
@@ -465,7 +542,7 @@ class ChildBoard:
         metrics = tk.Frame(stats, bg=SURFACE)
         metrics.pack(fill="x", pady=4)
         metrics.columnconfigure((0, 1), weight=1, uniform="stats")
-        for i, (text, fg, bg) in enumerate((("Đã dùng", BLUE, SKY), ("Hạn mức chung", VIOLET, LILAC))):
+        for i, (text, fg, bg) in enumerate((("Đã dùng", BLUE, SKY), ("Hạn mức chung", ACCENT, SUBTLE))):
             cell = panel(metrics, bg, pad=8)
             cell.master.grid(row=0, column=i, sticky="nsew", padx=(0, 6) if not i else (0, 0))
             label(cell, text, fg=fg, size=10)
@@ -550,7 +627,7 @@ class ChildBoard:
                                       else "Đang cập nhật lịch…") if schedule else "")
         source = "Đồng hồ ước tính giờ còn lại. " if live else ""
         if today:
-            source += "Vòng tím là phần hạn mức chung đã dùng khi đồng bộ."
+            source += "Vòng tròn cho biết phần hạn mức chung đã dùng khi đồng bộ."
         self.source.configure(text=source)
         if any(previous.get(k) != view.get(k) for k in ("transparency", "version", "server_offline", "enrolled")):
             self.update_access(report)
@@ -634,7 +711,7 @@ class ChildBoard:
             ] or ["Chưa có dữ liệu."], BLUE, SURFACE)
             self.section("Nhóm website máy đã hỏi địa chỉ", [
                 f"{row['name']}  ·  {row['queries']} lượt hỏi địa chỉ" for row in report.get("today_categories", [])
-            ] or ["Chưa có dữ liệu."], VIOLET, LILAC)
+            ] or ["Chưa có dữ liệu."], ACCENT, SUBTLE)
             if report.get("days"):
                 self.section("Tuần này em dùng máy bao lâu?", [
                     f"{date.fromisoformat(row['day']):%d/%m}  ·  {duration(row['used_sec'])}"
@@ -648,7 +725,7 @@ class ChildBoard:
                 ] or ["Chưa có dữ liệu."], BLUE, SURFACE)
                 self.section("Tên miền tuần này · Số lượt truy vấn DNS", [
                     f"{row['name']}  ·  {row['queries']} lượt" for row in report["top_domains"]
-                ] or ["Chưa có dữ liệu."], VIOLET, LILAC)
+                ] or ["Chưa có dữ liệu."], ACCENT, SUBTLE)
                 self.section("Thời gian dùng máy mỗi tuần", [
                     f"Từ {date.fromisoformat(row['week']):%d/%m}  ·  {duration(row['used_sec'])}"
                     for row in report["weeks"]
@@ -664,7 +741,7 @@ class ChildBoard:
                     *([f"Thứ Hai đến thứ Sáu  ·  {duration(limits[0])}",
                        f"Cuối tuần  ·  {duration(limits[1])}"] if limits else []),
                     *[f"{day}  ·  {periods(slots)}" for day, slots in zip(DAYS, report.get("schedule", []))],
-                ], VIOLET, LILAC)
+                ], ACCENT, SUBTLE)
                 if report.get("web_groups"):
                     self.button(self.content, "Xem quy tắc web và ứng dụng  →", lambda: self.open("access"),
                                 BLUE, SKY).tile.pack(fill="x", padx=14, pady=(8, 0))

@@ -1,5 +1,11 @@
 # Kế hoạch triển khai OpenGuard Kids
 
+## Xem thử Bright (18/12/2026)
+
+Đã hoàn thành giao diện Giáng sinh sáng trên web. Khi đóng gói, kiểm tra lại việc phân phối `dashboard/winter-light.webp` trong bản cài đặt.
+
+Đã kiểm tra bố cục web trên Chrome và mở các cửa sổ Windows với dữ liệu mẫu. Bước tiếp theo là đối chiếu màu thanh tiêu đề và tỷ lệ hiển thị trên nhiều màn hình Windows.
+
 ## Cập nhật nhánh giao diện `feat/ui-refresh-festive` (18/12/2026)
 
 - Hoàn tất tích hợp tầng UI Desktop WebView2 (`ui/*`, `desktop_shell.py`, `desktop_bridge.py`), đồng bộ âm thanh lễ hội (`festive_sync.py`, `/festive-audio/*`) và làm mới giao diện Web Dashboard (`dashboard/*`) theo [D86–D87](DECISIONS.md#giao-diện-desktop-webview2-và-chủ-đề-lễ-hội-trên-nhánh-ui-18122026) mà không sửa đổi bất kỳ mô-đun hệ thống hay Agent nào. Toàn bộ pytest đạt **342/342** (321,90 giây).

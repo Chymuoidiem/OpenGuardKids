@@ -1,7 +1,7 @@
 'use strict';
 
-// Text only (no HTML) from the URL the extension built; study blocks have no parameters.
 const params = new URLSearchParams(location.search);
+if (params.get('season') === 'christmas') document.documentElement.dataset.season = 'christmas';
 if (params.get('kind') === 'site') {
   const site = params.get('site') || 'Trang này';
   document.title = 'OpenGuard Kids · Đã chặn';

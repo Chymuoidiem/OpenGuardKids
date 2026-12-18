@@ -53,12 +53,13 @@ window.addEventListener('online', () => {
 });
 const festiveSnow = (() => {
   const MIN_FLAKES = 22;
-  const MAX_FLAKES = 42;
+  const MAX_FLAKES = 96;
   const BURST_CAP = 32;
   const BIN_SIZE = 18;
   const RESIZE_DEBOUNCE_MS = 150;
   const AXIS_ANGLES = [0, Math.PI / 3, (2 * Math.PI) / 3];
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const forcedColors = matchMedia('(forced-colors: active)');
   const scrollTrack = new WeakMap();
   let canvas = null;
   let ctx = null;
@@ -77,6 +78,7 @@ const festiveSnow = (() => {
   let snowCap = null;
   let scrollVel = 0;
   let windVel = 0;
+  let breeze = 0;
   let lastTs = 0;
   let lastScrollTs = 0;
   let snowColor = 'rgba(92, 124, 145, 0.36)';
@@ -86,7 +88,7 @@ const festiveSnow = (() => {
 
   const isChristmas = () => document.documentElement.dataset.season === 'christmas';
   const readTheme = () => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
-  const shouldRun = () => isChristmas() && !document.hidden && !reducedMotion.matches;
+  const shouldRun = () => isChristmas() && !document.hidden && !reducedMotion.matches && !forcedColors.matches;
 
   function ensureCanvas() {
     if (canvas && ctx) return true;
@@ -118,19 +120,20 @@ const festiveSnow = (() => {
   }
 
   function flakeCount(w, h) {
-    return Math.max(MIN_FLAKES, Math.min(MAX_FLAKES, Math.round((w * h) / 29000)));
+    return Math.max(MIN_FLAKES, Math.min(MAX_FLAKES, Math.round((w * h) / 13500)));
   }
 
   function createFlake(w, h, randomY, isBurst) {
     const roll = Math.random();
+    const depth = isBurst ? 1.3 : [0.55, 0.9, 1.35][Math.floor(Math.random() * 3)];
     return {
       x: Math.random() * w,
       y: randomY ? Math.random() * h : -8 - Math.random() * 24,
-      dotRadius: isBurst ? 1.2 + Math.random() * 1.6 : 1.0 + Math.random() * 1.4,
+      dotRadius: isBurst ? 1.2 + Math.random() * 1.6 : depth * (1.1 + Math.random() * 1.4),
       crystalRadius: isBurst ? 3.2 + Math.random() * 2.1 : 2.9 + Math.random() * 1.9,
       starRadius: 2.6 + Math.random() * 1.7,
-      speedY: isBurst ? 0.55 + Math.random() * 0.65 : 0.24 + Math.random() * 0.40,
-      depth: isBurst ? 0.9 + Math.random() * 0.6 : 0.6 + Math.random() * 0.65,
+      speedY: isBurst ? 0.55 + Math.random() * 0.65 : depth * (0.32 + Math.random() * 0.25),
+      depth,
       swayAmp: 0.14 + Math.random() * 0.28,
       swayFreq: 0.006 + Math.random() * 0.008,
       phase: Math.random() * Math.PI * 2,
@@ -364,7 +367,7 @@ const festiveSnow = (() => {
     }
   }
 
-  function renderSnowbank(isLight) {
+  function renderSnowbank() {
     if (!snowMap || binCount < 3) return;
     let peak = 0;
     for (let i = 0; i < binCount; i += 1) {
@@ -374,35 +377,30 @@ const festiveSnow = (() => {
 
     ctx.globalAlpha = 1;
     traceSnowSpline(1.22, 1.35, true);
-    ctx.fillStyle = isLight ? 'rgba(156, 210, 246, 0.58)' : 'rgba(116, 206, 255, 0.44)';
+    ctx.fillStyle = 'rgba(116, 206, 255, 0.44)';
     ctx.fill();
 
     traceSnowSpline(1.0, 0, true);
     const grad = ctx.createLinearGradient(0, Math.max(0, height - peak * 1.15), 0, height);
-    if (isLight) {
-      grad.addColorStop(0, 'rgba(255, 255, 255, 0.99)');
-      grad.addColorStop(1, 'rgba(226, 243, 255, 0.97)');
-    } else {
-      grad.addColorStop(0, 'rgba(255, 255, 255, 0.99)');
-      grad.addColorStop(0.55, 'rgba(244, 251, 255, 0.97)');
-      grad.addColorStop(1, 'rgba(206, 236, 255, 0.94)');
-    }
+    grad.addColorStop(0, 'rgba(255, 255, 255, 0.99)');
+    grad.addColorStop(0.55, 'rgba(244, 251, 255, 0.97)');
+    grad.addColorStop(1, 'rgba(206, 236, 255, 0.94)');
     ctx.fillStyle = grad;
     ctx.fill();
 
     traceSnowSpline(1.0, 0, false);
-    ctx.lineWidth = isLight ? 2.0 : 2.3;
+    ctx.lineWidth = 2.3;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = isLight ? 'rgba(66, 168, 232, 0.95)' : 'rgba(115, 222, 255, 1)';
+    ctx.strokeStyle = 'rgba(115, 222, 255, 1)';
     ctx.stroke();
   }
 
   function renderParticle(flake, isLight, dt) {
     flake.phase += flake.swayFreq * dt;
     const scrollDrop = scrollVel > 0 ? scrollVel * 0.28 * flake.depth : scrollVel * 0.08 * flake.depth;
-    flake.y += (flake.speedY + scrollDrop) * dt;
-    flake.x += (Math.sin(flake.phase) * flake.swayAmp + windVel * 0.22 * flake.depth) * dt;
+    flake.y += (flake.speedY * (isLight ? 1 : 0.75) + scrollDrop) * dt;
+    flake.x += (Math.sin(flake.phase) * flake.swayAmp + (windVel * 0.22 + breeze) * flake.depth) * dt;
     flake.rot += (flake.rotSpeed + scrollVel * 0.0018) * dt;
 
     if (flake.x < -12) flake.x = width + 10;
@@ -414,15 +412,15 @@ const festiveSnow = (() => {
         flake.x = Math.random() * width;
       }
       ctx.globalAlpha = (isLight ? 0.34 : 0.50) + 0.22 * Math.sin(flake.phase * 1.4);
-      ctx.fillStyle = goldColor;
+      ctx.fillStyle = isLight ? '#fff' : goldColor;
       drawStar4(flake.x, flake.y, flake.starRadius, flake.rot);
       return;
     }
 
     const rHit = flake.kind === 'crystal' ? flake.crystalRadius * 0.45 : flake.dotRadius;
-    const surfaceY = height - sampleSnowAt(flake.x) * 0.92;
+    const surfaceY = isLight ? height : height - sampleSnowAt(flake.x) * 0.92;
     if (flake.y + rHit >= surfaceY) {
-      depositSnowAt(flake.x, (flake.burst ? 3.8 : 2.9) * (flake.kind === 'crystal' ? 1.25 : 0.95));
+      if (!isLight) depositSnowAt(flake.x, (flake.burst ? 3.8 : 2.9) * (flake.kind === 'crystal' ? 1.25 : 0.95));
       if (flake.burst) {
         flake.active = false;
         return;
@@ -431,15 +429,19 @@ const festiveSnow = (() => {
       flake.x = Math.random() * width;
     }
 
-    if (isLight || flake.kind === 'crystal') {
+    if (flake.kind === 'crystal') {
       ctx.globalAlpha = isLight ? flake.alphaScale : Math.min(1, flake.alphaScale * 1.15);
       ctx.strokeStyle = snowColor;
       drawCrystal(flake.x, flake.y, flake.crystalRadius, flake.rot);
     } else {
       ctx.globalAlpha = Math.min(1, flake.alphaScale * 1.12);
-      ctx.fillStyle = snowColor;
+      ctx.fillStyle = isLight ? '#fff' : snowColor;
       ctx.beginPath();
-      ctx.arc(flake.x, flake.y, flake.dotRadius, 0, Math.PI * 2);
+      ctx.arc(flake.x, flake.y, flake.dotRadius * (isLight ? 1 : .76), 0, Math.PI * 2);
+      if (isLight) {
+        ctx.strokeStyle = snowColor;
+        ctx.stroke();
+      }
       ctx.fill();
     }
   }
@@ -450,7 +452,8 @@ const festiveSnow = (() => {
       return;
     }
     const now = typeof ts === 'number' ? ts : performance.now();
-    const dt = lastTs ? Math.min(Math.max((now - lastTs) / 16.6667, 0.2), 2.5) : 1;
+    const dt = lastTs ? Math.min((now - lastTs) / 1000, 0.05) * 60 : 1;
+    breeze = .3 * Math.sin(now / 2400) + .16 * Math.sin(now / 860) + .08 * Math.sin(now / 440);
     lastTs = now;
 
     scrollVel *= Math.pow(0.90, dt);
@@ -478,13 +481,16 @@ const festiveSnow = (() => {
       }
     }
 
-    for (const flake of flakes) renderParticle(flake, isLight, dt);
+    const count = Math.ceil(flakes.length * (isLight ? .78 : .58));
+    for (let i = 0; i < count; i++) renderParticle(flakes[i], isLight, dt);
     for (const bf of burstPool) {
       if (bf.active) renderParticle(bf, isLight, dt);
     }
 
-    smoothSnowStep(1);
-    renderSnowbank(isLight);
+    if (!isLight) {
+      smoothSnowStep(1);
+      renderSnowbank();
+    }
 
     ctx.globalAlpha = 1;
     rafId = requestAnimationFrame(renderFrame);
@@ -593,6 +599,7 @@ const festiveSnow = (() => {
   document.addEventListener('scroll', onScroll, {passive: true, capture: true});
   window.addEventListener('wheel', onWheel, {passive: true});
   reducedMotion.addEventListener('change', sync);
+  forcedColors.addEventListener('change', sync);
   window.addEventListener('ogk-appearance-change', sync);
   sync();
   return {sync, stop};
@@ -625,7 +632,7 @@ const festiveMusic = (() => {
   let loadingUrl = '';
   let loadingEpoch = 0;
   let loadingGen = 0;
-  let lastAppliedServerSeq = 0;
+  let lastAppliedServerSeq = -1;
   let lastSyncedSeason = isChristmasActive() ? 'christmas' : 'default';
   let activeThemeHasTracks = false;
   let intendedPlaying = false;

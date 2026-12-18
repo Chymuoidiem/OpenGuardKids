@@ -17,7 +17,7 @@ import win32gui
 import win32ts
 
 from .ipc import TRAY_START_TIMEOUT, exchange
-from .child_board import CANVAS, INK, MUTED, SURFACE, ChildBoard, scrollable
+from .child_board import CANVAS, INK, MUTED, SURFACE, ChildBoard, scrollable, style_window
 from .notices import STARTUP, block_message, friendly_notice
 from .protocol import normalize_domain
 from .activity_windows import tray_sample
@@ -76,7 +76,7 @@ class Tray:
         )
         self.banner, self.block = self.board.banner, self.board.block
         self.feedback, self.request_notice = self.board.feedback, self.board.request_notice
-        ttk.Style(self.root).configure("Child.TButton", font=("Segoe UI", 11), padding=(10, 7))
+        style_window(self.root)
         self.extension_status = tk.StringVar()
         self.extension_box = tk.Frame(self.board.extras, bg=SURFACE, padx=16, pady=8)
         self.label(self.extension_box, text="Tiện ích trình duyệt", bg=SURFACE, bold=True)
@@ -202,6 +202,7 @@ class Tray:
         window = self.extension_window = tk.Toplevel(self.root, bg=CANVAS)
         window.title("Cài tiện ích OpenGuard Kids")
         window.geometry("560x560")
+        style_window(window)
         frame = scrollable(window)
         self.extension_note = tk.StringVar()
         self.label(frame, text="Cài tiện ích OpenGuard Kids", size=15, bold=True)
