@@ -51,9 +51,1137 @@ window.addEventListener('online', () => {
   updateConnection('checking');
   startLiveStream();
 });
+const festiveSnow = (() => {
+  const MIN_FLAKES = 22;
+  const MAX_FLAKES = 42;
+  const BURST_CAP = 32;
+  const BIN_SIZE = 18;
+  const RESIZE_DEBOUNCE_MS = 150;
+  const AXIS_ANGLES = [0, Math.PI / 3, (2 * Math.PI) / 3];
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  const scrollTrack = new WeakMap();
+  let canvas = null;
+  let ctx = null;
+  let rafId = 0;
+  let resizeTimer = null;
+  let width = 0;
+  let height = 0;
+  let dpr = 1;
+  let flakes = [];
+  let burstPool = [];
+  let bokehs = [];
+  let binCount = 0;
+  let binDx = BIN_SIZE;
+  let snowMap = null;
+  let snowScratch = null;
+  let snowCap = null;
+  let scrollVel = 0;
+  let windVel = 0;
+  let lastTs = 0;
+  let lastScrollTs = 0;
+  let snowColor = 'rgba(92, 124, 145, 0.36)';
+  let goldColor = '#d4ad62';
+  let greenBokeh = '#66c4a3';
+  let currentTheme = 'light';
+
+  const isChristmas = () => document.documentElement.dataset.season === 'christmas';
+  const readTheme = () => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+  const shouldRun = () => isChristmas() && !document.hidden && !reducedMotion.matches;
+
+  function ensureCanvas() {
+    if (canvas && ctx) return true;
+    if (!document.body) return false;
+    let element = $('festiveSnowCanvas');
+    if (!element) {
+      element = document.createElement('canvas');
+      element.id = 'festiveSnowCanvas';
+      element.setAttribute('aria-hidden', 'true');
+      element.hidden = true;
+      document.body.append(element);
+    }
+    const context = element.getContext('2d');
+    if (!context) return false;
+    canvas = element;
+    ctx = context;
+    return true;
+  }
+
+  function refreshPalette() {
+    currentTheme = readTheme();
+    const styles = getComputedStyle(document.documentElement);
+    const token = styles.getPropertyValue('--festive-snow').trim();
+    const gold = styles.getPropertyValue('--festive-gold').trim();
+    const pine = styles.getPropertyValue('--primary').trim();
+    snowColor = token || (currentTheme === 'dark' ? 'rgba(255, 255, 255, 0.84)' : 'rgba(92, 124, 145, 0.36)');
+    goldColor = gold || '#d4ad62';
+    greenBokeh = pine || '#66c4a3';
+  }
+
+  function flakeCount(w, h) {
+    return Math.max(MIN_FLAKES, Math.min(MAX_FLAKES, Math.round((w * h) / 29000)));
+  }
+
+  function createFlake(w, h, randomY, isBurst) {
+    const roll = Math.random();
+    return {
+      x: Math.random() * w,
+      y: randomY ? Math.random() * h : -8 - Math.random() * 24,
+      dotRadius: isBurst ? 1.2 + Math.random() * 1.6 : 1.0 + Math.random() * 1.4,
+      crystalRadius: isBurst ? 3.2 + Math.random() * 2.1 : 2.9 + Math.random() * 1.9,
+      starRadius: 2.6 + Math.random() * 1.7,
+      speedY: isBurst ? 0.55 + Math.random() * 0.65 : 0.24 + Math.random() * 0.40,
+      depth: isBurst ? 0.9 + Math.random() * 0.6 : 0.6 + Math.random() * 0.65,
+      swayAmp: 0.14 + Math.random() * 0.28,
+      swayFreq: 0.006 + Math.random() * 0.008,
+      phase: Math.random() * Math.PI * 2,
+      rot: Math.random() * Math.PI,
+      rotSpeed: (Math.random() - 0.5) * 0.012,
+      alphaScale: isBurst ? 0.65 + Math.random() * 0.35 : 0.55 + Math.random() * 0.45,
+      kind: isBurst ? (roll < 0.38 ? 'crystal' : 'dot') : (roll < 0.34 ? 'crystal' : roll < 0.54 ? 'star' : 'dot'),
+      burst: Boolean(isBurst),
+      active: !isBurst,
+    };
+  }
+
+  function createBokeh(w, h, idx) {
+    const onLeft = idx % 2 === 0;
+    const band = Math.max(40, w * 0.22);
+    return {
+      x: onLeft ? Math.random() * band : w - Math.random() * band,
+      y: Math.random() * h,
+      r: 10 + Math.random() * 14,
+      speedY: 0.06 + Math.random() * 0.09,
+      phase: Math.random() * Math.PI * 2,
+      gold: idx % 3 === 0,
+      alpha: 0.038 + Math.random() * 0.032,
+    };
+  }
+
+  function smoothSnowStep(passes) {
+    if (!snowMap || !snowScratch || binCount < 3) return;
+    for (let p = 0; p < passes; p += 1) {
+      snowScratch.set(snowMap);
+      for (let i = 0; i < binCount - 1; i += 1) {
+        const diff = snowScratch[i] - snowScratch[i + 1];
+        if (diff > 1.8) {
+          const move = (diff - 1.8) * 0.24;
+          snowScratch[i] -= move;
+          snowScratch[i + 1] += move;
+        } else if (diff < -1.8) {
+          const move = (-diff - 1.8) * 0.24;
+          snowScratch[i] += move;
+          snowScratch[i + 1] -= move;
+        }
+      }
+      for (let i = 0; i < binCount; i += 1) {
+        const cap = snowCap[i];
+        snowMap[i] = snowScratch[i] > cap ? cap : snowScratch[i];
+      }
+    }
+  }
+
+  function initSnowGrid(w, h) {
+    const nextCount = Math.max(24, Math.ceil(w / BIN_SIZE) + 1);
+    const oldMap = snowMap;
+    const oldCount = binCount;
+    const nextMap = new Float32Array(nextCount);
+    const nextScratch = new Float32Array(nextCount);
+    const nextCap = new Float32Array(nextCount);
+    const maxCenter = Math.min(36, Math.max(20, h * 0.044));
+    const maxEdge = Math.min(72, Math.max(40, h * 0.088));
+
+    for (let i = 0; i < nextCount; i += 1) {
+      const u = i / (nextCount - 1);
+      const edgeBoost = Math.pow(Math.cos(u * Math.PI), 2);
+      const hill = 0.86 + 0.14 * Math.sin(u * Math.PI * 3.0 + 0.6);
+      const cap = (maxCenter + (maxEdge - maxCenter) * edgeBoost) * hill;
+      nextCap[i] = cap;
+      if (oldMap && oldCount >= 2) {
+        const pos = u * (oldCount - 1);
+        const i0 = Math.floor(pos);
+        const i1 = Math.min(oldCount - 1, i0 + 1);
+        const t = pos - i0;
+        const val = oldMap[i0] * (1 - t) + oldMap[i1] * t;
+        nextMap[i] = Math.min(cap, val);
+      } else {
+        nextMap[i] = 0;
+      }
+    }
+    binCount = nextCount;
+    binDx = w / (binCount - 1);
+    snowMap = nextMap;
+    snowScratch = nextScratch;
+    snowCap = nextCap;
+    smoothSnowStep(2);
+  }
+
+  function sampleSnowAt(x) {
+    if (!snowMap || binCount < 2) return 0;
+    const pos = Math.max(0, Math.min(binCount - 1, x / binDx));
+    const i0 = Math.floor(pos);
+    const i1 = Math.min(binCount - 1, i0 + 1);
+    const t = pos - i0;
+    return snowMap[i0] * (1 - t) + snowMap[i1] * t;
+  }
+
+  function depositSnowAt(x, amount) {
+    if (!snowMap || !snowCap || binCount < 3) return;
+    const idx = Math.max(0, Math.min(binCount - 1, Math.round(x / binDx)));
+    const spread = [[-2, 0.10], [-1, 0.22], [0, 0.36], [1, 0.22], [2, 0.10]];
+    for (let k = 0; k < spread.length; k += 1) {
+      const b = idx + spread[k][0];
+      if (b < 0 || b >= binCount) continue;
+      const cap = snowCap[b];
+      const headroom = Math.max(0.18, 1 - snowMap[b] / cap);
+      snowMap[b] = Math.min(cap, snowMap[b] + amount * spread[k][1] * headroom);
+    }
+  }
+
+  function settleSnowOnScroll(amountRatio) {
+    if (!snowMap || !snowCap || binCount < 2 || amountRatio <= 0) return;
+    for (let i = 0; i < binCount; i += 1) {
+      const floor = snowCap[i] * 0.72;
+      if (snowMap[i] > floor) {
+        snowMap[i] = floor + (snowMap[i] - floor) * (1 - amountRatio * 0.45);
+      }
+    }
+  }
+
+  function resizeCanvas() {
+    if (!canvas || !ctx) return;
+    width = Math.max(1, window.innerWidth || 1);
+    height = Math.max(1, window.innerHeight || 1);
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    initSnowGrid(width, height);
+
+    const target = flakeCount(width, height);
+    while (flakes.length < target) flakes.push(createFlake(width, height, true, false));
+    if (flakes.length > target) flakes.length = target;
+    for (const flake of flakes) {
+      if (flake.x > width) flake.x = Math.random() * width;
+      if (flake.y > height) flake.y = Math.random() * height;
+    }
+
+    if (burstPool.length === 0) {
+      burstPool = Array.from({length: BURST_CAP}, () => createFlake(width, height, false, true));
+    }
+
+    const bokehTarget = width >= 960 ? 8 : 4;
+    if (bokehs.length !== bokehTarget) {
+      bokehs = Array.from({length: bokehTarget}, (_, idx) => createBokeh(width, height, idx));
+    }
+  }
+
+  function drawStar4(x, y, radius, rot) {
+    const inner = radius * 0.34;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot * 0.35);
+    ctx.beginPath();
+    for (let k = 0; k < 8; k += 1) {
+      const ang = (k * Math.PI) / 4;
+      const r = k % 2 === 0 ? radius : inner;
+      const px = Math.cos(ang) * r;
+      const py = Math.sin(ang) * r;
+      if (k === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawCrystal(x, y, radius, rot) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.beginPath();
+    for (const angle of AXIS_ANGLES) {
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      ctx.moveTo(-cosA * radius, -sinA * radius);
+      ctx.lineTo(cosA * radius, sinA * radius);
+      if (radius >= 3.3) {
+        const leftA = angle + Math.PI / 3;
+        const rightA = angle - Math.PI / 3;
+        for (const scale of (radius >= 3.9 ? [0.46, 0.72] : [0.62])) {
+          const bx = cosA * radius * scale;
+          const by = sinA * radius * scale;
+          const tip = radius * 0.27;
+          ctx.moveTo(bx, by);
+          ctx.lineTo(bx + Math.cos(leftA) * tip, by + Math.sin(leftA) * tip);
+          ctx.moveTo(bx, by);
+          ctx.lineTo(bx + Math.cos(rightA) * tip, by + Math.sin(rightA) * tip);
+          ctx.moveTo(-bx, -by);
+          ctx.lineTo(-bx - Math.cos(leftA) * tip, -by - Math.sin(leftA) * tip);
+          ctx.moveTo(-bx, -by);
+          ctx.lineTo(-bx - Math.cos(rightA) * tip, -by - Math.sin(rightA) * tip);
+        }
+      }
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function traceSnowSpline(scale, ripplePhase, closeBottom) {
+    const getY = idx => {
+      const hVal = snowMap[idx];
+      if (hVal <= 0.08) return closeBottom ? height + 1 : height + 2.6;
+      const baseH = hVal * scale;
+      const ripple = ripplePhase ? Math.sin(idx * 0.42 + ripplePhase) * Math.min(1.4, hVal * 0.22) : 0;
+      return height - Math.max(0, baseH + ripple);
+    };
+    const n = binCount;
+    const x0 = 0;
+    const y0 = getY(0);
+    ctx.beginPath();
+    if (closeBottom) {
+      ctx.moveTo(-2, height + 2);
+      ctx.lineTo(-2, y0);
+      ctx.lineTo(x0, y0);
+    } else {
+      ctx.moveTo(-2, y0);
+      ctx.lineTo(x0, y0);
+    }
+    for (let i = 0; i < n - 1; i += 1) {
+      const xi = i * binDx;
+      const yi = getY(i);
+      const xNext = (i + 1) * binDx;
+      const yNext = getY(i + 1);
+      const midX = (xi + xNext) * 0.5;
+      const midY = (yi + yNext) * 0.5;
+      ctx.quadraticCurveTo(xi, yi, midX, midY);
+    }
+    const yLast = getY(n - 1);
+    ctx.quadraticCurveTo(width, yLast, width + 2, yLast);
+    if (closeBottom) {
+      ctx.lineTo(width + 2, height + 2);
+      ctx.closePath();
+    }
+  }
+
+  function renderSnowbank(isLight) {
+    if (!snowMap || binCount < 3) return;
+    let peak = 0;
+    for (let i = 0; i < binCount; i += 1) {
+      if (snowMap[i] > peak) peak = snowMap[i];
+    }
+    if (peak < 0.22) return;
+
+    ctx.globalAlpha = 1;
+    traceSnowSpline(1.22, 1.35, true);
+    ctx.fillStyle = isLight ? 'rgba(156, 210, 246, 0.58)' : 'rgba(116, 206, 255, 0.44)';
+    ctx.fill();
+
+    traceSnowSpline(1.0, 0, true);
+    const grad = ctx.createLinearGradient(0, Math.max(0, height - peak * 1.15), 0, height);
+    if (isLight) {
+      grad.addColorStop(0, 'rgba(255, 255, 255, 0.99)');
+      grad.addColorStop(1, 'rgba(226, 243, 255, 0.97)');
+    } else {
+      grad.addColorStop(0, 'rgba(255, 255, 255, 0.99)');
+      grad.addColorStop(0.55, 'rgba(244, 251, 255, 0.97)');
+      grad.addColorStop(1, 'rgba(206, 236, 255, 0.94)');
+    }
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    traceSnowSpline(1.0, 0, false);
+    ctx.lineWidth = isLight ? 2.0 : 2.3;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = isLight ? 'rgba(66, 168, 232, 0.95)' : 'rgba(115, 222, 255, 1)';
+    ctx.stroke();
+  }
+
+  function renderParticle(flake, isLight, dt) {
+    flake.phase += flake.swayFreq * dt;
+    const scrollDrop = scrollVel > 0 ? scrollVel * 0.28 * flake.depth : scrollVel * 0.08 * flake.depth;
+    flake.y += (flake.speedY + scrollDrop) * dt;
+    flake.x += (Math.sin(flake.phase) * flake.swayAmp + windVel * 0.22 * flake.depth) * dt;
+    flake.rot += (flake.rotSpeed + scrollVel * 0.0018) * dt;
+
+    if (flake.x < -12) flake.x = width + 10;
+    else if (flake.x > width + 12) flake.x = -10;
+
+    if (flake.kind === 'star') {
+      if (flake.y > height + 10) {
+        flake.y = -10;
+        flake.x = Math.random() * width;
+      }
+      ctx.globalAlpha = (isLight ? 0.34 : 0.50) + 0.22 * Math.sin(flake.phase * 1.4);
+      ctx.fillStyle = goldColor;
+      drawStar4(flake.x, flake.y, flake.starRadius, flake.rot);
+      return;
+    }
+
+    const rHit = flake.kind === 'crystal' ? flake.crystalRadius * 0.45 : flake.dotRadius;
+    const surfaceY = height - sampleSnowAt(flake.x) * 0.92;
+    if (flake.y + rHit >= surfaceY) {
+      depositSnowAt(flake.x, (flake.burst ? 3.8 : 2.9) * (flake.kind === 'crystal' ? 1.25 : 0.95));
+      if (flake.burst) {
+        flake.active = false;
+        return;
+      }
+      flake.y = -10;
+      flake.x = Math.random() * width;
+    }
+
+    if (isLight || flake.kind === 'crystal') {
+      ctx.globalAlpha = isLight ? flake.alphaScale : Math.min(1, flake.alphaScale * 1.15);
+      ctx.strokeStyle = snowColor;
+      drawCrystal(flake.x, flake.y, flake.crystalRadius, flake.rot);
+    } else {
+      ctx.globalAlpha = Math.min(1, flake.alphaScale * 1.12);
+      ctx.fillStyle = snowColor;
+      ctx.beginPath();
+      ctx.arc(flake.x, flake.y, flake.dotRadius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function renderFrame(ts) {
+    if (!shouldRun() || !canvas || !ctx) {
+      stop();
+      return;
+    }
+    const now = typeof ts === 'number' ? ts : performance.now();
+    const dt = lastTs ? Math.min(Math.max((now - lastTs) / 16.6667, 0.2), 2.5) : 1;
+    lastTs = now;
+
+    scrollVel *= Math.pow(0.90, dt);
+    if (Math.abs(scrollVel) < 0.01) scrollVel = 0;
+    windVel *= Math.pow(0.95, dt);
+    if (Math.abs(windVel) < 0.01) windVel = 0;
+
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = snowColor;
+    ctx.strokeStyle = snowColor;
+    ctx.lineWidth = 0.9;
+    ctx.lineCap = 'round';
+
+    const isLight = currentTheme !== 'dark';
+    if (!isLight) {
+      for (const b of bokehs) {
+        b.y += (b.speedY + Math.max(0, scrollVel) * 0.04) * dt;
+        b.phase += 0.005 * dt;
+        if (b.y > height + b.r) b.y = -b.r;
+        ctx.globalAlpha = b.alpha * (0.75 + 0.25 * Math.sin(b.phase));
+        ctx.fillStyle = b.gold ? goldColor : greenBokeh;
+        ctx.beginPath();
+        ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    for (const flake of flakes) renderParticle(flake, isLight, dt);
+    for (const bf of burstPool) {
+      if (bf.active) renderParticle(bf, isLight, dt);
+    }
+
+    smoothSnowStep(1);
+    renderSnowbank(isLight);
+
+    ctx.globalAlpha = 1;
+    rafId = requestAnimationFrame(renderFrame);
+  }
+
+  function spawnScrollBurst(count) {
+    let spawned = 0;
+    for (let i = 0; i < burstPool.length && spawned < count; i += 1) {
+      const bf = burstPool[i];
+      if (!bf.active) {
+        bf.active = true;
+        bf.x = Math.random() * width;
+        bf.y = -8 - Math.random() * (height * 0.12);
+        bf.phase = Math.random() * Math.PI * 2;
+        bf.speedY = 0.65 + Math.random() * 0.75;
+        spawned += 1;
+      }
+    }
+  }
+
+  function applyScrollImpulse(dy) {
+    if (!shouldRun() || !rafId || !width) return;
+    if (dy > 1.5) {
+      const clamped = Math.min(dy, 110);
+      scrollVel = Math.min(18, scrollVel + clamped * 0.085);
+      windVel = Math.max(-2.2, Math.min(2.2, windVel + (Math.random() - 0.5) * 0.45));
+      spawnScrollBurst(Math.min(6, Math.max(1, Math.round(clamped / 18))));
+      settleSnowOnScroll(Math.min(0.015, clamped * 0.00014));
+    } else if (dy < -1.5) {
+      scrollVel = Math.max(-2.2, scrollVel + Math.max(dy, -60) * 0.025);
+    }
+  }
+
+  function onScroll(event) {
+    if (!shouldRun() || !rafId) return;
+    const t = event.target;
+    const isRoot = !t || t === document || t === document.documentElement || t === document.body;
+    const key = isRoot ? document.documentElement : t;
+    const top = isRoot
+      ? (window.scrollY || document.documentElement.scrollTop || 0)
+      : (typeof t.scrollTop === 'number' ? t.scrollTop : 0);
+    const prev = scrollTrack.get(key);
+    scrollTrack.set(key, top);
+    if (prev !== undefined) {
+      const dy = top - prev;
+      if (Math.abs(dy) < 480) {
+        lastScrollTs = performance.now();
+        applyScrollImpulse(dy);
+      }
+    }
+  }
+
+  function onWheel(event) {
+    if (!shouldRun() || !rafId) return;
+    if (performance.now() - lastScrollTs < 45) return;
+    applyScrollImpulse((event.deltaY || 0) * 0.65);
+  }
+
+  function start() {
+    if (rafId || !shouldRun() || !ensureCanvas()) return;
+    refreshPalette();
+    resizeCanvas();
+    lastTs = 0;
+    scrollVel = 0;
+    canvas.hidden = false;
+    rafId = requestAnimationFrame(renderFrame);
+  }
+
+  function stop() {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    lastTs = 0;
+    scrollVel = 0;
+    if (resizeTimer) {
+      clearTimeout(resizeTimer);
+      resizeTimer = null;
+    }
+    if (ctx && canvas) {
+      ctx.clearRect(0, 0, width || canvas.width, height || canvas.height);
+      canvas.hidden = true;
+    }
+    if (!isChristmas()) {
+      snowMap = null;
+      snowScratch = null;
+      snowCap = null;
+      binCount = 0;
+    }
+  }
+
+  function sync() {
+    refreshPalette();
+    if (shouldRun()) start();
+    else stop();
+  }
+
+  window.addEventListener('resize', () => {
+    if (!rafId) return;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      resizeTimer = null;
+      if (rafId) resizeCanvas();
+    }, RESIZE_DEBOUNCE_MS);
+  }, {passive: true});
+  document.addEventListener('scroll', onScroll, {passive: true, capture: true});
+  window.addEventListener('wheel', onWheel, {passive: true});
+  reducedMotion.addEventListener('change', sync);
+  window.addEventListener('ogk-appearance-change', sync);
+  sync();
+  return {sync, stop};
+})();
+
+const festiveMusic = (() => {
+  const clientId = 'web-' + (
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  );
+  const LEASE_URL = '/festive-audio/lease';
+  const RELEASE_URL = '/festive-audio/release';
+  const STREAM_URL = `/festive-audio/stream?client_id=${encodeURIComponent(clientId)}`;
+  const LEADER_LOCK_NAME = 'ogk-festive-audio-leader';
+  const LEADER_STORAGE_KEY = 'ogk-festive-tab-lock';
+  const VOLUME = 0.52;
+  const UNLOCK_EVENTS = ['pointerdown', 'keydown', 'click', 'touchstart'];
+
+  let audioCtx = null;
+  let gainNode = null;
+  let activeSource = null;
+  let fetchCtrl = null;
+  let syncTimer = 0;
+  let fallbackLockTimer = 0;
+  let festiveSource = null;
+  let sseReconnectTimer = 0;
+  let currentUrl = '';
+  let currentEpoch = 0;
+  let loadingUrl = '';
+  let loadingEpoch = 0;
+  let loadingGen = 0;
+  let lastAppliedServerSeq = 0;
+  let lastSyncedSeason = isChristmasActive() ? 'christmas' : 'default';
+  let activeThemeHasTracks = false;
+  let intendedPlaying = false;
+  let isLoading = false;
+  let pendingUnlock = false;
+  let unlockBound = false;
+  let isTabLeader = false;
+  let leaseGranted = false;
+  let lockStarted = false;
+  let lockReleaseFn = null;
+  let syncInFlight = false;
+  let queuedSync = null;
+  let suppressAppearanceSync = false;
+
+  function isChristmasActive() {
+    return document.documentElement.dataset.season === 'christmas';
+  }
+
+  function hasUserActivation() {
+    const ua = navigator.userActivation;
+    return !ua || ua.isActive || ua.hasBeenActive;
+  }
+
+  function canProduceSoundNow() {
+    return (audioCtx && audioCtx.state === 'running') || hasUserActivation();
+  }
+
+  function clearSyncTimer() {
+    if (syncTimer) {
+      clearTimeout(syncTimer);
+      syncTimer = 0;
+    }
+  }
+
+  function scheduleNextSync(ms) {
+    clearSyncTimer();
+    if (!isTabLeader) return;
+    if (festiveSource && festiveSource.readyState === EventSource.OPEN && !activeThemeHasTracks) {
+      return;
+    }
+    const delay = Math.max(150, Math.min(3200, ms));
+    syncTimer = setTimeout(() => {
+      syncTimer = 0;
+      if (isTabLeader) syncWithServer('sync');
+    }, delay);
+  }
+
+  function closeFestiveStream() {
+    if (sseReconnectTimer) {
+      clearTimeout(sseReconnectTimer);
+      sseReconnectTimer = 0;
+    }
+    if (festiveSource) {
+      try { festiveSource.close(); } catch {}
+      festiveSource = null;
+    }
+  }
+
+  function startFestiveStream() {
+    if (!isTabLeader || festiveSource || typeof EventSource !== 'function') return;
+    if (sseReconnectTimer) {
+      clearTimeout(sseReconnectTimer);
+      sseReconnectTimer = 0;
+    }
+    const es = new EventSource(STREAM_URL);
+    festiveSource = es;
+    es.addEventListener('festive', ev => {
+      if (!isTabLeader || festiveSource !== es) return;
+      try {
+        const data = JSON.parse(ev.data);
+        applyServerSnapshot(data, 'stream');
+      } catch {}
+    });
+    es.onerror = () => {
+      if (festiveSource === es && es.readyState === EventSource.CLOSED) {
+        closeFestiveStream();
+        if (isTabLeader) {
+          sseReconnectTimer = setTimeout(() => {
+            sseReconnectTimer = 0;
+            startFestiveStream();
+          }, 1500);
+        }
+      }
+    };
+  }
+
+  async function applyServerSnapshot(data, action) {
+    if (!isTabLeader || !data) return;
+    const seq = Number(data.season_seq || 0);
+    if (action === 'set_season') {
+      lastAppliedServerSeq = Math.max(lastAppliedServerSeq, seq);
+    } else if (
+      (data.season === 'christmas' || data.season === 'default') &&
+      seq > lastAppliedServerSeq
+    ) {
+      lastAppliedServerSeq = seq;
+      if (data.season !== (isChristmasActive() ? 'christmas' : 'default')) {
+        if (typeof seasonPreference !== 'undefined' && typeof seasonPreference.setExternal === 'function') {
+          suppressAppearanceSync = true;
+          try {
+            seasonPreference.setExternal(data.season);
+          } finally {
+            suppressAppearanceSync = false;
+          }
+        }
+      }
+    }
+
+    const hasTracks = Number(data.track_count || 0) > 0 && Boolean(data.track_url);
+    activeThemeHasTracks = hasTracks;
+
+    if (!hasTracks) {
+      if (activeSource || intendedPlaying || isLoading) {
+        stopAudioOnly();
+      }
+      pendingUnlock = false;
+      disarmUnlock();
+      leaseGranted = false;
+      clearSyncTimer();
+      return;
+    }
+
+    if (!canProduceSoundNow()) {
+      pendingUnlock = true;
+      armUnlock();
+    }
+
+    if (!data.granted) {
+      if (activeSource || intendedPlaying || isLoading) {
+        stopAudioOnly();
+      }
+      leaseGranted = false;
+      if (action === 'stream' && !data.lease_owner && !data.handoff_target && canProduceSoundNow()) {
+        syncWithServer('sync');
+        return;
+      }
+      if (action !== 'stream' || !festiveSource || festiveSource.readyState !== EventSource.OPEN) {
+        scheduleNextSync(data.retry_ms || 300);
+      }
+      return;
+    }
+
+    leaseGranted = true;
+    intendedPlaying = true;
+    const targetUrl = String(data.track_url);
+    const targetEpoch = Number(data.track_epoch || 1);
+    const posSec = Number(data.position_sec || 0);
+
+    if (!activeSource || currentEpoch !== targetEpoch || currentUrl !== targetUrl) {
+      await playTrackSynced(targetUrl, targetEpoch, posSec);
+    }
+    scheduleNextSync(2400);
+  }
+
+  function disarmUnlock() {
+    if (!unlockBound) return;
+    unlockBound = false;
+    for (const evt of UNLOCK_EVENTS) {
+      document.removeEventListener(evt, onUnlockGesture, true);
+    }
+  }
+
+  function onUnlockGesture() {
+    if (!activeThemeHasTracks && !isChristmasActive()) {
+      disarmUnlock();
+      pendingUnlock = false;
+      return;
+    }
+    pendingUnlock = false;
+    disarmUnlock();
+    const ctx = ensureContext();
+    if (ctx && ctx.state === 'suspended') {
+      ctx.resume().then(() => {
+        if (isTabLeader && (activeThemeHasTracks || isChristmasActive())) syncWithServer('sync');
+      }).catch(() => {});
+    } else if (isTabLeader) {
+      syncWithServer('sync');
+    }
+  }
+
+  function armUnlock() {
+    if (unlockBound || (!activeThemeHasTracks && !isChristmasActive())) return;
+    unlockBound = true;
+    for (const evt of UNLOCK_EVENTS) {
+      document.addEventListener(evt, onUnlockGesture, {capture: true, passive: true});
+    }
+  }
+
+  function ensureContext() {
+    if (audioCtx) return audioCtx;
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (typeof Ctor !== 'function') return null;
+    audioCtx = new Ctor();
+    gainNode = audioCtx.createGain();
+    gainNode.gain.value = VOLUME;
+    gainNode.connect(audioCtx.destination);
+    audioCtx.addEventListener('statechange', () => {
+      if (!intendedPlaying || !activeThemeHasTracks || !audioCtx) return;
+      if (audioCtx.state === 'suspended' && !pendingUnlock) {
+        audioCtx.resume().catch(() => {
+          pendingUnlock = true;
+          armUnlock();
+        });
+      } else if (audioCtx.state === 'running' && pendingUnlock) {
+        pendingUnlock = false;
+        disarmUnlock();
+        if (isTabLeader) syncWithServer('sync');
+      }
+    });
+    return audioCtx;
+  }
+
+  function stopSource() {
+    if (!activeSource) return;
+    const src = activeSource;
+    activeSource = null;
+    src.onended = null;
+    try { src.stop(0); } catch {}
+    try { src.disconnect(); } catch {}
+  }
+
+  function stopAudioOnly() {
+    intendedPlaying = false;
+    loadingGen += 1;
+    isLoading = false;
+    loadingUrl = '';
+    loadingEpoch = 0;
+    currentUrl = '';
+    leaseGranted = false;
+    if (fetchCtrl) {
+      fetchCtrl.abort();
+      fetchCtrl = null;
+    }
+    stopSource();
+    if (gainNode) gainNode.gain.value = 0;
+    if (audioCtx && audioCtx.state === 'running') {
+      audioCtx.suspend().catch(() => {});
+    }
+  }
+
+  async function ensureContextRunning() {
+    const ctx = ensureContext();
+    if (!ctx) return null;
+    if (gainNode) gainNode.gain.value = VOLUME;
+    if (ctx.state === 'running') return ctx;
+    try {
+      await ctx.resume();
+    } catch {}
+    if (ctx.state === 'running') return ctx;
+    pendingUnlock = true;
+    armUnlock();
+    return null;
+  }
+
+  async function playTrackSynced(trackUrl, trackEpoch, offsetSec) {
+    if (!isTabLeader || !leaseGranted || !activeThemeHasTracks || !trackUrl) return;
+    if (isLoading && loadingEpoch === trackEpoch && loadingUrl === trackUrl) return;
+
+    const gen = ++loadingGen;
+    isLoading = true;
+    loadingUrl = trackUrl;
+    loadingEpoch = trackEpoch;
+    const ctx = await ensureContextRunning();
+    if (!ctx || gen !== loadingGen || !leaseGranted || !activeThemeHasTracks) {
+      if (gen === loadingGen) {
+        isLoading = false;
+        loadingUrl = '';
+        loadingEpoch = 0;
+      }
+      return;
+    }
+
+    if (fetchCtrl) {
+      fetchCtrl.abort();
+      fetchCtrl = null;
+    }
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    fetchCtrl = ctrl;
+    const loadStartedMs = performance.now();
+
+    try {
+      const fetchOpts = ctrl ? {cache: 'force-cache', signal: ctrl.signal} : {cache: 'force-cache'};
+      const resp = await fetch(trackUrl, fetchOpts);
+      if (!resp.ok) throw new Error(`Audio HTTP ${resp.status}`);
+      const raw = await resp.arrayBuffer();
+      if (gen !== loadingGen || !leaseGranted || !activeThemeHasTracks) return;
+
+      const decoded = await ctx.decodeAudioData(raw);
+      if (gen !== loadingGen || !leaseGranted || !activeThemeHasTracks) return;
+      if (ctx.state !== 'running') {
+        pendingUnlock = true;
+        armUnlock();
+        return;
+      }
+
+      const dur = decoded.duration || 0;
+      const elapsedCompensation = (performance.now() - loadStartedMs) / 1000;
+      const targetOffset = Math.max(0, (offsetSec || 0) + elapsedCompensation);
+      if (dur > 1.0 && targetOffset >= dur - 0.35) {
+        isLoading = false;
+        syncWithServer('advance', {track_epoch: trackEpoch, duration_sec: dur});
+        return;
+      }
+
+      stopSource();
+      if (gainNode) gainNode.gain.value = VOLUME;
+      const src = ctx.createBufferSource();
+      src.buffer = decoded;
+      src.loop = false;
+      src.connect(gainNode);
+      src.onended = () => {
+        if (activeSource === src) activeSource = null;
+        if (gen !== loadingGen || !intendedPlaying || !leaseGranted || !activeThemeHasTracks) return;
+        syncWithServer('advance', {track_epoch: trackEpoch, duration_sec: dur});
+      };
+      activeSource = src;
+      currentUrl = trackUrl;
+      currentEpoch = trackEpoch;
+      intendedPlaying = true;
+      const seekAt = dur > 0.5 ? (targetOffset % dur) : 0;
+      src.start(0, seekAt);
+
+      if (dur > 1.0) {
+        reportDurationToServer(trackEpoch, dur);
+      }
+    } catch (err) {
+      if (err && err.name === 'AbortError') return;
+    } finally {
+      if (fetchCtrl === ctrl) fetchCtrl = null;
+      if (gen === loadingGen) {
+        isLoading = false;
+        loadingUrl = '';
+        loadingEpoch = 0;
+      }
+    }
+  }
+
+  function reportDurationToServer(trackEpoch, durationSec) {
+    fetch(LEASE_URL, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        client_id: clientId,
+        kind: 'web',
+        action: 'report_duration',
+        track_epoch: trackEpoch,
+        duration_sec: durationSec,
+        want_play: isTabLeader && activeThemeHasTracks && canProduceSoundNow(),
+      }),
+    }).catch(() => {});
+  }
+
+  async function postSeasonChangeOnly(nextSeason) {
+    try {
+      const resp = await fetch(LEASE_URL, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          client_id: clientId,
+          kind: 'web',
+          action: 'set_season',
+          season: nextSeason,
+          want_play: isTabLeader && canProduceSoundNow(),
+        }),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (typeof data.season_seq === 'number') {
+          lastAppliedServerSeq = Math.max(lastAppliedServerSeq, data.season_seq);
+        }
+        return data;
+      }
+    } catch {}
+    return null;
+  }
+
+  async function syncWithServer(action = 'sync', extra = null) {
+    if (!isTabLeader && action !== 'set_season') return;
+    if (syncInFlight) {
+      if (action === 'set_season' || action === 'advance') {
+        queuedSync = {action, extra};
+      } else if (!queuedSync) {
+        queuedSync = {action: 'sync', extra: null};
+      }
+      return;
+    }
+    syncInFlight = true;
+    clearSyncTimer();
+
+    try {
+      const active = isChristmasActive();
+      const wantPlay = Boolean(isTabLeader && canProduceSoundNow());
+      const body = Object.assign({
+        client_id: clientId,
+        kind: 'web',
+        action,
+        season: active ? 'christmas' : 'default',
+        season_hint: active ? 'christmas' : 'default',
+        want_play: wantPlay,
+        track_epoch: currentEpoch || undefined,
+      }, extra || {});
+
+      const resp = await fetch(LEASE_URL, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body),
+      });
+      if (!resp.ok) {
+        scheduleNextSync(2200);
+        return;
+      }
+      const data = await resp.json();
+      await applyServerSnapshot(data, action);
+    } catch {
+      scheduleNextSync(2400);
+    } finally {
+      syncInFlight = false;
+      if (queuedSync && (isTabLeader || queuedSync.action === 'set_season')) {
+        const nextReq = queuedSync;
+        queuedSync = null;
+        syncWithServer(nextReq.action, nextReq.extra);
+      }
+    }
+  }
+
+  function releaseServerLeaseBeacon() {
+    try {
+      const blob = new Blob(
+        [JSON.stringify({client_id: clientId, kind: 'web'})],
+        {type: 'application/json'}
+      );
+      if (typeof navigator.sendBeacon === 'function') {
+        navigator.sendBeacon(RELEASE_URL, blob);
+      } else {
+        fetch(RELEASE_URL, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({client_id: clientId, kind: 'web'}),
+          keepalive: true,
+        }).catch(() => {});
+      }
+    } catch {}
+  }
+
+  function becomeTabLeader() {
+    if (isTabLeader) return;
+    isTabLeader = true;
+    startFestiveStream();
+    syncWithServer('sync');
+  }
+
+  function stepDownTabLeader() {
+    if (!isTabLeader) return;
+    isTabLeader = false;
+    clearSyncTimer();
+    closeFestiveStream();
+    stopAudioOnly();
+    releaseServerLeaseBeacon();
+  }
+
+  function startFallbackLeaderLoop() {
+    const tryAcquireStorageLock = () => {
+      try {
+        const now = Date.now();
+        const raw = localStorage.getItem(LEADER_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : null;
+        if (!parsed || !parsed.id || parsed.id === clientId || Number(parsed.exp || 0) <= now) {
+          localStorage.setItem(LEADER_STORAGE_KEY, JSON.stringify({id: clientId, exp: now + 4000}));
+          becomeTabLeader();
+        } else if (isTabLeader) {
+          stepDownTabLeader();
+        }
+      } catch {
+        becomeTabLeader();
+      }
+    };
+    tryAcquireStorageLock();
+    fallbackLockTimer = setInterval(tryAcquireStorageLock, 1500);
+  }
+
+  function startLeaderElection() {
+    if (lockStarted) return;
+    lockStarted = true;
+    if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+      navigator.locks.request(LEADER_LOCK_NAME, () => new Promise(resolve => {
+        lockReleaseFn = resolve;
+        becomeTabLeader();
+      })).catch(() => {
+        startFallbackLeaderLoop();
+      });
+    } else {
+      startFallbackLeaderLoop();
+    }
+  }
+
+  function sync() {
+    const curSeason = isChristmasActive() ? 'christmas' : 'default';
+    if (curSeason !== lastSyncedSeason) {
+      lastSyncedSeason = curSeason;
+      stopAudioOnly();
+    }
+    if (suppressAppearanceSync) return;
+    if (isTabLeader) {
+      syncWithServer('sync');
+    }
+  }
+
+  function onUserSeasonToggle(ev) {
+    const nextSeason = ev && ev.detail && ev.detail.season === 'christmas' ? 'christmas' : 'default';
+    lastSyncedSeason = nextSeason;
+    ensureContext();
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume().catch(() => {});
+    }
+    stopAudioOnly();
+    if (isTabLeader) {
+      syncWithServer('set_season', {season: nextSeason});
+    } else {
+      postSeasonChangeOnly(nextSeason);
+    }
+  }
+
+  function onUnload() {
+    clearSyncTimer();
+    closeFestiveStream();
+    if (fallbackLockTimer) {
+      clearInterval(fallbackLockTimer);
+      fallbackLockTimer = 0;
+    }
+    stopAudioOnly();
+    if (isTabLeader) {
+      releaseServerLeaseBeacon();
+      try {
+        const raw = localStorage.getItem(LEADER_STORAGE_KEY);
+        if (raw && JSON.parse(raw).id === clientId) localStorage.removeItem(LEADER_STORAGE_KEY);
+      } catch {}
+    }
+    if (typeof lockReleaseFn === 'function') {
+      const rel = lockReleaseFn;
+      lockReleaseFn = null;
+      rel();
+    }
+  }
+
+  window.addEventListener('ogk-appearance-change', sync);
+  window.addEventListener('ogk-season-user-toggle', onUserSeasonToggle);
+  window.addEventListener('pagehide', onUnload);
+  startLeaderElection();
+  return {sync, stop: stopAudioOnly};
+})();
+
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) closeLiveStream();
   else startLiveStream();
+  festiveSnow.sync();
+  if (!document.hidden) festiveMusic.sync();
 });
 updateConnection(connectionState);
 
@@ -205,7 +1333,7 @@ function syncSidebar() {
   const activeLink = $('parentNavigation').querySelector('[aria-current]');
   if (drawer.open) drawer.close('resize');
   $('sidebarDesktop').hidden = compactLayout.matches;
-  (compactLayout.matches ? drawer : $('sidebarDesktop')).append($('sidebarContent'));
+  (compactLayout.matches ? drawer : $('sidebarDesktop')).prepend($('sidebarContent'));
   if (focusInDrawer && !compactLayout.matches) activeLink?.focus();
 }
 
@@ -2414,10 +3542,12 @@ $('clearRecovery').onclick = () => { clearRecoveryCodes(); $('stopTotp').focus()
 $('endCurrentSession').onclick = () => $('logout').click();
 window.addEventListener('pagehide', () => {
   closeLiveStream();
+  festiveSnow.stop();
   clearTotpSetup();
   clearRecoveryCodes();
   clearPairCode();
 });
+window.addEventListener('pageshow', () => festiveSnow.sync());
 // The parent session stays signed in. Only scoped GET requests run in the preview.
 const previewReportTitles = {
   reportTitle:'Báo cáo của em',

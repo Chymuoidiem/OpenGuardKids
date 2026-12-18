@@ -759,6 +759,7 @@ def execute_mode_pipeline(
     open_browser: bool = True,
     root: Path = ROOT,
     stream_output: bool = False,
+    ready_timeout: float = 90.0,
     on_process=None,
     log_fn=None,
 ) -> dict:
@@ -779,6 +780,7 @@ def execute_mode_pipeline(
             cert_path=_prefer_root_or_data(root, "lab-cert.pem"),
             ca_path=_prefer_root_or_data(root, "lab-ca.pem"),
             proc=proc,
+            timeout=ready_timeout,
         )
         emit(f"[Bước 2] Server cục bộ đã sẵn sàng tại {ready['origin']} (Pin: {ready['pin']}).")
         if open_browser:
@@ -825,6 +827,7 @@ def execute_mode_pipeline(
             ca_path=Path(info["ca_path"]),
             pins=[info["pin"]],
             proc=proc,
+            timeout=ready_timeout,
         )
         emit(f"[Bước 2] Server Máy Mẹ đã sẵn sàng tại {ready['origin']}.")
         browser_origin = info.get("browser_origin") or ready["origin"]
@@ -899,6 +902,27 @@ GUI_MODE_OPTIONS = (
 
 
 def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = True, demo_child: bool = False) -> int:
+    if demo_child or not (ROOT / "ui" / "index.html").is_file():
+        return launch_tk_gui(initial_mode=initial_mode, auto_open_browser=auto_open_browser, demo_child=demo_child)
+    try:
+        import webview  # noqa: F401
+        from server.app.desktop_bridge import create_desktop_bridge
+        from server.app.desktop_shell import launch_desktop_window
+    except ImportError:
+        return launch_tk_gui(initial_mode=initial_mode, auto_open_browser=auto_open_browser, demo_child=demo_child)
+
+    bridge = create_desktop_bridge(
+        ROOT,
+        initial_mode=initial_mode,
+        auto_open_browser=auto_open_browser,
+        demo_child=demo_child,
+        launcher_module=sys.modules[__name__],
+    )
+    launch_desktop_window(ROOT, bridge)
+    return 0
+
+
+def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = True, demo_child: bool = False) -> int:
     import tkinter as tk
     from tkinter import filedialog, messagebox, simpledialog, ttk
 
@@ -3088,7 +3112,7 @@ def run_cli_menu(*, open_browser: bool = True) -> int:
 
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--gui", action="store_true", help="Mở giao diện điều khiển Tkinter (mặc định).")
+    parser.add_argument("--gui", action="store_true", help="Mở giao diện điều khiển pywebview (mặc định).")
     parser.add_argument("--cli", action="store_true", help="Mở menu dòng lệnh tương tác.")
     parser.add_argument("--panel", choices=MODES, help="Mở giao diện GUI/CLI với chế độ được chọn sẵn.")
     parser.add_argument("--mode", choices=MODES, help="Chạy thẳng phương thức ghép đôi (localhost, lan-parent, lan-child).")
@@ -3132,6 +3156,22 @@ def main(argv: list[str] | None = None) -> int:
     if args.cli:
         return run_cli_menu(open_browser=not args.no_browser)
     selected_panel = "lan-child" if args.demo_child else args.mode or args.panel or "localhost"
+    if not args.demo_child and os.environ.get("OGK_VENV_HANDOFF") != "1":
+        import importlib.util
+
+        if importlib.util.find_spec("webview") is None:
+            venv_py = find_venv_python(ROOT)
+            if venv_py is not None:
+                try:
+                    same_exe = Path(sys.executable).resolve() == venv_py.resolve()
+                except OSError:
+                    same_exe = False
+                if not same_exe:
+                    env = child_inst.utf8_subprocess_env()
+                    env["OGK_VENV_HANDOFF"] = "1"
+                    cmd_args = [str(venv_py), str(Path(__file__).resolve()), *(sys.argv[1:] if argv is None else list(argv))]
+                    completed = subprocess.run(cmd_args, cwd=str(ROOT), env=env)
+                    return completed.returncode
     try:
         return launch_gui(initial_mode=selected_panel, auto_open_browser=not args.no_browser,
                           demo_child=args.demo_child)

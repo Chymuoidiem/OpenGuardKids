@@ -1,5 +1,10 @@
 # Kế hoạch triển khai OpenGuard Kids
 
+## Cập nhật nhánh giao diện `feat/ui-refresh-festive` (18/12/2026)
+
+- Hoàn tất tích hợp tầng UI Desktop WebView2 (`ui/*`, `desktop_shell.py`, `desktop_bridge.py`), đồng bộ âm thanh lễ hội (`festive_sync.py`, `/festive-audio/*`) và làm mới giao diện Web Dashboard (`dashboard/*`) theo [D86–D87](DECISIONS.md#giao-diện-desktop-webview2-và-chủ-đề-lễ-hội-trên-nhánh-ui-18122026) mà không sửa đổi bất kỳ mô-đun hệ thống hay Agent nào. Toàn bộ pytest đạt **342/342** (321,90 giây).
+- Các hạng mục nghiệm thu thực địa còn lại giữ nguyên theo lộ trình bên dưới.
+
 ## Kiểm tra còn lại sau ngày 13/12/2026
 
 1. Trên VM sạch, đo thời gian cài theo README. Kiểm tra bản cài mới dùng `data/` và Máy Con chỉ cần gói đã xuất. Thử phiên đăng nhập Standard User đầu tiên khi Explorer tải chậm, kiểm tra biểu tượng, khởi động lại, gỡ và hoàn nguyên mạng.
