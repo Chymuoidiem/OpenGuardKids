@@ -1,5 +1,11 @@
 # Tiến độ OpenGuard Kids
 
+## Xóa bỏ hoàn toàn vỏ UI Launcher Tkinter cũ trong `start_openguardkids.py` (18/12/2026)
+
+- Xóa sạch ~1.740 dòng giao diện Launcher Tkinter tím cũ (`Đơn máy`, `Máy Mẹ`, `Nâng cao`, `Hyper-V`, `Log`, `Xuất .zip` bằng Tk) trong `start_openguardkids.py::launch_tk_gui()` vì toàn bộ tính năng đã tích hợp hoàn chỉnh trong UI Desktop WebView2 (`ui/index.html`).
+- Rút gọn `launch_tk_gui()` chỉ còn cửa sổ mô phỏng Bảng Máy Trẻ (`ChildBoard`) nền sáng gọn nhẹ cho `--demo-child` (và chuyển thẳng sang `install_child_agent.py --gui` nếu chạy trên gói xuất máy con không có `ui/index.html`).
+- Kiểm thử `tests/test_child_board.py tests/test_festive_ui_bridge.py tests/test_child_installer.py tests/test_parent_password.py tests/test_bright_appearance.py`: **74 passed in 40.46s**.
+
 ## Sửa lỗi `run_app.bat` tự mở UI launcher Tkinter cũ (18/12/2026)
 
 - **Nguyên nhân:** Khi pull `main` trên máy chưa có `.venv` hoặc `.venv` cũ chưa cài `pywebview`, `run_app.bat` chỉ kiểm tra phiên bản Python mà không kiểm tra `import webview` / chạy `uv sync`, và `start_openguardkids.py::launch_gui()` âm thầm fallback sang `launch_tk_gui()` (giao diện launcher Tkinter cũ).
