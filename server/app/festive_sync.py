@@ -6,17 +6,20 @@ import asyncio
 import hmac
 import http.client
 import json
+import os
 from pathlib import Path
 import random
 import re
 import socket
 import ssl
+import sys
 import threading
 import time
 from typing import Any
 from urllib.parse import quote, urlsplit
 
-DEFAULT_AUDIO_THEMES_DIR = Path(__file__).resolve().parents[2] / "audio" / "themes"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_AUDIO_THEMES_DIR = REPO_ROOT / "audio" / "themes"
 ALLOWED_AUDIO_EXTS = {
     ".mp3": "audio/mpeg",
     ".wav": "audio/wav",
@@ -147,13 +150,21 @@ def _build_track_urls(theme: str, names: list[str]) -> tuple[list[str], list[str
 class FestiveAudioCoordinator:
     """Thread-safe playlist, single-speaker lease, and instant change-stream coordinator."""
 
-    def __init__(self, *, clock=time.time, themes_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        clock=time.time,
+        themes_dir: Path | None = None,
+        config_root: Path | None = None,
+    ) -> None:
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
         self._async_subs: set[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = set()
         self._closed = False
         self._clock = clock
         self._themes_dir = Path(themes_dir) if themes_dir is not None else DEFAULT_AUDIO_THEMES_DIR
+        self._config_root = self._resolve_config_root(config_root)
+        self._config_mtime_ns = -1
         self._local_ips = _detect_local_host_ips()
         self._season: str | None = None
         self._season_seq = 0
@@ -170,6 +181,68 @@ class FestiveAudioCoordinator:
         self._lease_expires_at = 0.0
         self._handoff_target: str | None = None
         self._handoff_until = 0.0
+        self._sync_from_central_config_locked(force=True)
+
+    @staticmethod
+    def _resolve_config_root(config_root: Path | None) -> Path | None:
+        if config_root is not None:
+            return Path(config_root)
+        env_dir = os.environ.get("OGK_UI_CONFIG_DIR", "").strip()
+        if env_dir:
+            return Path(env_dir)
+        if "PYTEST_CURRENT_TEST" in os.environ or "pytest" in sys.modules:
+            return None
+        return REPO_ROOT
+
+    def _sync_from_central_config_locked(self, *, force: bool = False) -> bool:
+        if self._config_root is None:
+            return False
+        cfg_path = self._config_root / ".ogk-launcher-config.json"
+        try:
+            st = cfg_path.stat()
+            mtime_ns = int(st.st_mtime_ns)
+        except OSError:
+            return False
+        if not force and mtime_ns == self._config_mtime_ns:
+            return False
+        self._config_mtime_ns = mtime_ns
+        try:
+            raw = json.loads(cfg_path.read_text(encoding="utf-8"))
+        except Exception:
+            return False
+        if not isinstance(raw, dict):
+            return False
+        cfg_season = "christmas" if raw.get("season") == "christmas" else "default"
+        try:
+            cfg_seq = max(0, int(raw.get("season_seq") or 0))
+        except (TypeError, ValueError):
+            cfg_seq = 0
+        if self._season is None:
+            self._season = cfg_season
+            self._season_seq = max(1, cfg_seq)
+            return True
+        if cfg_seq > self._season_seq or (cfg_seq == self._season_seq and cfg_season != self._season and not force):
+            changed = self._season != cfg_season
+            self._season = cfg_season
+            self._season_seq = max(self._season_seq + 1 if changed else self._season_seq, cfg_seq)
+            return changed
+        return False
+
+    def _persist_central_season_locked(self, season: str, seq: int) -> None:
+        if self._config_root is None:
+            return
+        try:
+            try:
+                from .desktop_shell import save_ui_config
+            except ImportError:
+                from desktop_shell import save_ui_config  # type: ignore
+
+            save_ui_config(self._config_root, {"season": season, "season_seq": int(seq)})
+            cfg_path = self._config_root / ".ogk-launcher-config.json"
+            if cfg_path.is_file():
+                self._config_mtime_ns = int(cfg_path.stat().st_mtime_ns)
+        except Exception:
+            pass
 
     def is_same_host(self, client_host: str | None) -> bool:
         return _normalize_client_host(client_host) in self._local_ips
@@ -248,8 +321,9 @@ class FestiveAudioCoordinator:
     def refresh_active_theme(self) -> bool:
         with self._lock:
             now = float(self._clock())
+            cfg_changed = self._sync_from_central_config_locked()
             theme = self._active_theme_locked()
-            changed = self._refresh_theme_locked(theme, now=now, force=True)
+            changed = self._refresh_theme_locked(theme, now=now, force=True) or cfg_changed
             if changed:
                 self._state_ver += 1
                 self._notify_locked()
@@ -353,6 +427,9 @@ class FestiveAudioCoordinator:
     def list_playlists(self) -> dict[str, Any]:
         with self._lock:
             now = float(self._clock())
+            if self._sync_from_central_config_locked():
+                self._state_ver += 1
+                self._notify_locked()
             themes: dict[str, list[str]] = {}
             try:
                 base = self._themes_dir.resolve()
@@ -371,6 +448,7 @@ class FestiveAudioCoordinator:
                 "ok": True,
                 "active_theme": active,
                 "season": self._season or "default",
+                "season_seq": self._season_seq,
                 "tracks": active_urls,
                 "themes": themes,
             }
@@ -384,16 +462,17 @@ class FestiveAudioCoordinator:
     ) -> dict[str, Any]:
         with self._lock:
             now = float(self._clock())
+            cfg_changed = self._sync_from_central_config_locked()
             k = "desktop" if kind == "desktop" else "web"
             same_host = True if k == "desktop" else self.is_same_host(client_host)
             theme = self._active_theme_locked()
-            refreshed = self._refresh_theme_locked(theme, now=now, force=False)
+            refreshed = self._refresh_theme_locked(theme, now=now, force=cfg_changed)
             names = self._theme_tracks.get(theme, [])
             sig = self._theme_sigs.get(theme, ())
             before = self._fingerprint_locked(theme, sig)
             expired = self._expire_leases(now)
             elapsed, dur, rolled = self._roll_track_if_elapsed(now, theme, names)
-            if refreshed or expired or rolled or self._fingerprint_locked(theme, sig) != before:
+            if cfg_changed or refreshed or expired or rolled or self._fingerprint_locked(theme, sig) != before:
                 self._state_ver += 1
                 self._notify_locked()
 
@@ -495,6 +574,7 @@ class FestiveAudioCoordinator:
             prev_theme = self._active_theme_locked()
             prev_sig = self._theme_sigs.get(prev_theme, ())
             before = self._fingerprint_locked(prev_theme, prev_sig)
+            cfg_changed = self._sync_from_central_config_locked()
 
             kind = "desktop" if payload.get("kind") == "desktop" else "web"
             client_id = str(payload.get("client_id") or "").strip()[:80]
@@ -507,12 +587,15 @@ class FestiveAudioCoordinator:
                 season_hint = None
             same_host = True if kind == "desktop" else self.is_same_host(client_host)
 
-            season_changed = False
-            if action == "set_season":
+            season_changed = cfg_changed
+            if action == "set_season" and same_host:
                 next_season = "christmas" if payload.get("season") == "christmas" else "default"
-                season_changed = self._season != next_season
-                self._season = next_season
-                self._season_seq += 1
+                req_seq = int(payload.get("season_seq") or 0) if isinstance(payload.get("season_seq"), int) else 0
+                if self._season != next_season or req_seq > self._season_seq:
+                    season_changed = True
+                    self._season = next_season
+                    self._season_seq = max(self._season_seq + 1, req_seq)
+                    self._persist_central_season_locked(self._season, self._season_seq)
             elif self._season is None and season_hint is not None:
                 self._season = season_hint
                 self._season_seq = max(self._season_seq, 1)
@@ -745,12 +828,17 @@ def _apply_server_season_to_desktop_state(api: Any, res: dict[str, Any], *, acti
                     except ImportError:
                         from desktop_shell import apply_dwm_titlebar, save_ui_config  # type: ignore
 
-                    updated_cfg = save_ui_config(str(root_s), {"season": server_season})
+                    updated_cfg = save_ui_config(
+                        str(root_s), {"season": server_season, "season_seq": server_seq}
+                    )
                     state["config"] = updated_cfg
                     theme = str(updated_cfg.get("theme") or "light")
                     win = state.get("window")
                     if win is not None:
                         apply_dwm_titlebar(win, theme, server_season)
+                    enqueue_patch = getattr(api, "enqueue_patch", None)
+                    if callable(enqueue_patch):
+                        enqueue_patch({"season": server_season, "season_seq": server_seq})
                 except Exception:
                     pass
         elif server_seq > applied_seq:

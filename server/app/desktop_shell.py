@@ -31,6 +31,7 @@ DEFAULT_UI_CONFIG: dict[str, Any] = {
     "mode": "localhost",
     "theme": "light",
     "season": "default",
+    "season_seq": 0,
     "port_preset": "8443",
     "port": 8443,
     "lan_host": "",
@@ -129,6 +130,7 @@ def normalize_ui_config(raw: dict[str, Any] | None) -> dict[str, Any]:
         "mode": mode,
         "theme": theme,
         "season": season,
+        "season_seq": _clamp_int(src.get("season_seq"), 0, 0, 2_000_000_000),
         "port_preset": port_preset,
         "port": port,
         "lan_host": str(src.get("lan_host") or "").strip(),
@@ -232,7 +234,12 @@ def save_ui_config(root_dir: str | Path, patch: dict[str, Any] | None) -> dict[s
     root = Path(root_dir)
     merged = load_ui_config(root)
     if isinstance(patch, dict):
+        prev_season = merged.get("season")
+        prev_seq = int(merged.get("season_seq") or 0)
         merged.update(patch)
+        next_season = str(merged.get("season") or "default").strip().lower()
+        if "season" in patch and "season_seq" not in patch and next_season in VALID_SEASONS and next_season != prev_season:
+            merged["season_seq"] = max(1, prev_seq + 1)
     cfg = normalize_ui_config(merged)
     target = root / UI_CONFIG_FILENAME
     tmp_path: Path | None = None
@@ -283,7 +290,7 @@ class BaseBridgeAPI:
             "server_starting": False,
             "child_locked": False,
             "logs": [],
-            "_festive_applied_seq": 0,
+            "_festive_applied_seq": int(cfg.get("season_seq") or 0),
             "_festive_last_fail": 0.0,
         }
 
@@ -417,10 +424,20 @@ class BaseBridgeAPI:
         with self._lock:
             cfg = save_ui_config(self._state["root_str"], {"season": clean_season})
             self._state["config"] = cfg
+            self._state["_festive_applied_seq"] = max(
+                int(self._state.get("_festive_applied_seq") or 0),
+                int(cfg.get("season_seq") or 0),
+            )
             win = self._state.get("window")
         if win is not None:
             apply_dwm_titlebar(win, cfg["theme"], clean_season)
-        return {"ok": True, "season": clean_season, "theme": cfg["theme"], "seq": seq}
+        return {
+            "ok": True,
+            "season": clean_season,
+            "season_seq": int(cfg.get("season_seq") or 0),
+            "theme": cfg["theme"],
+            "seq": seq,
+        }
 
     def sync_festive_audio(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         origin, pins, ca_pem = self._resolve_festive_connection()

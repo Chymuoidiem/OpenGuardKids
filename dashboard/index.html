@@ -59,6 +59,7 @@
   const seasonPreference = (() => {
     const root = document.documentElement;
     const key = 'ogk-season';
+    const revKey = 'ogk-season-rev';
     function read() {
       try {
         return localStorage.getItem(key) === 'christmas' ? 'christmas' : 'default';
@@ -66,8 +67,16 @@
         return 'default';
       }
     }
+    function readRev() {
+      try {
+        const parsed = Number(localStorage.getItem(revKey) || 0);
+        return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+      } catch {
+        return 0;
+      }
+    }
     let choice = read();
-    let manual = false;
+    let currentRev = readRev();
     function apply(fromUser = false) {
       const active = choice === 'christmas';
       root.dataset.season = active ? 'christmas' : 'default';
@@ -84,8 +93,15 @@
       window.dispatchEvent(new Event('ogk-appearance-change'));
     }
     window.addEventListener('storage', event => {
+      if (event.key === revKey) {
+        currentRev = Math.max(currentRev, readRev());
+        return;
+      }
       if (event.key === key || event.key === null) {
-        choice = read();
+        const next = read();
+        currentRev = Math.max(currentRev, readRev());
+        if (next === choice && root.dataset.season === next) return;
+        choice = next;
         apply(false);
       }
     });
@@ -94,17 +110,35 @@
       bind() {
         const toggle = document.getElementById('seasonToggle');
         toggle.addEventListener('click', () => {
-          manual = true;
           choice = root.dataset.season === 'christmas' ? 'default' : 'christmas';
           try { localStorage.setItem(key, choice); } catch {  }
           apply(true);
         });
         apply(false);
       },
-      setExternal(nextSeason) {
-        if (manual) return;
-        try { if (localStorage.getItem(key) !== null) return; } catch {}
+      getRev() {
+        return currentRev;
+      },
+      setRev(rev) {
+        const parsed = Number(rev || 0);
+        if (Number.isFinite(parsed) && parsed > currentRev) {
+          currentRev = parsed;
+          try { localStorage.setItem(revKey, String(currentRev)); } catch {  }
+        }
+      },
+      setExternal(nextSeason, serverRev) {
         const normalized = nextSeason === 'christmas' ? 'christmas' : 'default';
+        const revNum = typeof serverRev === 'number' && Number.isFinite(serverRev) ? serverRev : 0;
+        if (revNum > 0 && revNum < currentRev) return;
+        if (revNum > currentRev) {
+          currentRev = revNum;
+          try { localStorage.setItem(revKey, String(currentRev)); } catch {  }
+        }
+        try {
+          if (localStorage.getItem(key) !== normalized) {
+            localStorage.setItem(key, normalized);
+          }
+        } catch {  }
         if (choice === normalized && root.dataset.season === normalized) return;
         choice = normalized;
         apply(false);
@@ -1624,6 +1658,28 @@ body.child-view .festive-login-stage { display: none !important; }
   [data-season=christmas] .festive-banner-decor { display: none; }
 }
 
+.festive-edge-blur {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 19;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 350ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 350ms;
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .festive-edge-blur {
+    -webkit-backdrop-filter: blur(2.5px);
+    backdrop-filter: blur(2.5px);
+    -webkit-mask-image: radial-gradient(ellipse 78% 74% at 50% 48%, transparent 56%, rgba(0, 0, 0, 0.45) 84%, rgba(0, 0, 0, 0.92) 100%);
+    mask-image: radial-gradient(ellipse 78% 74% at 50% 48%, transparent 56%, rgba(0, 0, 0, 0.45) 84%, rgba(0, 0, 0, 0.92) 100%);
+  }
+}
+[data-season=christmas]:not([data-tab-hidden=true]) .festive-edge-blur {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 350ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 0s;
+}
 #festiveSnowCanvas {
   position: fixed;
   inset: 0;
@@ -1631,9 +1687,22 @@ body.child-view .festive-login-stage { display: none !important; }
   height: 100vh;
   pointer-events: none;
   z-index: 20;
+  opacity: 0;
+  transition: opacity 350ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+[data-season=christmas] #festiveSnowCanvas.is-active {
+  opacity: 1;
+}
+:is(dialog, .confirmation-dialog, .header-popover, .notification-toast, #sidebarDrawer) {
+  z-index: 45;
 }
 @media (prefers-reduced-motion: reduce), (forced-colors: active) {
-  #festiveSnowCanvas { display: none !important; }
+  #festiveSnowCanvas,
+  .festive-edge-blur {
+    display: none !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
 }
 @media (max-width: 380px) {
   #seasonToggle .season-label { display: none; }
@@ -3616,6 +3685,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 <label>Mật khẩu<input type="password" id="confirmPassword" required autocomplete="current-password"></label>
 <label>Mã TOTP nếu đã bật<input id="confirmOtp" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code"></label>
 <button>Xác thực</button><button id="closeReauth" type="button" class="secondary">Hủy</button></form></dialog>
+<div id="festiveEdgeBlur" class="festive-edge-blur" aria-hidden="true"></div>
 <script>
 'use strict';
 const $=id=>document.getElementById(id), days=['Thứ Hai','Thứ Ba','Thứ Tư','Thứ Năm','Thứ Sáu','Thứ Bảy','Chủ Nhật'];

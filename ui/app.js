@@ -138,7 +138,7 @@ const festiveMusic = createFestiveMusicController({
       appState.season = nextSeason;
       if (appState.config) appState.config.season = nextSeason;
     }
-    applySeasonVisual(nextSeason, false, true);
+    applySeasonVisual(nextSeason, true, true);
   },
 });
 
@@ -342,6 +342,9 @@ function applyThemeVisual(theme, animate = false) {
 function applySeasonVisual(season, animate = false, fromSync = false) {
   const next = season === "christmas" ? "christmas" : "default";
   const isChristmas = next === "christmas";
+  if (fromSync && document.documentElement.dataset.season === next) {
+    return;
+  }
   try {
     localStorage.setItem("ogk-season", next);
   } catch (_e) {
@@ -1484,6 +1487,14 @@ window.__ogkPush = (payload) => {
   const patches = payload.patches || {};
   if (patches.error_banner && patches.error_banner.message) {
     showError(patches.error_banner.message);
+  }
+  if (patches.season === "christmas" || patches.season === "default") {
+    seasonTouched = true;
+    if (appState) {
+      appState.season = patches.season;
+      if (appState.config) appState.config.season = patches.season;
+    }
+    applySeasonVisual(patches.season, true, true);
   }
   if (patches.snapshot) {
     applySnapshot(patches.snapshot);

@@ -1,5 +1,20 @@
 # Tiến độ OpenGuard Kids
 
+## UI Máy Trẻ khử răng cưa + Nút Giáng sinh độc lập, Blur không khí Web Dashboard & Đồng bộ mùa 2 chiều (18/12/2026)
+
+- **Gói 1 — UI Máy Trẻ (`agent/child_board.py`, `agent/tray.py`, `launch_tk_gui()` trong `start_openguardkids.py`):**
+  - Bật High-DPI Awareness (`PER_MONITOR_AWARE_V2` fallback `SetProcessDpiAwareness(2)` / `SetProcessDPIAware()`) trước `tk.Tk()`, đo `dpr = winfo_fpixels('1i') / 96.0`, đồng bộ thanh tiêu đề Windows DWM (`20`/`19`, `35`, `36`) và khử răng cưa 4× supersampling (hỗ trợ cả nhánh `Pillow` `LANCZOS` lẫn bộ dựng PNG RGBA 4×4 thuần `stdlib` do `.venv` không cài `Pillow`) cho vòng thời lượng, góc bo `panel()`, ngôi sao mặc định, icon khiên, bóng đèn và các họa tiết lễ hội.
+  - Bảo toàn 100% màu sắc, bố cục, card, nút bấm mặc định; thêm nút bật/tắt Giáng sinh độc lập (`"❄ Giáng sinh: Tắt"` ↔ `"❄ Giáng sinh: Bật"`, luôn `state="normal"`) trên thanh header ngoài `ui.content`, lưu cấu hình riêng tại `%LOCALAPPDATA%\OpenGuardKids\child_ui_prefs.json` (không chạm `.ogk-launcher-config.json`).
+  - Bổ sung chế độ Giáng sinh Sáng (`#F7F9FC`/`#FFFFFF`/`#FFF8EE`) và Tối (`#0F1420`/`#182032`/`#212B42`, nền xanh than trung tính không ám xanh lá), hiệu ứng tuyết rơi mịn `after(38)` (`tag_lower("snow")`, 0% CPU khi tắt/đóng cửa sổ) và họa tiết lấy từ tài nguyên đã tải (`dashboard/winter-light.webp`, `svg/desktop-festive-symbols.svg`, `svg/web-icons-and-festive-symbols.svg`) kèm fallback vector 4× supersampled.
+- **Gói 2 — Web Dashboard (`dashboard/index.html`, `dashboard/dashboard.js`):**
+  - Giữ nguyên 100% nền, bảng màu, layout, card và hệ thống tuyết của bản làm lại; bổ sung lớp `.festive-edge-blur` (`backdrop-filter: blur(2.5px)` + `mask-image: radial-gradient(...)` sắc nét vùng trung tâm, `z-index: 19` nằm dưới modal/dialog/popover/toast `z-index: 45`), tuyết bokeh tiền cảnh trong cùng vòng `requestAnimationFrame` (`dpr <= 2`, `dt <= 0.05s`), chuyển cảnh fade `350ms` và tắt hoàn toàn khi `default`, ẩn tab, `prefers-reduced-motion` hoặc `forced-colors`.
+- **Gói 3 — Đồng bộ mượt 2 chiều quanh UI Gốc (trừ Máy Trẻ):**
+  - Cập nhật `server/app/desktop_shell.py`, `server/app/festive_sync.py`, `dashboard/index.html`, `dashboard/dashboard.js`, `ui/app.js`: đồng bộ `season` + `season_seq` qua `.ogk-launcher-config.json` và `FestiveAudioCoordinator`, Web luôn ghi đè `localStorage` cũ theo revision trung tâm, chống lặp ping-pong, đẩy tức thì 2 chiều Web ↔ Trung tâm ↔ Desktop WebView2 (kèm DWM và nhạc nền) trong khi Máy Trẻ giữ trạng thái độc lập 100%.
+- **Kiểm thử & kết quả thực tế:**
+  - `node --check dashboard/dashboard.js`, `node --check ui/app.js`, `node --check ui/festive.js`: đạt (0 lỗi cú pháp).
+  - `.\.venv\Scripts\python.exe -m pytest -q tests/test_child_board.py tests/test_windows_agent.py tests/test_festive_ui_bridge.py tests/test_dashboard_shell.py tests/test_dashboard_ui3.py tests/test_dashboard_ui4.py tests/test_dashboard_ui5.py tests/test_dashboard_ui6.py tests/test_child_installer.py tests/test_bright_appearance.py`: **101 passed in 47.73s** (0 failed), bao gồm 3 bài kiểm thử mới cho Gói 1, Gói 2 và Gói 3.
+  - Smoke test thực tế trên Windows (`dpr=1.25`, `dpi_ok=True`): xác nhận chuyển đổi mượt Mặc định (`#f7f6ff`) ↔ Giáng sinh Sáng (`#F7F9FC`) ↔ Giáng sinh Tối (`#0F1420`) ↔ Mặc định (`#f7f6ff`, hủy sạch timer tuyết `_snow_after_id=None`).
+
 ## Khôi phục giao diện ứng dụng Máy Con (18/12/2026)
 
 - `agent/child_board.py`, `agent/tray.py` và `start_openguardkids.py` khớp với `934c8ec`. WebView2, dashboard, trình cài đặt và trang báo chặn giữ nguyên.

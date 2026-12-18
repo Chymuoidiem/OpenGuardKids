@@ -925,6 +925,14 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
 def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = True, demo_child: bool = False) -> int:
     import tkinter as tk
     from tkinter import filedialog, messagebox, simpledialog, ttk
+    from agent.child_board import (
+        apply_tk_dwm_titlebar,
+        enable_windows_dpi_awareness,
+        get_window_dpr,
+        render_shield_photo,
+    )
+
+    enable_windows_dpi_awareness()
 
     CANVAS = "#f3f5fa"
     SURFACE = "#ffffff"
@@ -1069,8 +1077,11 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
                 ).pack(side="right")
         return outer, inner
 
-    def make_shield_icon(master):
-        """Tạo icon chiếc khiên 24x24 thuần Tkinter (không cần tệp ảnh)."""
+    def make_shield_icon(master, dpr_scale: float = 1.0):
+        """Tạo icon chiếc khiên khử răng cưa 4x supersampling (không cần tệp ảnh)."""
+        aa_icon = render_shield_photo(master, max(24, int(round(24 * dpr_scale))), bg_hex=None)
+        if aa_icon is not None:
+            return aa_icon
         try:
             img = tk.PhotoImage(master=master, width=24, height=24)
             for y in range(24):
@@ -1095,13 +1106,19 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
             return None
 
     root = tk.Tk()
+    dpr = get_window_dpr(root)
     root.title("OpenGuard Kids – Trung Tâm Điều Khiển")
-    BASE_W, BASE_H = 820, 590  # +30 px for the demo.parent password row
+    scr_w = max(860, root.winfo_screenwidth())
+    scr_h = max(640, root.winfo_screenheight())
+    BASE_W = min(scr_w - 60, int(round(820 * min(dpr, 1.35))))
+    BASE_H = min(scr_h - 80, int(round(590 * min(dpr, 1.35))))  # +30 px for the demo.parent password row
     root.geometry(f"{BASE_W}x{BASE_H}")
     root.minsize(720, 510)
     root.configure(background=CANVAS)
+    apply_tk_dwm_titlebar(root, HEADER, "#ffffff", dark=True)
 
-    app_icon = make_shield_icon(root)
+    app_icon = make_shield_icon(root, dpr)
+    root._ogk_app_icon = app_icon
     if app_icon is not None:
         try:
             root.iconphoto(False, app_icon)
@@ -1201,13 +1218,21 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
     hdr = tk.Frame(hdr_wrap, bg=HEADER, padx=18, pady=12)
     hdr.pack(fill="x")
 
-    shield_cv = tk.Canvas(hdr, width=38, height=38, bg=HEADER, highlightthickness=0)
+    sh_px = max(38, int(round(38 * min(dpr, 1.35))))
+    shield_cv = tk.Canvas(hdr, width=sh_px, height=sh_px, bg=HEADER, highlightthickness=0)
     shield_cv.pack(side="left", padx=(0, 12))
-    shield_cv.create_polygon(
-        19, 3, 33, 8, 33, 19, 29, 28, 19, 35, 9, 28, 5, 19, 5, 8,
-        fill=ACCENT, outline="#a5b4fc", width=1.6, smooth=False,
+    shield_hdr_img = render_shield_photo(
+        shield_cv, sh_px, bg_hex=HEADER, fill_hex=ACCENT, border_hex="#a5b4fc", check_hex="#ffffff"
     )
-    shield_cv.create_line(13, 19, 17, 23, 25, 14, fill="#ffffff", width=2.4, capstyle="round", joinstyle="round")
+    root._ogk_shield_hdr_img = shield_hdr_img
+    if shield_hdr_img is not None:
+        shield_cv.create_image(sh_px // 2, sh_px // 2, image=shield_hdr_img, anchor="center")
+    else:
+        shield_cv.create_polygon(
+            19, 3, 33, 8, 33, 19, 29, 28, 19, 35, 9, 28, 5, 19, 5, 8,
+            fill=ACCENT, outline="#a5b4fc", width=1.6, smooth=False,
+        )
+        shield_cv.create_line(13, 19, 17, 23, 25, 14, fill="#ffffff", width=2.4, capstyle="round", joinstyle="round")
 
     hdr_text = tk.Frame(hdr, bg=HEADER)
     hdr_text.pack(side="left", fill="x", expand=True)
@@ -1600,11 +1625,12 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
     c_foot_outer.pack(side="bottom", fill="x")
     c_foot = tk.Frame(c_foot_outer, bg=SURFACE, padx=12, pady=8)
     c_foot.pack(fill="both", expand=True, padx=1, pady=1)
-    tk.Label(
+    c_foot_lbl = tk.Label(
         c_foot,
         text="🔒 Trung Tâm Điều Khiển đang khóa · Không thể tắt hoặc đổi cài đặt nếu thiếu mật khẩu phụ huynh",
         bg=SURFACE, fg=MUTED, font=("Segoe UI", 9, "bold"), anchor="w",
-    ).pack(side="left", fill="x", expand=True)
+    )
+    c_foot_lbl.pack(side="left", fill="x", expand=True)
     btn_parent_unlock = StyledButton(c_foot, text="🔑 Phụ huynh mở khóa", variant="compact_primary")
     btn_parent_unlock.pack(side="right")
 
@@ -1655,11 +1681,15 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
             header_sub_var.set("Dùng hồ sơ thử nghiệm. Giả lập bộ đếm và cảnh báo; Windows vẫn sử dụng bình thường.")
             root.deiconify()
             root.lift()
+            if demo_child and "child_board" in locals():
+                _sync_child_shell_appearance(child_board.palette())
         else:
             if child_mode_area.winfo_manager():
                 child_mode_area.pack_forget()
             if not main_area.winfo_manager():
                 main_area.pack(fill="both", expand=True, padx=16, pady=(12, 10))
+            root.configure(background=CANVAS)
+            apply_tk_dwm_titlebar(root, HEADER, "#ffffff", dark=True)
             root.title("OpenGuard Kids – Trung Tâm Điều Khiển")
             header_title_var.set("OpenGuard Kids — Trung Tâm Điều Khiển")
             header_sub_var.set("Công cụ đồng hành minh bạch · Khởi chạy Server hoặc ghép đôi Máy Con trên cùng ứng dụng")
@@ -1680,6 +1710,7 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
         dlg.configure(background=CANVAS)
         dlg.transient(root)
         dlg.grab_set()
+        apply_tk_dwm_titlebar(dlg, HEADER, "#ffffff", dark=True)
         state["unlock_win"] = dlg
 
         top = tk.Frame(dlg, bg=HEADER, padx=16, pady=10)
@@ -1817,6 +1848,7 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
         lw.geometry("500x245")
         lw.configure(background=SURFACE)
         lw.transient(root)
+        apply_tk_dwm_titlebar(lw, ERR_BG, ERR_FG, dark=False)
         state["lock_win"] = lw
         hdr_var = tk.StringVar(master=lw, value=hdr_text)
         notice_var = tk.StringVar(master=lw, value=body_text)
@@ -2622,6 +2654,7 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
         adv.minsize(620, 410)
         adv.configure(background=CANVAS)
         adv.transient(root)
+        apply_tk_dwm_titlebar(adv, HEADER, "#ffffff", dark=True)
         state["adv_win"] = adv
 
         adv_hdr = tk.Frame(adv, bg=HEADER, padx=16, pady=10)
@@ -2954,13 +2987,29 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
     btn_toggle_log.configure(command=lambda: set_log_visible(not state["log_visible"]))
     btn_adv.configure(command=on_open_advanced)
 
+    def _sync_child_shell_appearance(pal: dict):
+        c_canvas = str(pal.get("canvas", CANVAS))
+        c_surface = str(pal.get("surface", SURFACE))
+        c_border = str(pal.get("border") or BORDER)
+        c_muted = str(pal.get("muted", MUTED))
+        c_ink = str(pal.get("ink", INK))
+        child_mode_area.configure(bg=c_canvas)
+        c_foot_outer.configure(bg=c_border)
+        c_foot.configure(bg=c_surface)
+        c_foot_lbl.configure(bg=c_surface, fg=c_muted)
+        if state["child_locked"]:
+            root.configure(background=c_canvas)
+            apply_tk_dwm_titlebar(root, c_canvas, c_ink, dark=bool(pal.get("dark", False)))
+
     if demo_child:
         from agent.child_board import ChildBoard
         child_board = ChildBoard(
             child_mode_area, refresh=on_child_refresh, more_time=on_child_more_time,
             report_domain=on_child_report_domain, submit_task=on_child_submit_task,
             emergency=on_child_emergency,
+            on_appearance_change=_sync_child_shell_appearance,
         )
+        _sync_child_shell_appearance(child_board.palette())
         child_notice_var = child_board.feedback
     btn_parent_unlock.configure(command=on_request_parent_unlock)
 

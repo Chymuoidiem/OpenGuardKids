@@ -337,3 +337,86 @@ def test_unpaired_view_discards_last_profile_and_messages(board):
     assert not any(key in ui.view for key in ("tasks", "transparency", "history"))
     ui.open("tasks")
     assert not any(isinstance(w, tk.Button) for w in descendants(ui.content))
+
+
+def test_child_board_independent_christmas_toggle_persistence_snow_and_fallback(tk_app, tmp_path):
+    """Verify Gói 1: header Christmas toggle outside ui.content, independent prefs, AA/palettes, snow cleanup, fallback."""
+    import json
+    from agent.child_board import PALETTES, load_child_ui_prefs
+
+    launcher_cfg = tmp_path / ".ogk-launcher-config.json"
+    launcher_cfg.write_text(json.dumps({"season": "default", "theme": "light"}), encoding="utf-8")
+    prefs_file = tmp_path / "child_ui_prefs.json"
+    missing_assets = tmp_path / "empty_assets"
+
+    root = tk.Toplevel(tk_app)
+    root.geometry("780x700+5000+5000")
+    ui = ChildBoard(
+        root,
+        refresh=lambda: None,
+        more_time=lambda: None,
+        report_domain=lambda: None,
+        submit_task=lambda _t: None,
+        emergency=lambda: None,
+        pair=lambda: None,
+        prefs_path=prefs_file,
+        asset_root=missing_assets,
+    )
+    try:
+        root.update()
+        # 1. Button exists on header, completely outside ui.content, always clickable even when unpaired
+        assert ui.season_button.winfo_exists()
+        assert ui.season_button not in list(descendants(ui.content))
+        assert str(ui.season_button["state"]) == "normal"
+        assert ui.season_button["text"] == "❄ Giáng sinh: Tắt"
+        assert not ui.christmas
+        assert not ui.snow_banner.winfo_ismapped()
+        assert ui._snow_after_id is None
+
+        # 2. Toggle ON -> Christmas Light (warm, not overly green) + snow banner active + persisted to child_ui_prefs.json
+        ui.season_button.invoke()
+        root.update()
+        assert ui.christmas is True
+        assert ui.season_button["text"] == "❄ Giáng sinh: Bật"
+        assert str(ui.season_button["state"]) == "normal"
+        assert ui.frame["bg"] == PALETTES["christmas_light"]["canvas"] == "#F7F9FC"
+        assert ui.snow_banner.winfo_ismapped()
+        assert prefs_file.is_file()
+        assert load_child_ui_prefs(prefs_file)["child_christmas"] is True
+        # Must NEVER overwrite root launcher config
+        assert json.loads(launcher_cfg.read_text(encoding="utf-8"))["season"] == "default"
+
+        # 3. Switch to Dark Christmas -> neutral midnight slate #0F1420 (zero dark-green bg)
+        ui.theme_button.invoke()
+        root.update()
+        assert ui.child_theme == "dark"
+        assert ui.frame["bg"] == PALETTES["christmas_dark"]["canvas"] == "#0F1420"
+        assert load_child_ui_prefs(prefs_file)["child_theme"] == "dark"
+
+        # 4. Zero non-BMP emoji characters (> U+FFFF) in any Tk widget text (Windows Tcl/Tk 8.6 safety)
+        for widget in descendants(ui.frame):
+            if isinstance(widget, (tk.Button, tk.Label)):
+                txt = str(widget.cget("text") or "")
+                assert all(ord(ch) <= 0xFFFF for ch in txt), f"Non-BMP char in {txt!r}"
+
+        # 5. Toggle OFF -> restores 100% original default palette & cancels snow cleanly (0% CPU)
+        ui.season_button.invoke()
+        root.update()
+        assert ui.christmas is False
+        assert ui.season_button["text"] == "❄ Giáng sinh: Tắt"
+        assert ui.greeting["bg"] == "#eee8ff"
+        assert ui.actions[0]["bg"] == "#603cb5"
+        assert ui.ring.itemcget(ui.arc, "outline") == "#7554d5"
+        assert ui.ring.itemcget(ui.clock, "fill") == "#5037ad"
+        assert not ui.snow_banner.winfo_ismapped()
+        assert ui._snow_after_id is None
+        assert ui.snow_banner.find_withtag("snow") == ()
+        assert load_child_ui_prefs(prefs_file)["child_christmas"] is False
+
+        # 6. Turning Christmas ON then destroying cancels timer cleanly without TclError
+        ui.season_button.invoke()
+        root.update()
+    finally:
+        root.destroy()
+    assert ui._snow_after_id is None
+
