@@ -1065,16 +1065,18 @@ def render_festive_motif_photo(
         )
 
     if motif in ("santa_hat", "santa_hat_mini"):
-        # Playful red Santa hat with snowy cuff & pom-pom
+        # Playful red Santa hat with crisp bright white-cream outline (pops clearly even on red buttons!)
         sz = int(round((24 if motif == "santa_hat" else 22) * s))
         k = sz / 24.0
+        outline = "#FFF5F5" if motif == "santa_hat" else "#991B1B"
+        out_w = 1.35 * k if motif == "santa_hat" else 0.8 * k
         shapes = [
-            ("poly", [(3 * k, 17 * k), (10 * k, 4 * k), (18 * k, 7 * k), (21 * k, 13 * k), (18 * k, 17 * k)], "#C81E1E", "#991B1B", 0.8 * k),
+            ("poly", [(3 * k, 17 * k), (10 * k, 4 * k), (18 * k, 7 * k), (21 * k, 13 * k), (18 * k, 17 * k)], "#DC2626", outline, out_w),
             ("poly", [(2 * k, 16 * k), (19 * k, 16 * k), (19 * k, 20.5 * k), (2 * k, 20.5 * k)], "#FFFFFF", "#CBD5E1", 0.8 * k),
             ("circle", 20.5 * k, 12.2 * k, 2.7 * k, "#FFFFFF", 1.0),
         ]
         return _rasterize_supersampled_shapes(
-            master, sz, sz, bg_hex, shapes, cache_key=(f"motif_{motif}", sz, bg_hex, HAS_PIL)
+            master, sz, sz, bg_hex, shapes, cache_key=(f"motif_{motif}_v2", sz, bg_hex, HAS_PIL)
         )
 
     if motif == "holly":
@@ -1398,6 +1400,7 @@ class _Win32SnowOverlay:
         self._last_ts = 0.0
         self._buf_w = 0
         self._buf_h = 0
+        self._last_geom: tuple[int, int, int, int] = (0, 0, 0, 0)
         self._mem_dc = 0
         self._hbmp = 0
         self._old_bmp = 0
@@ -1443,6 +1446,10 @@ class _Win32SnowOverlay:
             u.GetDC.argtypes = [_wintypes.HWND]
             u.GetDC.restype = _wintypes.HDC
             u.ReleaseDC.argtypes = [_wintypes.HWND, _wintypes.HDC]
+            u.GetParent.argtypes = [_wintypes.HWND]
+            u.GetParent.restype = _wintypes.HWND
+            u.GetAncestor.argtypes = [_wintypes.HWND, _wintypes.UINT]
+            u.GetAncestor.restype = _wintypes.HWND
             u.UpdateLayeredWindow.argtypes = [
                 _wintypes.HWND, _wintypes.HDC, ctypes.POINTER(_wintypes.POINT),
                 ctypes.POINTER(_wintypes.SIZE), _wintypes.HDC, ctypes.POINTER(_wintypes.POINT),
@@ -1831,12 +1838,23 @@ class _Win32SnowOverlay:
         }
 
     def _ensure_particles(self, w: int, h: int) -> None:
-        if self._particles:
+        target = max(24, min(64, int(round((w * h) / 26000))))
+        if not self._particles:
+            rng = random.Random(20261225)
+            self._particles = [self._make_particle(w, h, rng, random_y=True, is_burst=False) for _ in range(target)]
+            self._burst_pool = [self._make_particle(w, h, rng, random_y=False, is_burst=True) for _ in range(self.BURST_CAP)]
             return
-        rng = random.Random(20261225)
-        target = max(24, min(42, int(round((w * h) / 26000))))
-        self._particles = [self._make_particle(w, h, rng, random_y=True, is_burst=False) for _ in range(target)]
-        self._burst_pool = [self._make_particle(w, h, rng, random_y=False, is_burst=True) for _ in range(self.BURST_CAP)]
+        # On resize / Maximize: rescale particle pool & spread particles across the full new viewport
+        rng = random.Random()
+        while len(self._particles) < target:
+            self._particles.append(self._make_particle(w, h, rng, random_y=True, is_burst=False))
+        if len(self._particles) > target:
+            del self._particles[target:]
+        for p in self._particles:
+            if float(p["x"]) > w:
+                p["x"] = rng.uniform(0.0, float(w))
+            if float(p["y"]) > h:
+                p["y"] = rng.uniform(0.0, float(h))
 
     def apply_scroll_impulse(self, dy: float) -> None:
         """Scroll-responsive parallax acceleration & snow burst matching ui/festive.js."""
@@ -1878,19 +1896,30 @@ class _Win32SnowOverlay:
             if not self._target.winfo_exists() or not self._target.winfo_ismapped():
                 return False
             top = self._target.winfo_toplevel()
+            rx = int(self._target.winfo_rootx())
+            ry = int(self._target.winfo_rooty())
+            w = max(64, int(self._target.winfo_width()))
+            h = max(64, int(self._target.winfo_height()))
             if self._win is None or not self._win.winfo_exists():
                 ov = tk.Toplevel(top)
                 ov.overrideredirect(True)
                 ov.transient(top)
+                ov.geometry(f"{w}x{h}+{rx}+{ry}")
                 ov.withdraw()
                 ov.update_idletasks()
-                hwnd = int(ov.winfo_id())
+                wid = int(ov.winfo_id())
+                # Resolve the TRUE outer TkTopLevel Win32 HWND (winfo_id() is the inner TkChild frame!)
+                hwnd = int(self._u.GetAncestor(wid, 2) or self._u.GetParent(wid) or wid)
                 ex = int(self._u.GetWindowLongW(hwnd, -20))
+                # WS_EX_LAYERED | WS_EX_TRANSPARENT (click-through) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
                 self._u.SetWindowLongW(hwnd, -20, ex | 0x00080000 | 0x00000020 | 0x08000000 | 0x00000080)
                 ov.deiconify()
                 self._win = ov
                 self._hwnd = hwnd
+                self._last_geom = (w, h, rx, ry)
             else:
+                self._win.geometry(f"{w}x{h}+{rx}+{ry}")
+                self._last_geom = (w, h, rx, ry)
                 self._win.deiconify()
             self._ensure_sprites()
             self._last_ts = time.perf_counter()
@@ -1987,8 +2016,20 @@ class _Win32SnowOverlay:
             if w < 32 or h < 32:
                 self._after_id = self._target.after(80, self._tick)
                 return
+            geom = (w, h, rx, ry)
+            resized = (w != self._buf_w or h != self._buf_h)
+            if geom != self._last_geom:
+                self._last_geom = geom
+                self._win.geometry(f"{w}x{h}+{rx}+{ry}")
             if not self._ensure_backbuffer(w, h):
                 return
+            if resized and self._particles:
+                # Re-spread existing particles smoothly across the newly resized/maximized viewport
+                rng = random.Random()
+                for p in self._particles:
+                    p["x"] = rng.uniform(0.0, float(w))
+                    p["y"] = rng.uniform(0.0, float(h))
+                self._rebuild_snowbank_dib()
             self._ensure_particles(w, h)
 
             now = time.perf_counter()
@@ -2057,6 +2098,7 @@ class _Win32SnowOverlay:
                 pass
             self._win = None
             self._hwnd = 0
+        self._last_geom = (0, 0, 0, 0)
         self._free_backbuffer()
         for pool in self._sprites.values():
             for dc, hbmp, old, _, _ in pool:
