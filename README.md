@@ -1,51 +1,73 @@
 # OpenGuard Kids
 
-**Máy Mẹ** chạy máy chủ và trang quản lý. **Máy Con** cài Agent để quản lý tài khoản Windows của trẻ.
+Bạn cần **một tài khoản phụ huynh** trên Máy Mẹ và **một hồ sơ cho mỗi trẻ**. Trẻ dùng tài khoản Windows của mình trên Máy Con, không cần tài khoản OpenGuard Kids riêng.
 
-## 1. Cần cài gì?
+## 1. Chuẩn bị hai máy
 
-| Kết nối | Máy Mẹ | Máy Con |
-|---|---|---|
-| Cùng mạng LAN hoặc Wi-Fi | Python + uv + mã nguồn Bright | Python + uv + gói Agent do Máy Mẹ tạo |
-| Khác mạng | Như trên, cài thêm **Tailscale** | Như trên, cài thêm **Tailscale** |
-
-Cả hai máy dùng **Windows 10/11 64-bit** và cần Internet để tải thư viện lần đầu.
-
-1. Cài [Python 3.11 trở lên bản 64-bit](https://www.python.org/downloads/windows/) trên cả hai máy. Chọn **Add python.exe to PATH**, giữ **pip** và **Tcl/Tk**. Riêng Máy Con, chọn **Install for all users** để cài vào `C:\Program Files\`.
-2. Mở PowerShell trên **từng máy** và chạy `python -m pip install uv`. Kiểm tra bằng `python --version` và `uv --version`.
-3. Trên **Máy Mẹ**, giải nén toàn bộ mã nguồn nếu dùng ZIP. Trên **Máy Con**, chuẩn bị tài khoản quản trị để cài Agent và tài khoản **Standard User** riêng cho trẻ.
+- **Cả hai máy** dùng Windows 10/11 64-bit, có Internet khi cài đặt. Cài [Python 3.11 trở lên bản 64-bit](https://www.python.org/downloads/windows/), chọn **Add python.exe to PATH** và giữ **pip**, **Tcl/Tk**. Riêng Máy Con, chọn **Install for all users** để cài vào `C:\Program Files\`.
+- Mở PowerShell trên từng máy và chạy `python -m pip install uv`.
+- **Máy Con** cần một tài khoản quản trị để cài đặt và một tài khoản **Standard User** cho trẻ. Nếu chưa có, vào **Settings → Accounts → Other users → Add account** để tạo.
 
 <a id="2-kết-nối-tailscale"></a>
+<a id="3-bật-máy-chủ-trong-openguard-kids"></a>
 
-## 2. Chọn mạng và địa chỉ Máy Mẹ
+## 2. Bật Máy Mẹ
 
-- **Cùng mạng** — Không cần Tailscale. Trên Máy Mẹ, chạy `ipconfig` và lấy **IPv4 Address** của Wi-Fi hoặc Ethernet đang dùng, ví dụ `192.168.1.20`.
-- **Khác mạng** — Cài [Tailscale cho Windows](https://tailscale.com/download/windows) trên **cả hai máy**, đăng nhập vào cùng mạng Tailscale và kiểm tra cả hai đang kết nối trong [Machines](https://login.tailscale.com/admin/machines). Giữ Tailscale chạy cả khi chuyển sang tài khoản trẻ. [Hướng dẫn chi tiết](docs/TAILSCALE.md)
+Tải và giải nén [OpenGuard Kids](https://github.com/Chymuoidiem/OpenGuardKids/archive/refs/heads/main.zip) trên Máy Mẹ. Mở `run_app.bat` → **Máy Mẹ — LAN / VM** → **Kết nối & Mạng**.
 
-## 3. Bật máy chủ trong OpenGuard Kids
+| Hai máy đang ở đâu? | Cách kết nối |
+|---|---|
+| Cùng Wi-Fi hoặc mạng LAN | Chọn địa chỉ IP của Wi-Fi hoặc Ethernet đang dùng trên Máy Mẹ. Không cần cài Tailscale. |
+| Khác mạng | Cài [Tailscale](https://tailscale.com/download/windows) trên cả hai máy, đăng nhập vào cùng mạng Tailscale và giữ kết nối. Trên Máy Mẹ, bấm **Dùng IP Tailscale**. |
 
-1. Trên **Máy Mẹ**, mở [run_app.bat](run_app.bat) → **Máy Mẹ (LAN / VM)**. Nếu cùng mạng, nhập IPv4 vừa tìm vào **IP LAN / Tên máy chủ**. Nếu khác mạng, bấm **Dùng IP Tailscale**.
-2. Bấm **Bật Server LAN & Mở Web**. Lần đầu, chương trình tự cài thư viện, tạo dữ liệu mẫu và xuất thư mục `OpenGuardKids-ChildInstaller` cạnh `run_app.bat`. Không cần tạo `.env`.
-3. Mở **Địa chỉ Web LAN** hiển thị trên màn hình. Nếu trình duyệt cảnh báo, [xác minh và cài chứng chỉ của Máy Mẹ](docs/TAILSCALE.md#tin-cậy-chứng-chỉ-trên-windows) trước khi đăng nhập. Dùng tài khoản `demo.parent`, bấm **Hiện** để xem mật khẩu lần đầu và lưu lại.
+Bấm **Bật Máy Mẹ LAN** và giữ cửa sổ này mở. Nếu trang quản lý chưa tự mở, bấm **Mở bảng điều khiển web**. Nếu trình duyệt cảnh báo bảo mật, [xác minh và cài chứng chỉ của Máy Mẹ](docs/TAILSCALE.md#tin-cậy-chứng-chỉ-trên-windows) trước khi đăng nhập.
 
-> **Giữ Máy Mẹ và máy chủ hoạt động.** Nếu chưa [cấp ngân sách offline](docs/TAILSCALE.md#máy-mẹ-là-laptop-mang-ra-ngoài), phiên Windows của trẻ có thể bị khóa sau khoảng 20 giây mất kết nối.
+> Giữ Máy Mẹ hoạt động khi trẻ dùng máy. Nếu chưa cấp thời gian dùng ngoại tuyến, phiên Windows của trẻ có thể bị khóa sau khoảng 20 giây mất kết nối.
+
+## 3. Tạo tài khoản phụ huynh và hồ sơ trẻ
+
+1. Trên **Máy Mẹ**, mở thư mục chứa `run_app.bat`. Bấm vào thanh địa chỉ của thư mục, gõ `powershell` rồi nhấn **Enter**.
+2. Mở mục bên dưới, sao chép toàn bộ lệnh vào PowerShell và nhấn **Enter**. Chỉ cần làm một lần cho mỗi tài khoản.
+
+<details>
+<summary><strong>Lệnh tạo tài khoản phụ huynh trên Máy Mẹ</strong></summary>
+
+```powershell
+.\.venv\Scripts\python.exe -c @'
+import base64
+from getpass import getpass
+from fastapi.testclient import TestClient
+from server.app.config import Settings
+from server.app.main import create_app
+from start_openguardkids import parent_database_path
+
+db = parent_database_path(lan=True)
+if not db:
+    raise SystemExit('Hãy bật Máy Mẹ LAN trước.')
+key = base64.urlsafe_b64decode(db.with_name('lan-master.key').read_bytes().strip())
+cfg = Settings('sqlite:///' + db.as_posix(), key, allow_registration=True)
+login = input('Tên đăng nhập: ').strip()
+password = getpass('Mật khẩu: ')
+if password != getpass('Nhập lại mật khẩu: '):
+    raise SystemExit('Hai mật khẩu chưa khớp. Hãy thử lại.')
+client = TestClient(create_app(cfg), base_url=cfg.origin)
+csrf = client.get('/api/v1/auth/csrf').json()['csrf_token']
+result = client.post('/api/v1/auth/register', json=dict(login=login, password=password),
+                     headers={'Origin': cfg.origin, 'X-CSRF-Token': csrf})
+print('Đã tạo tài khoản. Hãy đăng nhập trên web.' if result.status_code == 201 else result.json()['message_vi'])
+'@
+```
+
+</details>
+
+3. Nhập tên đăng nhập từ 3 đến 120 ký tự, ví dụ `me.an`. Nhập mật khẩu từ 10 đến 128 ký tự rồi nhập lại. Khi gõ mật khẩu, màn hình sẽ không hiện ký tự.
+4. Khi thấy **Đã tạo tài khoản**, quay lại trang quản lý, nhập tên đăng nhập và mật khẩu vừa tạo rồi bấm **Đăng nhập**.
+5. Vào **Hồ sơ & Quy tắc → Thêm hồ sơ trẻ**. Nhập biệt danh của con, chọn mức kiểm soát rồi bấm **Tạo hồ sơ**.
 
 ## 4. Cài Máy Con và ghép đôi
 
-1. Chỉ chép thư mục `OpenGuardKids-ChildInstaller` sang Máy Con. Giữ `data/` và mật khẩu phụ huynh trên Máy Mẹ.
-2. **Máy Con** — Mở `install_child_agent.bat`, chọn tài khoản trẻ → **Kiểm tra kết nối**. Khi thấy `HTTP 200, TLS + SPKI pin khớp`, bấm **Cài đặt lên máy trẻ** và xác nhận quyền quản trị. Đăng nhập Windows bằng tài khoản trẻ.
-3. **Máy Mẹ** — Chọn đúng hồ sơ trẻ → **Thiết bị → Ghép đôi thiết bị**. Đọc [thông báo quyền riêng tư](docs/PRIVACY_CHILD.md), xác nhận đồng ý và bấm **Tạo mã ghép đôi**.
-4. **Máy Con** — Mở biểu tượng khiên cạnh đồng hồ → **Ghép đôi với phụ huynh**. Nhập mã **8 ký tự** trong **10 phút**.
-5. **Máy Mẹ** — Chọn **Thiết bị → Cập nhật thiết bị**. Nếu Máy Con hiện **Trực tuyến** thì ghép đôi thành công.
-
-**Nếu không kết nối được**, trên Máy Con chạy `Test-NetConnection 192.168.1.20 -Port 8443` trong PowerShell. Thay IP ví dụ bằng IP LAN hoặc Tailscale của Máy Mẹ. Nếu `TcpTestSucceeded` là `False`, kiểm tra máy chủ, kết nối mạng và tường lửa.
-
-<a id="giờ-học-riêng-cho-website-trên-windows"></a>
-
-**Giờ học riêng cho website** là tùy chọn. Trong Chrome hoặc Edge của trẻ, bật **Chế độ nhà phát triển → Tải tiện ích đã giải nén** và chọn `C:\Program Files\OpenGuardKids\agent\study_extension`.
-
-## Sao lưu và gỡ cài đặt
-
-Dừng máy chủ trước khi sao lưu `data/`. Để [gỡ Agent](docs/WINDOWS_AGENT.md#gỡ-cài-đặt-có-xác-thực), giữ máy chủ chạy, mở `install_child_agent.bat` trên Máy Con → **Gỡ cài đặt** rồi xác thực bằng tài khoản phụ huynh.
-
-[Lọc website và DNS](docs/F2_FILTERING.md) · [Chạy thủ công](docs/API.md) · Kiểm thử bằng `.\run_app.bat --test`.
+1. **Máy Mẹ** — Chỉ chép thư mục `OpenGuardKids-ChildInstaller` nằm cạnh `run_app.bat` sang Máy Con.
+2. **Máy Con** — Mở `install_child_agent.bat`, chọn tài khoản Windows của trẻ và bấm **Kiểm tra kết nối**. Khi kết nối thành công, bấm **Cài đặt lên máy trẻ** và xác nhận quyền quản trị. Sau đó đăng nhập Windows bằng tài khoản của trẻ.
+3. **Máy Mẹ** — Kiểm tra biệt danh tại **Hồ sơ đang xem**. Vào **Thiết bị → Ghép đôi thiết bị**, đọc chính sách quyền riêng tư, đánh dấu đồng ý rồi bấm **Tạo mã ghép đôi**.
+4. **Máy Con** — Bấm biểu tượng khiên OpenGuard Kids cạnh đồng hồ Windows hoặc trong menu **^**. Chọn **Ghép đôi với phụ huynh**, nhập **mã 8 ký tự** trong **10 phút** rồi bấm **OK**. Nếu mã hết hạn, tạo mã mới trên Máy Mẹ.
+5. **Máy Mẹ** — Vào **Thiết bị → Cập nhật thiết bị**. Khi Máy Con hiện **Trực tuyến** dưới đúng hồ sơ, bạn đã ghép đôi thành công.
