@@ -768,6 +768,25 @@ def test_launch_gui_wires_webview_and_preserves_demo_child_tk_board(tmp_path, mo
     assert tk_called == [("lan-child", True, True), ("lan-child", False, False)]
 
 
+def test_launch_gui_never_falls_back_to_old_tk_launcher_when_desktop_ui_exists(tmp_path, monkeypatch):
+    (tmp_path / "ui").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "ui" / "index.html").write_text("<!doctype html><title>ogk</title>", encoding="utf-8")
+    monkeypatch.setattr(launcher, "ROOT", tmp_path)
+    monkeypatch.setitem(sys.modules, "webview", None)
+
+    tk_called = []
+    monkeypatch.setattr(launcher, "launch_tk_gui", lambda *a, **kw: tk_called.append((a, kw)) or 0)
+
+    with pytest.raises(RuntimeError, match="pywebview"):
+        launcher.launch_gui("localhost", auto_open_browser=False, demo_child=False)
+    assert tk_called == []
+
+    bat_text = (ROOT / "run_app.bat").read_text(encoding="utf-8")
+    assert ":ENSURE_DESKTOP_VENV" in bat_text
+    assert "import sys, webview" in bat_text
+    assert "sync --locked --no-install-project" in bat_text
+
+
 def test_bridge_festive_sync_and_watch_over_real_https_spki_pin(app, tmp_path, monkeypatch):
     with tls_server(app, tmp_path) as (origin, pin, ca_path):
         # Fast mismatch rejection on wrong SPKI pin

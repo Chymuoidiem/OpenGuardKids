@@ -908,8 +908,11 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
         import webview  # noqa: F401
         from server.app.desktop_bridge import create_desktop_bridge
         from server.app.desktop_shell import launch_desktop_window
-    except ImportError:
-        return launch_tk_gui(initial_mode=initial_mode, auto_open_browser=auto_open_browser, demo_child=demo_child)
+    except ImportError as exc:
+        raise RuntimeError(
+            "Thiếu pywebview trong .venv để mở giao diện Desktop WebView2. "
+            "Hãy chạy 'uv sync --locked --no-install-project' rồi chạy lại run_app.bat."
+        ) from exc
 
     bridge = create_desktop_bridge(
         ROOT,
@@ -3205,17 +3208,38 @@ def main(argv: list[str] | None = None) -> int:
     if args.cli:
         return run_cli_menu(open_browser=not args.no_browser)
     selected_panel = "lan-child" if args.demo_child else args.mode or args.panel or "localhost"
-    if not args.demo_child and os.environ.get("OGK_VENV_HANDOFF") != "1":
+    if not args.demo_child and (ROOT / "ui" / "index.html").is_file() and os.environ.get("OGK_VENV_HANDOFF") != "1":
         import importlib.util
 
         if importlib.util.find_spec("webview") is None:
             venv_py = find_venv_python(ROOT)
+            has_webview = False
+            if venv_py is not None:
+                probe = subprocess.run(
+                    [str(venv_py), "-c", "import webview"],
+                    cwd=str(ROOT),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                has_webview = probe.returncode == 0
+            synced = False
+            if not has_webview:
+                uv_cmd = find_uv_command(ROOT)
+                if uv_cmd is not None and (ROOT / "uv.lock").is_file():
+                    print("[THÔNG BÁO] Đang đồng bộ môi trường Desktop WebView2 vào .venv (uv sync)...")
+                    sync_res = subprocess.run(
+                        [*uv_cmd, "sync", "--locked", "--no-install-project"],
+                        cwd=str(ROOT),
+                        env=child_inst.utf8_subprocess_env(),
+                    )
+                    synced = sync_res.returncode == 0
+                    venv_py = find_venv_python(ROOT)
             if venv_py is not None:
                 try:
                     same_exe = Path(sys.executable).resolve() == venv_py.resolve()
                 except OSError:
                     same_exe = False
-                if not same_exe:
+                if synced or not same_exe:
                     env = child_inst.utf8_subprocess_env()
                     env["OGK_VENV_HANDOFF"] = "1"
                     cmd_args = [str(venv_py), str(Path(__file__).resolve()), *(sys.argv[1:] if argv is None else list(argv))]

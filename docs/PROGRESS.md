@@ -1,5 +1,14 @@
 # Tiến độ OpenGuard Kids
 
+## Sửa lỗi `run_app.bat` tự mở UI launcher Tkinter cũ (18/12/2026)
+
+- **Nguyên nhân:** Khi pull `main` trên máy chưa có `.venv` hoặc `.venv` cũ chưa cài `pywebview`, `run_app.bat` chỉ kiểm tra phiên bản Python mà không kiểm tra `import webview` / chạy `uv sync`, và `start_openguardkids.py::launch_gui()` âm thầm fallback sang `launch_tk_gui()` (giao diện launcher Tkinter cũ).
+- **Khắc phục (`run_app.bat`, `start_openguardkids.py`, `tests/test_festive_ui_bridge.py`):**
+  - Thêm bước `:ENSURE_DESKTOP_VENV` trong `run_app.bat`: kiểm tra `.venv\Scripts\python.exe` có `webview`, nếu thiếu tự chạy `uv sync --locked --no-install-project` rồi khởi chạy trực tiếp Desktop WebView2 (`ui/index.html`).
+  - Trong `start_openguardkids.py`: `main()` tự đồng bộ `.venv` qua `uv sync` nếu thiếu `webview`; `launch_gui()` bỏ hoàn toàn fallback âm thầm sang `launch_tk_gui()` khi `ui/index.html` tồn tại (chỉ giữ `--demo-child` / gói xuất máy con không có `ui/index.html`).
+  - Bổ sung test `test_launch_gui_never_falls_back_to_old_tk_launcher_when_desktop_ui_exists`.
+- **Kiểm thử:** `cmd.exe /c "run_app.bat --status"` thoát mã `0`; `.\.venv\Scripts\python.exe -m pytest -q tests/test_child_board.py tests/test_windows_agent.py tests/test_festive_ui_bridge.py tests/test_child_installer.py`: **73 passed in 37.18s**.
+
 ## UI Máy Trẻ khử răng cưa + Nút Giáng sinh độc lập, Blur không khí Web Dashboard & Đồng bộ mùa 2 chiều (18/12/2026)
 
 - **Gói 1 — UI Máy Trẻ (`agent/child_board.py`, `agent/tray.py`, `launch_tk_gui()` trong `start_openguardkids.py`):**

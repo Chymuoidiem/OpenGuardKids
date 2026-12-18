@@ -40,6 +40,32 @@ set "TARGET_SCRIPT=start_openguardkids.py"
 set "TARGET_ARGS="
 set "USE_STAR_ARGS=1"
 set "ALLOW_DIRECT_FALLBACK=1"
+if exist "ui\index.html" goto :ENSURE_DESKTOP_VENV
+goto :FIND_STDLIB_PYTHON
+
+:ENSURE_DESKTOP_VENV
+if exist ".venv\Scripts\python.exe" (
+    ".venv\Scripts\python.exe" -c "import sys, webview; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
+    if not errorlevel 1 (
+        set "PY_RUN_CMD=.venv\Scripts\python.exe"
+        goto :EXEC_PY
+    )
+)
+if not exist "uv.lock" goto :FIND_STDLIB_PYTHON
+set "DESK_UV="
+where uv >nul 2>nul
+if not errorlevel 1 set "DESK_UV=uv"
+if not defined DESK_UV if exist "%USERPROFILE%\.local\bin\uv.exe" set "DESK_UV=%USERPROFILE%\.local\bin\uv.exe"
+if not defined DESK_UV goto :FIND_STDLIB_PYTHON
+echo [THONG BAO] Dang dong bo moi truong Desktop WebView2 ^(.venv + pywebview^)...
+"%DESK_UV%" sync --locked --no-install-project
+if exist ".venv\Scripts\python.exe" (
+    ".venv\Scripts\python.exe" -c "import sys, webview; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
+    if not errorlevel 1 (
+        set "PY_RUN_CMD=.venv\Scripts\python.exe"
+        goto :EXEC_PY
+    )
+)
 goto :FIND_STDLIB_PYTHON
 
 :MODE_CHILD
