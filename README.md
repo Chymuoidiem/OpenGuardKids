@@ -71,3 +71,12 @@ print('Đã tạo tài khoản. Hãy đăng nhập trên web.' if result.status_
 3. **Máy Mẹ** — Kiểm tra biệt danh tại **Hồ sơ đang xem**. Vào **Thiết bị → Ghép đôi thiết bị**, đọc chính sách quyền riêng tư, đánh dấu đồng ý rồi bấm **Tạo mã ghép đôi**.
 4. **Máy Con** — Bấm biểu tượng khiên OpenGuard Kids cạnh đồng hồ Windows hoặc trong menu **^**. Chọn **Ghép đôi với phụ huynh**, nhập **mã 8 ký tự** trong **10 phút** rồi bấm **OK**. Nếu mã hết hạn, tạo mã mới trên Máy Mẹ.
 5. **Máy Mẹ** — Vào **Thiết bị → Cập nhật thiết bị**. Khi Máy Con hiện **Trực tuyến** dưới đúng hồ sơ, bạn đã ghép đôi thành công.
+
+## 5. Tùy chọn cho Máy Con — Chặn web mà không cần tải lại trang
+
+Khi Máy Con nhận quy tắc chặn, tiện ích **OpenGuard Kids · Giờ học** tự chuyển tab trẻ đang xem sang trang thông báo. Tính năng này hoạt động trong cửa sổ thường của Chrome và Edge.
+
+1. **Bật lọc website** trên Máy Con. Nếu chưa bật khi cài đặt, mở lại `install_child_agent.bat` → **Nâng cao → Bật lọc website (tự động)**. Kiểm tra kết nối Wi-Fi hoặc Ethernet được chọn rồi xác nhận.
+2. **Cài tiện ích** trong tài khoản Windows và hồ sơ trình duyệt của trẻ. Mở `chrome://extensions` trên Chrome hoặc `edge://extensions` trên Edge. Bật **Chế độ dành cho nhà phát triển** → **Tải tiện ích đã giải nén (Load unpacked)** → chọn thư mục `C:\Program Files\OpenGuardKids\agent\study_extension`. Nếu trẻ dùng cả hai trình duyệt, cài trên từng trình duyệt.
+3. **Kiểm tra kết nối** bằng cách mở một trang web trên Máy Con, sau đó bấm biểu tượng khiên OpenGuard Kids. Mục **Tiện ích trình duyệt** sẽ hiện **Đã kết nối**.
+4. **Trên Máy Mẹ**, chọn hồ sơ của trẻ → **Lọc website → Quy tắc theo tên miền → Thêm quy tắc**. Nhập tên miền cần chặn, chọn **Chặn** → **Thêm vào bản nháp → Lưu bộ lọc**.
