@@ -101,6 +101,15 @@ const el = {
   modalDesc: document.getElementById("modal-desc"),
   modalUnlockFields: document.getElementById("modal-unlock-fields"),
   modalDomainFields: document.getElementById("modal-domain-fields"),
+  modalAccountFields: document.getElementById("modal-account-fields"),
+  modalChildFields: document.getElementById("modal-child-fields"),
+  accountUser: document.getElementById("account-user"),
+  accountPass: document.getElementById("account-pass"),
+  accountPass2: document.getElementById("account-pass2"),
+  childNickname: document.getElementById("child-nickname"),
+  childPreset: document.getElementById("child-preset"),
+  btnParentLogout: document.getElementById("btn-parent-logout"),
+  btnAddChild: document.getElementById("btn-add-child"),
   unlockUser: document.getElementById("unlock-user"),
   unlockPass: document.getElementById("unlock-pass"),
   unlockOtp: document.getElementById("unlock-otp"),
@@ -806,8 +815,11 @@ function renderListsAndControls(state) {
     childProfileSelect.getValue() || (children[0] ? children[0].id : "")
   );
   el.parentAuthStatus.textContent = pa.authenticated
-    ? `Đã đăng nhập: ${pa.username} (${children.length} hồ sơ)`
-    : "Đăng nhập phụ huynh để tạo mã ghép đôi 8 ký tự.";
+    ? `Đã đăng nhập: ${pa.username} (${children.length} hồ sơ)` +
+      (children.length ? "" : " · Bấm Thêm hồ sơ trẻ để tạo hồ sơ đầu tiên.")
+    : "Đăng nhập phụ huynh để tạo hồ sơ trẻ và mã ghép đôi 8 ký tự.";
+  el.btnAddChild.disabled = !pa.authenticated;
+  el.btnParentLogout.hidden = !pa.authenticated;
 
   const code = pa.pairing_code || "";
   el.pairingCodeValue.textContent = code || "--------";
@@ -1036,8 +1048,7 @@ function openUnlockModal(intent = "unlock") {
   }
   modalKind = "unlock";
   unlockIntent = intent;
-  el.modalUnlockFields.hidden = false;
-  el.modalDomainFields.hidden = true;
+  showModalFields("unlock");
   el.modalError.hidden = true;
   el.unlockPass.value = "";
   el.unlockOtp.value = "";
@@ -1062,8 +1073,7 @@ function openDomainModal() {
     modalCloseTimer = null;
   }
   modalKind = "domain";
-  el.modalUnlockFields.hidden = true;
-  el.modalDomainFields.hidden = false;
+  showModalFields("domain");
   el.modalError.hidden = true;
   el.reportDomainInput.value = "";
   el.modalTitle.textContent = "Báo trang bị chặn nhầm";
@@ -1079,8 +1089,7 @@ function openResetPasswordModal() {
     modalCloseTimer = null;
   }
   modalKind = "reset_pw";
-  el.modalUnlockFields.hidden = true;
-  el.modalDomainFields.hidden = true;
+  showModalFields("");
   el.modalError.hidden = true;
   const isLan = appState && appState.mode === "lan-parent";
   const targetName = isLan ? "Server LAN / VM" : "Server cục bộ (localhost)";
@@ -1089,6 +1098,53 @@ function openResetPasswordModal() {
   el.modalBackdrop.hidden = false;
   requestAnimationFrame(() => el.modalBackdrop.classList.add("is-open"));
   el.btnModalSubmit.focus();
+}
+
+function showModalFields(kind) {
+  el.modalUnlockFields.hidden = kind !== "unlock";
+  el.modalDomainFields.hidden = kind !== "domain";
+  el.modalAccountFields.hidden = kind !== "account";
+  el.modalChildFields.hidden = kind !== "child";
+}
+
+function openModalShell(kind, title, desc, focusEl) {
+  if (modalCloseTimer) {
+    clearTimeout(modalCloseTimer);
+    modalCloseTimer = null;
+  }
+  modalKind = kind;
+  showModalFields(kind);
+  el.modalError.hidden = true;
+  el.modalTitle.textContent = title;
+  el.modalDesc.textContent = desc;
+  el.modalBackdrop.hidden = false;
+  requestAnimationFrame(() => el.modalBackdrop.classList.add("is-open"));
+  if (focusEl) focusEl.focus();
+}
+
+function openAccountModal() {
+  el.accountUser.value = "";
+  el.accountPass.value = "";
+  el.accountPass2.value = "";
+  const isLan = appState && appState.mode === "lan-parent";
+  openModalShell(
+    "account",
+    "Tạo tài khoản phụ huynh",
+    `Tạo tài khoản đăng nhập cho ${isLan ? "Server LAN / VM" : "Server cục bộ (localhost)"} trên máy này. ` +
+      "Server cần được bật ít nhất một lần. Mật khẩu không hiện khi gõ.",
+    el.accountUser
+  );
+}
+
+function openChildModal() {
+  el.childNickname.value = "";
+  el.childPreset.value = "balanced";
+  openModalShell(
+    "child",
+    "Thông tin trẻ em",
+    "Tạo hồ sơ cho một trẻ. Chỉ cần biệt danh; không nhập họ tên thật, ngày sinh hay ảnh.",
+    el.childNickname
+  );
 }
 
 function closeModal() {
@@ -1133,6 +1189,46 @@ async function submitModal() {
       const snap = await api.reset_demo_parent_password();
       closeModal();
       applySnapshot(snap);
+    } else if (modalKind === "account") {
+      const user = el.accountUser.value.trim();
+      if (!user || !el.accountPass.value) {
+        el.modalError.textContent = "Hãy nhập tên đăng nhập và mật khẩu.";
+        el.modalError.hidden = false;
+        return;
+      }
+      if (el.accountPass.value !== el.accountPass2.value) {
+        el.modalError.textContent = "Hai mật khẩu chưa khớp. Hãy nhập lại.";
+        el.modalError.hidden = false;
+        return;
+      }
+      el.btnModalSubmit.disabled = true;
+      try {
+        const snap = await api.create_parent_account(user, el.accountPass.value, el.accountPass2.value);
+        el.parentUser.value = user;
+        closeModal();
+        applySnapshot(snap);
+      } finally {
+        el.btnModalSubmit.disabled = false;
+        el.accountPass.value = "";
+        el.accountPass2.value = "";
+      }
+    } else if (modalKind === "child") {
+      const nickname = el.childNickname.value.trim();
+      if (!nickname) {
+        el.modalError.textContent = "Hãy nhập biệt danh của trẻ.";
+        el.modalError.hidden = false;
+        return;
+      }
+      el.btnModalSubmit.disabled = true;
+      try {
+        const snap = await api.create_child_profile(nickname, el.childPreset.value);
+        closeModal();
+        const newId = snap && snap.parent_auth && snap.parent_auth.selected_child_id;
+        applySnapshot(snap);
+        if (newId) childProfileSelect.setValue(newId);
+      } finally {
+        el.btnModalSubmit.disabled = false;
+      }
     }
   } catch (err) {
     el.modalError.textContent = err && err.message ? err.message : String(err);
@@ -1250,6 +1346,22 @@ document.getElementById("btn-parent-login").addEventListener("click", async () =
   } catch (err) {
     showError(err && err.message ? err.message : String(err));
   }
+});
+
+document.getElementById("btn-parent-register").addEventListener("click", () => openAccountModal());
+el.btnAddChild.addEventListener("click", () => openChildModal());
+el.btnParentLogout.addEventListener("click", async () => {
+  const api = getApi();
+  if (!api) return;
+  try {
+    el.parentPass.value = "";
+    applySnapshot(await api.parent_logout());
+  } catch (err) {
+    showError(err && err.message ? err.message : String(err));
+  }
+});
+el.parentPass.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") document.getElementById("btn-parent-login").click();
 });
 
 document.getElementById("btn-gen-code").addEventListener("click", async () => {

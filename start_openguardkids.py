@@ -151,13 +151,54 @@ def reset_parent_password(root: Path = ROOT, *, lan: bool) -> str:
     return data["password"]
 
 
+def create_parent_account(root: Path = ROOT, *, lan: bool, login: str, password: str) -> str:
+    """Create a parent login in the local server database (server/seed/register.py).
+
+    Replaces the README PowerShell snippet. The password goes through stdin, never argv."""
+    database = parent_database_path(root, lan=lan)
+    if database is None:
+        raise ValueError("Chưa có cơ sở dữ liệu. Hãy bật server một lần trước.")
+    key_file = database.with_name(("lan" if lan else "demo") + "-master.key")
+    if not key_file.is_file():
+        raise ValueError(f"Thiếu tệp khóa {key_file.name} cạnh cơ sở dữ liệu.")
+    python = find_venv_python(root)
+    if python is None:
+        raise ValueError("Chưa có .venv. Hãy bật server một lần trước.")
+    result = subprocess.run(
+        [str(python), "-m", "server.seed.register", "--database-url", "sqlite:///" + database.resolve().as_posix(),
+         "--key-file", str(key_file.resolve())],
+        input=json.dumps({"login": login, "password": password}), cwd=str(root),
+        env=child_inst.utf8_subprocess_env(), capture_output=True, text=True, encoding="utf-8",
+        errors="replace", timeout=60, creationflags=child_inst.nowin_creationflags(),
+    )
+    lines = [line for line in result.stdout.splitlines() if line.strip().startswith("{")]
+    try:
+        data = json.loads(lines[-1])
+    except (IndexError, ValueError):
+        raise ValueError((result.stderr or result.stdout or "Không tạo được tài khoản.").strip()[-300:]) from None
+    if result.returncode != 0 or "login" not in data:
+        raise ValueError(data.get("error") or "Không tạo được tài khoản.")
+    return data["login"]
+
+
+def uv_exe_candidates() -> list[Path]:
+    """uv.exe places that are often missing from PATH: the standalone installer (~/.local/bin),
+    `pip install uv` into this Python (Scripts) and `pip install --user uv` (%APPDATA%\\Python)."""
+    candidates = [Path.home() / ".local" / "bin" / "uv.exe", Path(sys.executable).parent / "Scripts" / "uv.exe",
+                  Path(sys.base_prefix) / "Scripts" / "uv.exe"]
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        candidates.extend(sorted((Path(appdata) / "Python").glob("Python3*/Scripts/uv.exe"), reverse=True))
+    return list(dict.fromkeys(candidates))
+
+
 def find_uv_command(root: Path = ROOT) -> list[str] | None:
     which_uv = shutil.which("uv")
     if which_uv:
         return [which_uv]
-    local_uv = Path.home() / ".local" / "bin" / "uv.exe"
-    if local_uv.is_file():
-        return [str(local_uv)]
+    for local_uv in uv_exe_candidates():
+        if local_uv.is_file():
+            return [str(local_uv)]
     for py in (find_venv_python(root), Path(sys.executable)):
         if py and py.is_file():
             chk = subprocess.run(
@@ -480,6 +521,16 @@ class PinnedParentClient:
     def list_children(self) -> list[dict]:
         _, data = self._request("GET", "/children")
         return list((data or {}).get("items", []))
+
+    def create_child(self, nickname: str, preset: str | None = None) -> dict:
+        body: dict = {"nickname": nickname.strip(), "age_band": "6-11", "timezone": "Asia/Ho_Chi_Minh"}
+        if preset:
+            body["preset"] = preset
+        _, data = self._request("POST", "/children", body, csrf=True)
+        return data or {}
+
+    def logout(self) -> None:
+        self._request("POST", "/auth/logout", {}, csrf=True)
 
     def create_pairing_code(self, child_id: str, consent_version: str = "privacy-v1") -> dict:
         _, data = self._request("POST", "/enroll/create", {"child_id": child_id, "consent_version": consent_version}, csrf=True)
@@ -1356,13 +1407,16 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
             "version": snap.get("policy_version"),
             "server_offline": not snap.get("online"),
         })
-        child_board.banner.set(
-            (snap.get("lock_notice") if snap.get("simulated_locked") else snap.get("notice"))
-            or "Ứng dụng đang chạy công khai theo quy tắc của phụ huynh."
-        )
+        notice = snap.get("lock_notice") if snap.get("simulated_locked") else snap.get("notice")
+        child_board.banner.set(notice or "Ứng dụng đang chạy công khai theo quy tắc của phụ huynh.")
+        if notice and notice != state.get("last_child_notice"):
+            child_board.add_log(notice, "lock" if snap.get("simulated_locked") else "notice")
+        state["last_child_notice"] = notice
         if snap.get("job_feedback") != state.get("last_child_feedback"):
             state["last_child_feedback"] = snap.get("job_feedback")
             child_board.feedback.set(snap.get("job_feedback") or "")
+            if snap.get("job_feedback") and snap["job_feedback"] != "Đã tải dữ liệu mới nhất.":
+                child_board.add_log(snap["job_feedback"], "request")
 
     def _apply_shell_lock_view():
         if state["child_locked"]:

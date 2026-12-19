@@ -126,17 +126,31 @@ goto :CHECK_ERR
 
 :CHECK_PY_LAUNCHER
 where py >nul 2>nul
-if errorlevel 1 goto :CHECK_UV
+if errorlevel 1 goto :CHECK_USER_PY
 py -3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
-if errorlevel 1 goto :CHECK_UV
+if errorlevel 1 goto :CHECK_USER_PY
 py -3 "{script_name}"{arg_suffix} %*
 goto :CHECK_ERR
+
+:CHECK_USER_PY
+rem Python not on PATH: per-user installs and C:\\PythonXY folders.
+for /f "delims=" %%D in ('dir /b /ad /o-n "%LOCALAPPDATA%\\Programs\\Python\\Python3*" 2^>nul') do call :TRY_PF "%LOCALAPPDATA%\\Programs\\Python\\%%D\\python.exe"
+if defined PF_PY goto :USE_PF_PY
+for /f "delims=" %%D in ('dir /b /ad /o-n "%SystemDrive%\\Python3*" 2^>nul') do call :TRY_PF "%SystemDrive%\\%%D\\python.exe"
+if defined PF_PY goto :USE_PF_PY
 
 :CHECK_UV
 where uv >nul 2>nul
 if not errorlevel 1 goto :USE_UV
 if exist "%USERPROFILE%\\.local\\bin\\uv.exe" goto :USE_LOCAL_UV
+set "APPDATA_UV="
+for /f "delims=" %%D in ('dir /b /ad /o-n "%APPDATA%\\Python\\Python3*" 2^>nul') do if not defined APPDATA_UV if exist "%APPDATA%\\Python\\%%D\\Scripts\\uv.exe" set "APPDATA_UV=%APPDATA%\\Python\\%%D\\Scripts\\uv.exe"
+if defined APPDATA_UV goto :USE_APPDATA_UV
 goto :NO_PYTHON
+
+:USE_APPDATA_UV
+"%APPDATA_UV%" run --no-project python "{script_name}"{arg_suffix} %*
+goto :CHECK_ERR
 
 :USE_UV
 uv run --no-project python "{script_name}"{arg_suffix} %*

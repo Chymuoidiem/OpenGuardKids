@@ -1315,6 +1315,10 @@ html.is-hydrated .is-cap-entering {
   gap: 7px;
 }
 
+.parent-account-actions {
+  margin-top: -2px;
+}
+
 .inline-auth-bar {
   display: grid;
   grid-template-columns: 1fr 1fr 84px auto;

@@ -440,7 +440,7 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | M05 | B | Mất mạng, server down, agent bị kết thúc | Hành vi đã thiết kế và có test mô phỏng; chưa đo thời gian phục hồi thật | BLOCKED |
 | M06 | B | Monotonic, server time, ngưỡng | Có hiện thực và test giả lập (120 s, 72 h) | BLOCKED (W-F1-05) |
 | DEL01 | B | Agent + requirements.txt + hướng dẫn | `agent/requirements.txt` (Task 6), WINDOWS_AGENT.md | BLOCKED (cài máy sạch) |
-| DEL02 | B | Server, migration, seed, tài khoản demo | Migration 0006 qua upgrade/downgrade trên DB sạch | PASS |
+| DEL02 | B | Server, migration, seed, tài khoản demo | Migration 0007 (`cancel_unlock`) qua upgrade → downgrade 0006 → upgrade trên DB sạch (19/12/2026). Tài khoản mặc định và tạo tài khoản trong launcher ghi trong README (D98) | PASS |
 | DEL03 | B | `/dashboard` dùng được trên điện thoại | Thư mục `/dashboard` (Task 6); 390 px ở Task 5 | PASS |
 | DEL04 | B | ≥ 15 unit + 5 tích hợp, ảnh kết quả | Bộ test tự động và [lệnh xuất JUnit](TEST_PLAN.md) | PASS (ảnh chụp do nhóm tạo khi nộp) |
 | DEL05 | B | PRIVACY (+ bản trẻ), THREATMODEL, AI_USAGE | Có đủ; AI_USAGE cần nhóm bổ sung tên công cụ các phiên trước | PASS (nội dung kỹ thuật) |
@@ -449,3 +449,15 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | DEL08 | B | Checklist demo D1 | demo/demo_checklist.md (Task 6) | PASS (chưa quay) |
 | FNL01–03 | B | BaoCao.docx, BaoCaoKyThuatMang.pdf, video | Hoãn theo yêu cầu đợt phát triển | NOT TESTED (hoãn) |
 | BAN01–10 | C | Danh mục cấm | Quét mã/dependency Task 6: không có keylogger, chụp màn hình, đọc nội dung, ẩn tiến trình, URL đầy đủ, analytics; telemetry framework tắt cố định | PASS (rà soát mã); BAN05 phụ thuộc quy trình nhóm |
+
+## Bổ sung 19/12/2026 · Ghi chú kiểm thử 18/12
+
+| Mục | Mức | Nội dung | Kiểm thử tự động | Trạng thái |
+|---|---|---|---|---|
+| F1 offline (M05) | B | Mất kết nối không khóa Máy Con; đếm giờ trên máy tới hết số dư đã biết; ngân sách offline vẫn là giới hạn (D94) | `tests/test_note_fixes.py` 5 ca bộ đếm | PASS (tự động) · NOT TESTED trên VM |
+| F2 / F107 | B | Duyệt "báo chặn nhầm" tự thêm quy tắc cho phép và phát hành chính sách (D95) | `test_approved_false_block_report_allows_domain_and_publishes_policy`, `test_approved_report_turns_parent_block_rule_into_allow` | PASS (tự động) |
+| NT01, NT04 | B | Nhật ký thông báo của trẻ, không tự về trang chính, chống "văng" khi dữ liệu lỗi, trạng thái nhiệm vụ "Đã gửi" (D96) | 3 ca Tk trong `test_note_fixes.py` | PASS (tự động) · NOT TESTED trong Tray thật |
+| Lệnh từ xa | B | Hủy "Mở giới hạn tạm thời" (`cancel_unlock`, D97) | `test_cancel_unlock_command_is_accepted_and_supersedes_pending_unlock`, `test_agent_cancel_unlock_clears_override` | PASS (tự động) |
+| DEL06 | B | Launcher tạo tài khoản phụ huynh, hộp thoại thông tin trẻ, tự dò Python/uv ngoài PATH (D98) | 3 ca launcher + thử `run_app.bat` với PATH chỉ còn `C:\WINDOWS\system32` | PASS (máy phát triển) |
+| F2 ứng dụng | B | Widgets và thành phần shell Windows không bị chặn (D99) | `test_widgets_and_shell_components_are_exempt_only_from_windows_locations` | PASS (tự động) · NOT TESTED trên VM |
+

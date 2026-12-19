@@ -1742,7 +1742,11 @@ const remoteActions = {
     description:'Hủy lệnh Khóa máy ngay: OpenGuard Kids ngừng khóa lại máy. Lịch và hạn mức vẫn giữ nguyên. ' +
       'Màn hình đã khóa thì trẻ mở bằng mật khẩu Windows của mình.'},
   unlock:{title:'Mở giới hạn tạm thời', icon:'lock-open', tone:'success',
-    description:'Gỡ khóa OpenGuard Kids và cho phép bỏ qua giới hạn thời gian trong 15 phút trên máy đã chọn.'},
+    description:'Gỡ khóa OpenGuard Kids và cho phép bỏ qua giới hạn thời gian trong 15 phút trên máy đã chọn. ' +
+      'Có thể kết thúc sớm bằng Hủy mở giới hạn tạm thời.'},
+  cancel_unlock:{title:'Hủy mở giới hạn tạm thời', icon:'lock', tone:'neutral',
+    description:'Kết thúc sớm lệnh Mở giới hạn tạm thời trên máy đã chọn: lịch và hạn mức áp dụng lại ngay. ' +
+      'Lệnh này không tự khóa máy.'},
   add_15_minutes:{title:'Cộng thêm 15 phút', icon:'clock-3', tone:'success',
     description:'Cộng 15 phút vào hạn mức chung của hồ sơ hôm nay. Lệnh gửi tới máy đã chọn để theo dõi xác nhận.'},
   pause:{title:'Tạm nghỉ 2 giờ', icon:'hourglass', tone:'warning',
@@ -1984,7 +1988,8 @@ for (const [kind, {title, description, icon, tone}] of Object.entries(remoteActi
   body.append(node('h3', title), help);
   left.append(featureIcon(icon, tone), body);
   const control = node('button', {
-    lock_now:'Gửi lệnh khóa', cancel_lock:'Gửi lệnh hủy khóa', unlock:'Gửi lệnh mở', add_15_minutes:'Cộng 15 phút',
+    lock_now:'Gửi lệnh khóa', cancel_lock:'Gửi lệnh hủy khóa', unlock:'Gửi lệnh mở', cancel_unlock:'Gửi lệnh hủy mở',
+    add_15_minutes:'Cộng 15 phút',
     pause:'Tạm nghỉ', resume:'Hủy tạm nghỉ',
   }[kind]);
   control.id = kind;
@@ -2039,6 +2044,16 @@ async function performRemoteAction(kind) {
   }
 }
 
+// "Mở giới hạn tạm thời" lasts 15 minutes on the device (agent override_until = applied + 900 s).
+function unlockStillActive(command, commands) {
+  if (command.kind !== 'unlock' || command.result === 'superseded' ||
+      !['pending', 'delivered', 'applied'].includes(command.status)) return false;
+  const started = command.applied_at || command.created_at;
+  if (Date.now() / 1000 >= started + 900) return false;
+  return !commands.some(other => other.device_id === command.device_id && other.created_at > command.created_at &&
+    ['cancel_unlock', 'lock_now', 'unlock'].includes(other.kind) && other.status !== 'failed');
+}
+
 function renderCommandHistory() {
   const commands = [...sessionCommands.values()].filter(row => row.child_id === $('child').value).reverse();
   $('refreshCommands').hidden = !commands.some(command => ['pending', 'delivered'].includes(command.status));
@@ -2053,6 +2068,21 @@ function renderCommandHistory() {
     const state = command.result === 'superseded' ? ['Lệnh đã được thay thế', 'neutral'] :
       commandStates[command.status] || ['Chưa rõ trạng thái', 'neutral'];
     entry.append(context, badge(...state));
+    if (unlockStillActive(command, commands)) {
+      const cancel = node('button', 'Hủy');
+      cancel.type = 'button';
+      cancel.className = 'secondary';
+      cancel.setAttribute('aria-label', 'Hủy mở giới hạn tạm thời trên ' + deviceLabel({id:command.device_id}));
+      cancel.disabled = remoteBusy;
+      cancel.onclick = () => run(async () => {
+        const select = $('remoteDevice');
+        if (![...select.options].some(option => option.value === command.device_id)) return;
+        select.value = command.device_id;
+        setRemoteAvailability();
+        await performRemoteAction('cancel_unlock');
+      });
+      entry.append(cancel);
+    }
     return entry;
   });
   $('commandHistory').replaceChildren(...(rows.length ? rows : [node('li', 'Chưa gửi lệnh nào trong phiên này.')]));
@@ -2229,7 +2259,8 @@ function openRequestDecision(row, status) {
   $('requestDecisionTitle').textContent = approve ? 'Duyệt yêu cầu' : 'Từ chối yêu cầu';
   $('requestDecisionDescription').textContent = requestTitle(row) + (row.domain ? ' · ' + row.domain : '') + '. ' +
     (approve && row.kind === 'more_time' ? 'Hạn mức chung sẽ được cộng 15 phút.' :
-      approve && row.kind === 'blocked_by_mistake' ? 'Thay đổi quy tắc tên miền ở mục Lọc website.' : '');
+      approve && row.kind === 'blocked_by_mistake' ?
+        'Tên miền ' + row.domain + ' và các tên miền con sẽ được tự động cho phép trong Lọc website, rồi gửi tới máy của con.' : '');
   $('requestDecisionFields').disabled = false;
   $('requestDecisionForm').reset();
   $('submitRequestDecision').textContent = approve ? 'Duyệt' : 'Từ chối';
@@ -2289,8 +2320,27 @@ $('requestDecisionForm').onsubmit = event => {
     $('requestHistoryTitle').focus({preventScroll:true});
     showToast(requestState(updated) + ' yêu cầu.');
     if (updated.kind === 'more_time' && updated.status === 'approved') await refreshRewardViews();
+    if (updated.kind === 'blocked_by_mistake' && updated.status === 'approved') await reloadPolicyAfterRequest(decision.scope);
   });
 };
+
+// D95: approving a "blocked by mistake" report adds an allow rule on the server.
+async function reloadPolicyAfterRequest(scope) {
+  if (!scope.current()) return;
+  if (editorIsDirty()) {
+    showToast('Đã cho phép tên miền. Bộ lọc đang có thay đổi chưa lưu: hãy bấm Tải lại dữ liệu để xem quy tắc mới.', 'info');
+    return;
+  }
+  const current = await api('/policy/' + scope.id);
+  if (!scope.current()) return;
+  policy = current.data.payload;
+  etag = current.etag;
+  initializePolicyEditors();
+  renderPolicyStatus();
+  renderProfile();
+  await Promise.all([loadReport($('week').value), showAudit(scope.id, false)]);
+  if (scope.current()) showToast('Đã thêm tên miền vào danh sách cho phép và gửi tới máy của con.', 'success');
+}
 
 function taskCard(task) {
   const {card, body} = activityCard(task.title, 'gift', task.state, taskStates[task.state] || 'Chưa rõ trạng thái');

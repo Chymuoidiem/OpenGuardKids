@@ -18,7 +18,7 @@ import win32ts
 from .browser_study import browser_roots
 from .ipc import managed_handle
 from .executable import file_identity, hash_file
-from .filter_policy import SAFETY_APPS
+from .filter_policy import SAFETY_APPS, SHELL_COMPONENT_APPS
 
 _realtime = ctypes.WinDLL("api-ms-win-core-realtime-l1-1-2.dll", winmode=0x00000800)
 _unbiased_precise = _realtime.QueryUnbiasedInterruptTimePrecise
@@ -49,6 +49,39 @@ def protected_image(path, roots=None, owner=image_owner):
         return owner(path) in TRUSTED_OWNERS
     except (OSError, pywintypes.error):
         return False
+
+
+def system_component_roots():
+    """Install locations of Windows shell components outside %SystemRoot%: packaged
+    Windows features (Widgets) and the WebView2 runtime. Standard Users cannot write there."""
+    roots = []
+    for name in ("ProgramW6432", "ProgramFiles"):
+        base = os.environ.get(name)
+        if base:
+            roots.append(("packages", Path(base) / "WindowsApps"))
+    for name in ("ProgramFiles(x86)", "ProgramW6432", "ProgramFiles"):
+        base = os.environ.get(name)
+        if base:
+            roots.append(("webview", Path(base) / "Microsoft" / "EdgeWebView"))
+    return tuple(dict.fromkeys(roots))
+
+
+def system_component_image(path, roots=None, owner=image_owner):
+    """True for an administrator/TrustedInstaller-owned image of a Microsoft package in
+    WindowsApps, or of the Edge WebView2 runtime. Third-party Store packages do not qualify."""
+    for kind, root in roots if roots is not None else system_component_roots():
+        if not path.is_relative_to(root):
+            continue
+        if kind == "packages":
+            parts = path.relative_to(root).parts
+            if not parts or not parts[0].casefold().startswith(("microsoftwindows.", "microsoft.")):
+                continue
+        try:
+            if owner(path) in TRUSTED_OWNERS:
+                return True
+        except (OSError, pywintypes.error):
+            return False
+    return False
 
 
 _query_image = ctypes.WinDLL("kernel32", use_last_error=True).QueryFullProcessImageNameW
@@ -166,7 +199,8 @@ class Identity:
         if key not in self.protected:
             if len(self.protected) > 256:
                 self.protected.pop(next(iter(self.protected)))
-            self.protected[key] = protected_image(path, self.roots)
+            self.protected[key] = protected_image(path, self.roots) or (
+                path.name.casefold() in SHELL_COMPONENT_APPS and system_component_image(path))
         return self.protected[key]
 
     def candidates(self, session, sid):

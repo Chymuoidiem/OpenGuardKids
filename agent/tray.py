@@ -39,6 +39,9 @@ NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 1, 2, 4, 16
 NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
 EXTENSION_DIR = Path(__file__).resolve().parent / "study_extension"
 EXTENSION_PAGE = "edge://extensions"
+# The same block (kind + subject) shows a Windows balloon at most this often; every block is
+# still written to the child's log page and shown in the window's alert line.
+BLOCK_BALLOON_SECONDS = 300
 
 
 def browser_executable():
@@ -71,6 +74,7 @@ class Tray:
         self.last_gui_tick = 0.0
         self.last_action = None
         self.last_result = {}
+        self.block_balloons = {}
         self.pending = {}
         self._ext_win_frame = None
         self._ext_win_cards: list[tk.Frame] = []
@@ -429,21 +433,37 @@ class Tray:
         for row in updated:
             if row["status"] == "approved" and row["kind"] == "more_time":
                 text = "Bố mẹ đã đồng ý cho em thêm giờ."
+            elif row["status"] == "approved" and row["kind"] == "blocked_by_mistake":
+                text = f"Bố mẹ đã mở trang {row.get('domain') or ''} cho em."
             elif row["status"] == "rejected":
                 text = "Bố mẹ chưa đồng ý với yêu cầu của em."
             else:
                 text = "Bố mẹ đã xem yêu cầu của em."
-            messages.append(text + (f" Bố mẹ nhắn em · {row['feedback']}" if row["feedback"] else ""))
+            messages.append(text + (f" Bố mẹ nhắn em · {row['feedback']}" if row.get("feedback") else ""))
         self.request_notice.set("\n".join(messages))
+        for text in messages:
+            self.board.add_log(text, "reply")
         self.balloon(messages[0] if len(messages) == 1 else
                      "Bố mẹ đã trả lời các yêu cầu của em. Mở OpenGuard Kids để đọc phản hồi.")
         return True
 
     def update(self):
+        """GUI tick. A problem in one reply must not stop the loop: a stopped loop stops the
+        pulses, the service then treats the tray as gone and the child app restarts."""
+        try:
+            keep_running = self._update_once()
+        except tk.TclError:
+            raise
+        except Exception:  # noqa: BLE001
+            keep_running = True
+        if keep_running:
+            self.root.after(100, self.update)
+
+    def _update_once(self):
         win32gui.PumpWaitingMessages()
         if not self.visible.is_set():
             self.root.quit()
-            return
+            return False
         self.last_gui_tick = time.monotonic()
         if time.monotonic() - getattr(self, "last_icon_check", 0) > 1:
             self.last_icon_check = time.monotonic()
@@ -455,7 +475,7 @@ class Tray:
                 self.install_icon()
                 if not self.visible.is_set():
                     self.root.quit()
-                    return
+                    return False
         previous = self.view
         while True:
             try:
@@ -464,6 +484,7 @@ class Tray:
                 break
             if "error" in reply:
                 self.feedback.set(reply["error"])
+                self.board.add_log(reply["error"], "request")
                 continue
             self.last_reply = time.monotonic()
             response_changed = self.show_request_updates(self.view.get("history"), reply.get("history"))
@@ -473,15 +494,22 @@ class Tray:
             if notice and notice_key != self.last_notice:
                 self.banner.set(friendly_notice(notice))
                 if not (response_changed and notice == "Em có câu trả lời mới từ phụ huynh."):
+                    self.board.add_log(self.banner.get(), "notice")
                     self.balloon(self.banner.get())
                 self.last_notice = notice_key
             blocked = reply.get("block")
             if blocked and blocked["id"] != self.last_block:
+                # Log instead of interrupting: the child stays on the page they opened.
                 self.last_block = blocked["id"]
                 self.block.set(block_message(blocked))
-                self.board.go_home()
-                self.balloon(self.block.get())
-                self.show()
+                self.board.add_log(self.block.get(), "block")
+                key = (blocked.get("kind"), blocked.get("subject"))
+                now = time.monotonic()
+                if now - self.block_balloons.get(key, -BLOCK_BALLOON_SECONDS) >= BLOCK_BALLOON_SECONDS:
+                    self.block_balloons[key] = now
+                    if len(self.block_balloons) > 64:
+                        self.block_balloons.pop(next(iter(self.block_balloons)))
+                    self.balloon(self.block.get())
             elif not blocked and self.block.get():
                 self.last_block = None
                 self.block.set("")
@@ -490,6 +518,8 @@ class Tray:
                 if self.last_result.get(job) != text:
                     self.last_result[job] = text
                     self.feedback.set(text)
+                    if text not in ("Đang gửi yêu cầu…", "Đã tải dữ liệu mới nhất."):
+                        self.board.add_log(text, "request")
                     for key, value in list(self.pending.items()):
                         if value == job and (text.startswith("Đã ") or text.startswith("Máy đã ")):
                             del self.pending[key]
@@ -497,8 +527,8 @@ class Tray:
             if (action and action["type"] == "lock" and action["id"] != self.last_action
                     and time.monotonic() < action["deadline"] and self.visible.is_set()):
                 self.last_action = action["id"]
-                self.board.go_home()
                 self.banner.set(friendly_notice(action["notice"]))
+                self.board.add_log(self.banner.get(), "lock")
                 self.balloon(self.banner.get())
                 self.show()
                 self.root.after(0 if action.get("immediate") else 450, self.apply_lock, action)
@@ -507,8 +537,8 @@ class Tray:
         if (time.monotonic() - self.last_reply > 8
                 or win32ts.WTSGetActiveConsoleSessionId() != self.session):
             self.root.quit()
-        else:
-            self.root.after(100, self.update)
+            return False
+        return True
 
     def run(self):
         try:

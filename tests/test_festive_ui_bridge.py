@@ -79,6 +79,9 @@ EXPECTED_API_METHODS = {
     "pair_child_demo",
     "child_action",
     "parent_login",
+    "parent_logout",
+    "create_parent_account",
+    "create_child_profile",
     "generate_pairing_code",
     "list_parent_devices",
     "verify_unlock",
@@ -486,7 +489,7 @@ def test_export_child_bundle_copies_ui_and_excludes_sensitive_dirs(tmp_path):
 
 
 def test_bridge_api_contract_icons_normalization_and_close_guard(tmp_path, monkeypatch):
-    # Verify UI calls all 30 api.* methods and OpenGuardBridgeAPI implements all of them
+    # Verify UI calls all 33 api.* methods and OpenGuardBridgeAPI implements all of them
     ui_js = (ROOT / "ui" / "app.js").read_text(encoding="utf-8") + "\n" + (
         ROOT / "ui" / "festive.js"
     ).read_text(encoding="utf-8")

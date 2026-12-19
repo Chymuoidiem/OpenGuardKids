@@ -478,3 +478,8 @@ Kiểm thử tự động việc giữ pin khi tên Agent trùng tên dashboard,
 Đã thử từ dashboard đến bảng Tk và chiều ngược lại trên HTTPS cục bộ. Các luồng gồm cập nhật hạn mức, quy tắc ứng dụng và website, phân trang yêu cầu, trả lời báo chặn nhầm, duyệt giờ và nhiệm vụ. Xem nhật ký trong [PROGRESS.md](PROGRESS.md).
 
 Bước tiếp theo của P13 là nghiệm thu gói mới trên hai máy Windows được phép, gồm khởi động lại dịch vụ, mất mạng, thực thi DNS và khóa phiên thật. Các phép đo M1–M6 tiếp tục theo [kế hoạch kiểm thử](TEST_PLAN.md).
+
+## Sửa lỗi theo ghi chú kiểm thử 18/12/2026 (19/12/2026)
+
+Đã xử lý 12 mục trong ghi chú (D94–D99). Bước tiếp theo trên VM được phép: cài lại gói Máy Con, kiểm tra Widgets không bị đóng ở hồ sơ Chặt chẽ, ngắt Máy Mẹ trong lúc trẻ dùng máy (không khóa, khóa khi hết số dư), duyệt báo chặn nhầm rồi mở lại trang, gửi và hủy "Mở giới hạn tạm thời".
+

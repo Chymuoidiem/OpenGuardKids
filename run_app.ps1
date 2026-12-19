@@ -56,8 +56,25 @@ Write-Host "[1/6] Kiểm tra môi trường & đồng bộ thư viện..." -Fore
 $UvExe = $null
 $UvPrefixArgs = @()
 
+# uv.exe is often installed but missing from PATH: standalone installer (~\.local\bin),
+# "pip install uv" (Python\Scripts) or "pip install --user uv" (%APPDATA%\Python\PythonXY\Scripts).
+$UvCandidates = @(Join-Path $env:USERPROFILE ".local\bin\uv.exe")
+if ($env:APPDATA) {
+    $UvCandidates += @(Get-ChildItem -Path (Join-Path $env:APPDATA "Python") -Directory -Filter "Python3*" -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName "Scripts\uv.exe" })
+}
+$PyRoots = @($env:ProgramW6432, $env:ProgramFiles, (Join-Path $env:LOCALAPPDATA "Programs\Python"), "$env:SystemDrive\") | Where-Object { $_ }
+$PyFolders = @($PyRoots | ForEach-Object {
+    Get-ChildItem -Path $_ -Directory -Filter "Python3*" -ErrorAction SilentlyContinue | Sort-Object Name -Descending
+} | ForEach-Object { $_.FullName })
+$UvCandidates += @($PyFolders | ForEach-Object { Join-Path $_ "Scripts\uv.exe" })
+$FoundUv = $UvCandidates | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -First 1
+
 if (Get-Command uv -ErrorAction SilentlyContinue) {
     $UvExe = "uv"
+} elseif ($FoundUv) {
+    $UvExe = $FoundUv
+    Write-Host " -> Dùng uv tại $FoundUv (chưa có trong PATH)." -ForegroundColor Gray
 } else {
     Write-Host " -> Chưa tìm thấy 'uv'. Đang tìm Python 3.11+ để tự động cài đặt..." -ForegroundColor DarkYellow
 
@@ -65,11 +82,12 @@ if (Get-Command uv -ErrorAction SilentlyContinue) {
     $PyPrefixArgs = @()
     $FoundOldVersion = $null
 
-    foreach ($Candidate in @(
+    $PyCandidates = @(
         @{ Exe = "python"; Args = @() },
         @{ Exe = "py"; Args = @("-3") }
-    )) {
-        if (Get-Command $Candidate.Exe -ErrorAction SilentlyContinue) {
+    ) + @($PyFolders | ForEach-Object { @{ Exe = (Join-Path $_ "python.exe"); Args = @() } })
+    foreach ($Candidate in $PyCandidates) {
+        if ((Get-Command $Candidate.Exe -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $Candidate.Exe -PathType Leaf)) {
             try {
                 $CheckArgs = $Candidate.Args + @("-c", "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}'); sys.exit(0 if sys.version_info >= (3, 11) else 2)")
                 $VerOut = & $Candidate.Exe @CheckArgs 2>$null

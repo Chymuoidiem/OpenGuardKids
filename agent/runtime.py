@@ -20,7 +20,7 @@ from server.app.schemas import DeviceTokens, EnrollmentResult, PolicyKey
 
 from .browser_study import browser_peer
 from .filter_policy import Decision, approved_study_rule, decide_app, event_domain, study_access_open, study_slot_open
-from .notices import LOCK_NOTICE, UNLOCK_NOTICE
+from .notices import CANCEL_UNLOCK_NOTICE, DISCONNECTED_NOTICE, LOCK_NOTICE, RECONNECTED_NOTICE, UNLOCK_NOTICE
 from .protocol import AGENT_APP_NAME, ChildRequestCreate, Control, EventReceipt, RequestHistory, Transparency
 from .transport import HTTPError
 
@@ -217,6 +217,7 @@ class Agent:
         self.block_guard = Lock()
         self.recent_blocks = {}
         self.offline_since = None
+        self.offline_notice_shown = False
 
     @property
     def credentials(self):
@@ -523,6 +524,10 @@ class Agent:
             self.bridge.set_action(None)
             self._record_command(command_id, "applied", active_lock=None)
             self.notice = UNLOCK_NOTICE
+        elif command.kind == "cancel_unlock":
+            # Ends "Mở giới hạn tạm thời" early: limits apply again at once. It never locks by itself.
+            self._record_command(command_id, "applied", override_until=None)
+            self.notice = CANCEL_UNLOCK_NOTICE
         elif command.kind == "lock_now":
             if not self.windows_lock_available:
                 self._record_command(command_id, "failed", active_lock=None)
@@ -987,7 +992,8 @@ class Agent:
                     result = self.counter.step(mono=time.monotonic(), stamp=stamp, policy=self.policy,
                         credentials=credentials, sample=sample, locked=locked,
                         pause_until=self.state.get("pause_until", 0), override_until=self.state.get("override_until") or 0,
-                        wall=time.time(), online=(self.transport is not None and self.offline_since is None))
+                        wall=time.time(), online=(self.transport is not None and self.offline_since is None),
+                        disconnected=self.offline_since is not None)
                 next_check = result.get("next_check", 0.1)
                 if not paused and self.policy is not None and stamp is not None and self.counter.ready:
                     if result.get("waiting_budget"):
@@ -1027,6 +1033,16 @@ class Agent:
                                    "override_until": self.state.get("override_until") or 0,
                                    "offline": not self.ws_ready.is_set()}
                 self.bridge.set_quota_view(self.quota_view)
+                offline_allowance = bool(result.get("offline_allowance"))
+                if offline_allowance and not self.offline_notice_shown:
+                    self.quota_notice_id = str(uuid4())
+                    self.quota_notice = DISCONNECTED_NOTICE
+                    self.offline_notice_shown = True
+                elif not offline_allowance and self.offline_since is None:
+                    if self.offline_notice_shown and self.quota_notice == DISCONNECTED_NOTICE:
+                        self.quota_notice_id = str(uuid4())
+                        self.quota_notice = RECONNECTED_NOTICE
+                    self.offline_notice_shown = False
                 for kind, amount in result["notices"]:
                     self.quota_notice_id = str(uuid4())
                     if kind == "eye":

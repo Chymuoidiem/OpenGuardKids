@@ -21,6 +21,11 @@ LOCK_NOTICE = ("Phiên Windows sẽ khóa. Phụ huynh đã chọn Khóa ngay. "
                "Em có thể đăng nhập bằng mật khẩu hoặc mã PIN Windows và gửi yêu cầu thêm giờ.")
 UNLOCK_NOTICE = ("Phụ huynh đã gỡ lệnh Khóa ngay của OpenGuard Kids. "
                  "Em vẫn đăng nhập Windows như bình thường.")
+CANCEL_UNLOCK_NOTICE = ("Phụ huynh đã kết thúc thời gian mở giới hạn tạm thời. "
+                        "Lịch và hạn mức dùng máy áp dụng lại như bình thường.")
+DISCONNECTED_NOTICE = ("Máy đang mất kết nối với máy của bố mẹ. Máy không bị khóa vì mất kết nối: "
+                       "thời gian vẫn được tính trên máy này và sẽ cập nhật khi kết nối lại.")
+RECONNECTED_NOTICE = "Đã kết nối lại với máy của bố mẹ. Thời gian dùng máy đã được đồng bộ."
 
 
 def friendly_notice(message):

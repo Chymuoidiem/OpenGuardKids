@@ -620,21 +620,29 @@
                   <input id="parent-otp" type="text" class="text-input mono-num input-otp" placeholder="OTP">
                   <button id="btn-parent-login" type="button" class="action-btn btn-secondary">Đăng nhập</button>
                 </div>
+                <div class="inline-btn-group parent-account-actions">
+                  <button id="btn-parent-register" type="button" class="mini-btn">Tạo tài khoản phụ huynh</button>
+                  <button id="btn-parent-logout" type="button" class="mini-btn" hidden>Đăng xuất</button>
+                  <span class="setting-hint">Bỏ trống mật khẩu của demo.parent để dùng mật khẩu ở dòng mật khẩu phía trên.</span>
+                </div>
 
                 <div class="setting-row">
                   <div class="setting-label-col">
                     <div class="setting-label">Hồ sơ Trẻ em</div>
                     <div id="parent-auth-status" class="setting-hint">Đăng nhập để tải danh sách hồ sơ từ Server.</div>
                   </div>
-                  <div id="ctrl-child-select" class="setting-ctrl-col"></div>
+                  <div class="setting-ctrl-col inline-btn-group">
+                    <div id="ctrl-child-select"></div>
+                    <button id="btn-add-child" type="button" class="mini-btn" disabled>＋ Thêm hồ sơ trẻ</button>
+                  </div>
                 </div>
 
                 <div class="setting-row">
                   <div class="setting-label-col">
                     <div class="setting-label">Thời hạn mã ghép đôi</div>
-                    <div class="setting-hint">Hiệu lực từ 5 đến 120 phút (mã dùng một lần).</div>
+                    <div class="setting-hint">Máy chủ cấp mã dùng một lần, hết hạn sau 10 phút. Nếu mã hết hạn, tạo mã mới.</div>
                   </div>
-                  <div id="ctrl-expires-stepper" class="setting-ctrl-col"></div>
+                  <div id="ctrl-expires-stepper" class="setting-ctrl-col" hidden></div>
                 </div>
 
                 <div id="ctrl-consent-toggle" class="toggle-slot"></div>
@@ -839,6 +847,37 @@
           <span class="field-lbl">Mã OTP (nếu bật bảo mật 2 lớp)</span>
           <input id="unlock-otp" type="text" class="text-input mono-num" placeholder="Không bắt buộc">
         </label>
+      </div>
+
+      <div id="modal-account-fields" class="modal-fields" hidden>
+        <label class="field-group">
+          <span class="field-lbl">Tên đăng nhập (3–120 ký tự: chữ, số, . _ @ + -)</span>
+          <input id="account-user" type="text" class="text-input" autocomplete="username" placeholder="ví dụ: me.an">
+        </label>
+        <label class="field-group">
+          <span class="field-lbl">Mật khẩu (10–128 ký tự)</span>
+          <input id="account-pass" type="password" class="text-input" autocomplete="new-password">
+        </label>
+        <label class="field-group">
+          <span class="field-lbl">Nhập lại mật khẩu</span>
+          <input id="account-pass2" type="password" class="text-input" autocomplete="new-password">
+        </label>
+      </div>
+
+      <div id="modal-child-fields" class="modal-fields" hidden>
+        <label class="field-group">
+          <span class="field-lbl">Biệt danh của trẻ (không cần tên thật)</span>
+          <input id="child-nickname" type="text" class="text-input" maxlength="64" placeholder="ví dụ: Sao Mai">
+        </label>
+        <label class="field-group">
+          <span class="field-lbl">Mức kiểm soát ban đầu</span>
+          <select id="child-preset" class="text-input">
+            <option value="strict">Chặt chẽ · 60 phút ngày thường, 90 phút cuối tuần, chặn trò chơi</option>
+            <option value="balanced" selected>Cân bằng · 120 phút mỗi ngày, trò chơi cuối tuần</option>
+            <option value="relaxed">Thoải mái · không giới hạn thời lượng</option>
+          </select>
+        </label>
+        <p class="setting-hint">Độ tuổi 6–11, múi giờ Asia/Ho_Chi_Minh. Có thể đổi chi tiết trên bảng điều khiển web.</p>
       </div>
 
       <div id="modal-domain-fields" class="modal-fields" hidden>
