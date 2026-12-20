@@ -86,6 +86,7 @@ goto :COLLECT_CHILD_ARGS
 echo ========================================================
 echo     OPENGUARD KIDS - CAI DAT TREN MAY CUA TRE
 echo ========================================================
+call :SHOW_TOOLS
 if not exist "install_child_agent.py" goto :NO_CHILD_SCRIPT
 goto :FIND_STDLIB_PYTHON
 
@@ -102,6 +103,7 @@ goto :COLLECT_LAN_ARGS
 echo ========================================================
 echo     OPENGUARD KIDS - KHOI CHAY SERVER QUA LAN / VM
 echo ========================================================
+call :SHOW_TOOLS
 if not exist "run_lan_server.py" goto :NO_LAN_SCRIPT
 
 :PROJECT_PYTHON
@@ -188,7 +190,10 @@ echo ========================================================
 echo        DANG KHOI DONG HE THONG OPENGUARD KIDS
 echo ========================================================
 if not exist "%~dp0run_app.ps1" goto :NO_PS1
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0run_app.ps1"%PS_ARGS%
+set "PS_EXE=powershell"
+where powershell >nul 2>nul
+if errorlevel 1 if exist "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0run_app.ps1"%PS_ARGS%
 goto :CHECK_ERR
 
 rem ---------------------------------------------------------------------------
@@ -216,7 +221,9 @@ exit /b 0
 
 :TRY_PY
 rem The Microsoft Store alias (WindowsApps\python.exe) fails this probe and is skipped.
+rem Only .exe: running a python.bat/.cmd shim (pyenv-win...) without CALL would end this script.
 if defined PY_EXE exit /b 0
+if /i not "%~x1"==".exe" exit /b 0
 if not exist "%~1" exit /b 0
 "%~1" -I -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) and sys.maxsize > 2**32 else 1)" >nul 2>nul
 if errorlevel 1 exit /b 0
@@ -226,7 +233,7 @@ exit /b 0
 
 :DISCOVER_UV
 set "UV_EXE="
-for /f "delims=" %%U in ('where uv 2^>nul') do if not defined UV_EXE set "UV_EXE=%%U"
+for /f "delims=" %%U in ('where uv 2^>nul') do if not defined UV_EXE if /i "%%~xU"==".exe" set "UV_EXE=%%U"
 if not defined UV_EXE if exist "%USERPROFILE%\.local\bin\uv.exe" set "UV_EXE=%USERPROFILE%\.local\bin\uv.exe"
 if not defined UV_EXE if defined PY_DIR if exist "%PY_DIR%Scripts\uv.exe" set "UV_EXE=%PY_DIR%Scripts\uv.exe"
 if not defined UV_EXE for /f "delims=" %%D in ('dir /b /ad /o-n "%APPDATA%\Python\Python3*" 2^>nul') do if not defined UV_EXE if exist "%APPDATA%\Python\%%D\Scripts\uv.exe" set "UV_EXE=%APPDATA%\Python\%%D\Scripts\uv.exe"
@@ -265,6 +272,7 @@ exit /b %ERRORLEVEL%
 if defined PY_EXE echo [Python] %PY_EXE%
 if not defined PY_EXE echo [Python] Chua tim thay Python 3.11+ 64-bit.
 if defined UV_EXE echo [uv] %UV_EXE%
+if not defined UV_EXE echo [uv] Chua tim thay uv.exe (se dung "python -m uv" hoac tu cai bang pip khi can).
 exit /b 0
 
 :NO_PS1

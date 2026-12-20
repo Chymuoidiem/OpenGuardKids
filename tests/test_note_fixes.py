@@ -378,8 +378,14 @@ def test_launcher_scripts_find_python_and_uv_outside_path():
     for marker in (r"%LOCALAPPDATA%\Programs\Python", '"%SystemDrive%"', r"%APPDATA%\Python",
                    "-m uv sync --locked --no-install-project", "pip install --user", ":DISCOVER_PYTHON"):
         assert marker in text
+    # A python.bat/.cmd shim (pyenv-win) run without CALL would end the launcher script: only .exe
+    # is probed, uv.exe likewise, and PowerShell has a full-path fallback.
+    assert 'if /i not "%~x1"==".exe" exit /b 0' in text
+    assert 'if /i "%%~xU"==".exe" set "UV_EXE=%%U"' in text
+    assert r"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" in text
     import install_child_agent as installer
     assert r"%LOCALAPPDATA%\Programs\Python" in installer.CHILD_LAUNCHER_BAT
+    assert "\ncall python -c " in installer.CHILD_LAUNCHER_BAT and "\ncall py -3 -c " in installer.CHILD_LAUNCHER_BAT
     import start_openguardkids as launcher
     assert any("Roaming" in str(path) or "APPDATA" in str(path) or path.name == "uv.exe"
                for path in launcher.uv_exe_candidates())

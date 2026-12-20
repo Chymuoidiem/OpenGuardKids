@@ -119,17 +119,18 @@ goto :CHECK_ERR
 :CHECK_PYTHON
 where python >nul 2>nul
 if errorlevel 1 goto :CHECK_PY_LAUNCHER
-python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
+rem CALL: "python" may be a .bat/.cmd shim (pyenv-win); without CALL it would end this script.
+call python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
 if errorlevel 1 goto :CHECK_PY_LAUNCHER
-python "{script_name}"{arg_suffix} %*
+call python "{script_name}"{arg_suffix} %*
 goto :CHECK_ERR
 
 :CHECK_PY_LAUNCHER
 where py >nul 2>nul
 if errorlevel 1 goto :CHECK_USER_PY
-py -3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
+call py -3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
 if errorlevel 1 goto :CHECK_USER_PY
-py -3 "{script_name}"{arg_suffix} %*
+call py -3 "{script_name}"{arg_suffix} %*
 goto :CHECK_ERR
 
 :CHECK_USER_PY
