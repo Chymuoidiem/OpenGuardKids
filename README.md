@@ -38,13 +38,14 @@ Lần đầu bật Server, launcher tạo sẵn tài khoản **`demo.parent`** c
 
 Chế độ LAN không dùng mật khẩu cố định vì máy chủ mở ra mạng. Hãy đổi sang tài khoản riêng của bạn (bên dưới) trước khi dùng thật.
 
-### Tạo tài khoản và hồ sơ trong launcher
+### Tạo tài khoản phụ huynh và hồ sơ trẻ
 
 1. Trên **Máy Mẹ**, mở `run_app.bat`, chọn chế độ và bấm **Bật Máy Mẹ LAN** (hoặc **Khởi chạy & Mở Web**) một lần để tạo cơ sở dữ liệu.
-2. Vào tab **Ghép đôi & Thiết bị**, bấm **Tạo tài khoản phụ huynh**. Nhập tên đăng nhập từ 3 đến 120 ký tự (ví dụ `me.an`), mật khẩu từ 10 đến 128 ký tự rồi nhập lại. Launcher tạo tài khoản và tự đăng nhập.
-3. Muốn dùng `demo.parent`: nhập `demo.parent` và để trống mật khẩu rồi bấm **Đăng nhập** — launcher dùng mật khẩu ở dòng mật khẩu. Khi launcher đã biết mật khẩu (vừa tạo hoặc vừa đặt lại), nó tự đăng nhập sau khi Server bật.
-4. Bấm **＋ Thêm hồ sơ trẻ**. Trong hộp thoại **Thông tin trẻ em**, nhập biệt danh (không cần tên thật), chọn mức kiểm soát **Chặt chẽ**, **Cân bằng** hoặc **Thoải mái** rồi bấm **Xác nhận**. Hồ sơ mới được chọn sẵn để tạo mã ghép đôi.
-5. Bạn cũng có thể đăng nhập trên trang web quản lý và tạo hồ sơ tại **Hồ sơ & Quy tắc → Thêm hồ sơ trẻ**.
+2. Trong launcher, vào tab **Tài khoản phụ huynh**, bấm **Tạo tài khoản phụ huynh**. Nhập tên đăng nhập từ 3 đến 120 ký tự (ví dụ `me.an`), mật khẩu từ 10 đến 128 ký tự rồi nhập lại. Launcher không đăng nhập; tài khoản này dùng để đăng nhập trang web quản lý.
+3. Bấm **Mở trang web quản lý**, đăng nhập bằng tài khoản vừa tạo (hoặc `demo.parent`).
+4. Trên web, vào **Hồ sơ & Quy tắc → Thêm hồ sơ trẻ**. Nhập biệt danh (không cần tên thật), chọn mức kiểm soát **Chặt chẽ**, **Cân bằng** hoặc **Thoải mái** rồi bấm **Tạo hồ sơ**.
+
+Tài khoản lưu trong cơ sở dữ liệu của từng Server (`data/lan.sqlite3` cho LAN / VM, `data/demo.sqlite3` cho localhost) nên vẫn còn sau khi tắt launcher hoặc khởi động lại máy. Mục **Tài khoản trên máy này** trong tab **Tài khoản phụ huynh** liệt kê tài khoản của cả hai Server: số hồ sơ trẻ, số thiết bị, lần đăng nhập gần nhất. Bấm **Xóa** rồi gõ lại tên tài khoản để xóa. Chỉ xóa được tài khoản không còn hồ sơ trẻ; muốn xóa tài khoản đang có hồ sơ, hãy đăng nhập web bằng tài khoản đó và xóa từng hồ sơ ở **Quyền riêng tư → Xóa dữ liệu hồ sơ này** trước. `demo.parent` không xóa được vì được tạo lại mỗi lần bật Server.
 
 ## 4. Cài Máy Con và ghép đôi
 

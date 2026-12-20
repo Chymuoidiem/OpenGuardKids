@@ -627,51 +627,38 @@
 
             <!-- Pairing & Devices Panel -->
             <div class="tab-panel" data-panel-id="pairing" role="tabpanel">
-              <!-- Parent Admin Pairing Flow -->
+              <!-- Parent account (pairing and child profiles are done on the web dashboard) -->
               <div class="panel-grid" data-cap="needs_pairing_admin">
-                <div class="inline-auth-bar">
-                  <input id="parent-user" type="text" class="text-input" placeholder="Tài khoản phụ huynh" value="demo.parent">
-                  <input id="parent-pass" type="password" class="text-input" placeholder="Mật khẩu">
-                  <input id="parent-otp" type="text" class="text-input mono-num input-otp" placeholder="OTP">
-                  <button id="btn-parent-login" type="button" class="action-btn btn-secondary">Đăng nhập</button>
+                <div class="setting-row">
+                  <div class="setting-label-col">
+                    <div class="setting-label">Tài khoản phụ huynh</div>
+                    <div id="account-hint" class="setting-hint">Tạo tài khoản đăng nhập trang web quản lý trên máy này. Hãy bật Server ít nhất một lần trước.</div>
+                  </div>
+                  <div class="setting-ctrl-col">
+                    <button id="btn-parent-register" type="button" class="action-btn btn-secondary">Tạo tài khoản phụ huynh</button>
+                  </div>
                 </div>
-                <div class="inline-btn-group parent-account-actions">
-                  <button id="btn-parent-register" type="button" class="mini-btn">Tạo tài khoản phụ huynh</button>
-                  <button id="btn-parent-logout" type="button" class="mini-btn" hidden>Đăng xuất</button>
-                  <span class="setting-hint">Bỏ trống mật khẩu của demo.parent để dùng mật khẩu ở dòng mật khẩu phía trên.</span>
+
+                <div class="setting-row setting-row-block">
+                  <div class="setting-label-col account-list-head">
+                    <div>
+                      <div class="setting-label">Tài khoản trên máy này</div>
+                      <div id="account-list-status" class="setting-hint">Tài khoản phụ huynh của từng Server. Chỉ xóa được tài khoản không còn hồ sơ trẻ.</div>
+                    </div>
+                    <button id="btn-refresh-accounts" type="button" class="mini-btn">Làm mới</button>
+                  </div>
+                  <div id="account-list" class="account-list"></div>
                 </div>
 
                 <div class="setting-row">
                   <div class="setting-label-col">
-                    <div class="setting-label">Hồ sơ Trẻ em</div>
-                    <div id="parent-auth-status" class="setting-hint">Đăng nhập để tải danh sách hồ sơ từ Server.</div>
+                    <div class="setting-label">Hồ sơ trẻ &amp; ghép đôi Máy Con</div>
+                    <div class="setting-hint">Đăng nhập trang web quản lý để thêm hồ sơ trẻ (Hồ sơ &amp; Quy tắc → Thêm hồ sơ trẻ), tạo mã ghép đôi 8 ký tự và xem thiết bị (Thiết bị → Ghép đôi thiết bị).</div>
                   </div>
-                  <div class="setting-ctrl-col inline-btn-group">
-                    <div id="ctrl-child-select"></div>
-                    <button id="btn-add-child" type="button" class="mini-btn" disabled>＋ Thêm hồ sơ trẻ</button>
+                  <div class="setting-ctrl-col">
+                    <button id="btn-open-parent-web" type="button" class="mini-btn">Mở trang web quản lý</button>
                   </div>
                 </div>
-
-                <div class="setting-row">
-                  <div class="setting-label-col">
-                    <div class="setting-label">Thời hạn mã ghép đôi</div>
-                    <div class="setting-hint">Máy chủ cấp mã dùng một lần, hết hạn sau 10 phút. Nếu mã hết hạn, tạo mã mới.</div>
-                  </div>
-                  <div id="ctrl-expires-stepper" class="setting-ctrl-col" hidden></div>
-                </div>
-
-                <div id="ctrl-consent-toggle" class="toggle-slot"></div>
-
-                <div class="pairing-result-bar">
-                  <button id="btn-gen-code" type="button" class="action-btn btn-secondary">Tạo mã ghép đôi 8 ký tự</button>
-                  <div class="code-display-box">
-                    <span id="pairing-code-value" class="pairing-code mono-num">--------</span>
-                    <button id="btn-copy-code" type="button" class="mini-btn" disabled>Sao chép</button>
-                  </div>
-                  <button id="btn-list-devices" type="button" class="mini-btn">Làm mới thiết bị</button>
-                </div>
-
-                <div id="devices-compact-list" class="compact-list"></div>
               </div>
 
               <!-- Child Setup Pairing Flow (pre-lock) -->
@@ -865,6 +852,11 @@
       </div>
 
       <div id="modal-account-fields" class="modal-fields" hidden>
+        <fieldset class="field-group account-target">
+          <legend class="field-lbl">Tạo trên Server nào? (mỗi Server có tài khoản riêng)</legend>
+          <label class="account-target-opt"><input type="radio" name="account-target" value="lan" id="account-target-lan"> Server LAN / VM <span class="setting-hint">· đăng nhập web qua IP LAN / Tailscale</span></label>
+          <label class="account-target-opt"><input type="radio" name="account-target" value="localhost" id="account-target-local"> Server cục bộ (localhost) <span class="setting-hint">· chỉ trên máy này</span></label>
+        </fieldset>
         <label class="field-group">
           <span class="field-lbl">Tên đăng nhập (3–120 ký tự: chữ, số, . _ @ + -)</span>
           <input id="account-user" type="text" class="text-input" autocomplete="username" placeholder="ví dụ: me.an">
@@ -879,20 +871,11 @@
         </label>
       </div>
 
-      <div id="modal-child-fields" class="modal-fields" hidden>
+      <div id="modal-delete-fields" class="modal-fields" hidden>
         <label class="field-group">
-          <span class="field-lbl">Biệt danh của trẻ (không cần tên thật)</span>
-          <input id="child-nickname" type="text" class="text-input" maxlength="64" placeholder="ví dụ: Sao Mai">
+          <span id="delete-account-label" class="field-lbl">Gõ lại tên tài khoản để xác nhận</span>
+          <input id="delete-account-confirm" type="text" class="text-input mono-num" autocomplete="off" spellcheck="false">
         </label>
-        <label class="field-group">
-          <span class="field-lbl">Mức kiểm soát ban đầu</span>
-          <select id="child-preset" class="text-input">
-            <option value="strict">Chặt chẽ · 60 phút ngày thường, 90 phút cuối tuần, chặn trò chơi</option>
-            <option value="balanced" selected>Cân bằng · 120 phút mỗi ngày, trò chơi cuối tuần</option>
-            <option value="relaxed">Thoải mái · không giới hạn thời lượng</option>
-          </select>
-        </label>
-        <p class="setting-hint">Độ tuổi 6–11, múi giờ Asia/Ho_Chi_Minh. Có thể đổi chi tiết trên bảng điều khiển web.</p>
       </div>
 
       <div id="modal-domain-fields" class="modal-fields" hidden>

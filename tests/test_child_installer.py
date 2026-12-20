@@ -800,6 +800,9 @@ def test_lan_server_prep_multi_san_reuse_and_bundle_tls(app, tmp_path):
         assert not item["ip"].startswith(("127.", "169.254."))
     assert lan._is_virtual_or_vpn("Radmin VPN", "26.96.172.216") is True
     assert lan._is_virtual_or_vpn("Wi-Fi", "192.168.1.15") is False
+    # NordVPN's NordLynx adapter uses a private 10.5.0.x address; it must not be picked as the LAN IP.
+    assert lan._is_virtual_or_vpn("NordLynx", "10.5.0.2") is True
+    assert lan._is_virtual_or_vpn("ProtonVPN", "10.2.0.2") is True
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows launcher and PowerShell syntax check")

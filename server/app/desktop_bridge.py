@@ -106,7 +106,7 @@ def build_capabilities(
     else:
         tabs = [
             {"id": "connect", "label": "Kết nối & Mạng"},
-            {"id": "pairing", "label": "Ghép đôi & Thiết bị"},
+            {"id": "pairing", "label": "Tài khoản phụ huynh"},
             {"id": "tools", "label": "Đóng gói & Kiểm thử"},
         ]
         if server_running:
@@ -213,45 +213,6 @@ def normalize_child_snapshot(raw: dict[str, Any] | None) -> dict[str, Any]:
     return src
 
 
-CHILD_PRESETS = {"strict": "Chặt chẽ", "balanced": "Cân bằng", "relaxed": "Thoải mái"}
-DEMO_LOGIN = "demo.parent"
-
-
-def normalize_parent_children(rows: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    result: list[dict[str, Any]] = []
-    for item in rows or []:
-        if not isinstance(item, dict):
-            continue
-        row = dict(item)
-        cid = str(row.get("id") or "")
-        row["name"] = str(row.get("name") or row.get("nickname") or cid)
-        result.append(row)
-    return result
-
-
-def normalize_parent_devices(rows: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    result: list[dict[str, Any]] = []
-    for item in rows or []:
-        if not isinstance(item, dict):
-            continue
-        row = dict(item)
-        did = str(row.get("id") or "")
-        row["device_name"] = str(
-            row.get("device_name")
-            or row.get("name")
-            or row.get("label")
-            or (f"Thiết bị {did[:8]}" if did else "Thiết bị")
-        )
-        ver = row.get("current_policy_version")
-        if ver is None:
-            ver = row.get("applied_version")
-        if ver is None:
-            ver = row.get("policy_version") or 0
-        row["current_policy_version"] = int(ver)
-        result.append(row)
-    return result
-
-
 def copy_text_win32(text: str) -> bool:
     """64-bit-safe pure-ctypes Win32 clipboard copy using CF_UNICODETEXT."""
     if sys.platform != "win32":
@@ -335,7 +296,6 @@ class OpenGuardBridgeAPI(BaseBridgeAPI):
         self._launcher = launcher_module
         self._demo_child = bool(demo_child)
         self._child_runner = self._launcher.ChildRunnerProcess(root=self._root)
-        self._parent_client: Any = None
         self._pytest_proc: subprocess.Popen | None = None
         self._server_info: dict[str, Any] = {}
         self._pending_unlock_close = False
@@ -375,13 +335,6 @@ class OpenGuardBridgeAPI(BaseBridgeAPI):
             self._state["child_snapshot"] = normalize_child_snapshot(
                 {"running": False, "enrolled": bool(self._state["child_profile"].get("enrolled"))}
             )
-            self._state["parent_auth"] = {
-                "authenticated": False,
-                "username": "",
-                "pairing_code": "",
-                "children": [],
-                "devices": [],
-            }
             self._state["system_status"] = self._safe_system_status()
             self._state["lan_candidates"] = []
             self._state["pytest_running"] = False
@@ -520,7 +473,6 @@ class OpenGuardBridgeAPI(BaseBridgeAPI):
             sys_status = dict(self._state.get("system_status") or {})
             lans = list(self._state.get("lan_candidates") or [])
             cs = normalize_child_snapshot(self._state.get("child_snapshot"))
-            pa = dict(self._state.get("parent_auth") or {})
             logs = list(self._state.get("logs") or [])
             mode = str(cfg.get("mode") or "localhost")
             browser_origin = str(self._server_info.get("browser_origin") or origin)
@@ -566,7 +518,6 @@ class OpenGuardBridgeAPI(BaseBridgeAPI):
             "child_web_url": child_url,
             "child_snapshot": cs,
             "child_profile": prof,
-            "parent_auth": pa,
             "demo_password": pw_view,
             "hyperv": hv_view,
             "logs": logs,
@@ -800,30 +751,11 @@ class OpenGuardBridgeAPI(BaseBridgeAPI):
                     daemon=True,
                 ).start()
             self.enqueue_patch({"snapshot": self._snapshot()})
-            if proc is not None:
-                self._auto_parent_login()
         except Exception as exc:
             with self._lock:
                 self._state["server_starting"] = False
                 self._state["server_running"] = False
             self._emit_error(str(exc))
-
-    def _auto_parent_login(self) -> None:
-        """Sign demo.parent in to the launcher once the server is up, when its password is known
-        (just created or reset here). Never guesses a password, so no failed logins are recorded."""
-        with self._lock:
-            password = self._current_parent_password_locked()
-            already = bool((self._state.get("parent_auth") or {}).get("authenticated"))
-        if not password or already:
-            return
-
-        def _worker() -> None:
-            try:
-                self.enqueue_patch({"snapshot": self.parent_login(DEMO_LOGIN, password)})
-            except Exception as exc:  # noqa: BLE001
-                self.enqueue_log(f"[Phụ huynh] Chưa tự đăng nhập được {DEMO_LOGIN}: {exc}")
-
-        threading.Thread(target=_worker, name="ogk-parent-autologin", daemon=True).start()
 
     def start_mode(self, mode: str = "", seq: int = 0) -> dict[str, Any]:
         with self._lock:
@@ -971,129 +903,48 @@ class OpenGuardBridgeAPI(BaseBridgeAPI):
             raise ValueError(f"Thao tác trẻ em không hợp lệ: {op}")
         return self._snapshot(seq=0)
 
-    # --- 6. Parent auth, pairing code & devices ---
-    def _ensure_parent_client(self) -> Any:
-        if self._parent_client is None:
-            raise RuntimeError("Vui lòng đăng nhập tài khoản phụ huynh trước.")
-        return self._parent_client
-
-    def parent_login(self, username: str, password: str, otp: str = "") -> dict[str, Any]:
-        origin, pins, ca_path = self._resolve_trust()
-        if not pins:
-            raise ValueError("Chưa có SPKI pin Máy Mẹ. Hãy bật Server (Khởi chạy) trước khi đăng nhập.")
-        username = str(username or "").strip() or DEMO_LOGIN
-        password = str(password or "")
-        if not password and username.lower() == DEMO_LOGIN:
-            with self._lock:
-                password = self._current_parent_password_locked()
-            if not password:
-                raise ValueError("Hãy nhập mật khẩu. Mật khẩu demo.parent hiện ở dòng mật khẩu (bấm Hiện hoặc Đặt lại).")
-        if not password:
-            raise ValueError("Hãy nhập mật khẩu phụ huynh.")
-        client = self._launcher.PinnedParentClient(origin, pins, ca_path)
-        login_res = client.login(username, password, str(otp or ""))
-        if login_res.get("role") != "parent":
-            raise PermissionError("Cần tài khoản có vai trò phụ huynh.")
-        children = normalize_parent_children(client.list_children())
-        devices = normalize_parent_devices(client.list_devices())
-        self._parent_client = client
-        with self._lock:
-            self._state["parent_auth"] = {
-                "authenticated": True,
-                "username": str(username or "").strip(),
-                "pairing_code": "",
-                "children": children,
-                "devices": devices,
-            }
-        self.enqueue_log(f"[Phụ huynh] Đã đăng nhập ({len(children)} hồ sơ, {len(devices)} thiết bị).")
-        return self._snapshot(seq=0)
-
-    def parent_logout(self) -> dict[str, Any]:
-        client, self._parent_client = self._parent_client, None
-        if client is not None:
-            try:
-                client.logout()
-            except Exception:  # noqa: BLE001 - the local session is dropped either way
-                pass
-        with self._lock:
-            self._state["parent_auth"] = {"authenticated": False, "username": "", "pairing_code": "",
-                                          "children": [], "devices": []}
-        self.enqueue_log("[Phụ huynh] Đã đăng xuất khỏi Trung tâm điều khiển.")
-        return self._snapshot(seq=0)
-
-    def create_parent_account(self, username: str, password: str, confirm: str) -> dict[str, Any]:
-        """Create a parent login on this machine's server database, then sign in when it runs."""
+    # --- 6. Parent account (child profiles and pairing codes are made on the web dashboard) ---
+    def create_parent_account(self, username: str, password: str, confirm: str, target: str = "") -> dict[str, Any]:
+        """Create a parent login in the chosen server's database (LAN/VM or localhost: each has its
+        own accounts). The parent then signs in on that server's web dashboard."""
         username, password = str(username or "").strip(), str(password or "")
         if password != str(confirm or ""):
             raise ValueError("Hai mật khẩu chưa khớp. Hãy nhập lại.")
-        with self._lock:
-            mode = self._password_mode_locked()
-        if mode not in ("localhost", "lan-parent"):
-            raise ValueError("Hãy chọn chế độ Máy Mẹ (localhost hoặc LAN) để tạo tài khoản phụ huynh.")
-        login = self._launcher.create_parent_account(self._root, lan=mode != "localhost",
-                                                     login=username, password=password)
-        self.enqueue_log(f"[Phụ huynh] Đã tạo tài khoản {login}.")
-        with self._lock:
-            running = bool(self._state.get("server_running") or self._state.get("server_proc"))
-        if running:
-            try:
-                return self.parent_login(login, password)
-            except Exception as exc:  # noqa: BLE001 - account exists; the parent can sign in again
-                self.enqueue_log(f"[Phụ huynh] Đã tạo tài khoản nhưng chưa đăng nhập được: {exc}")
+        if target in ("lan", "localhost"):
+            lan = target == "lan"
+        else:
+            with self._lock:
+                mode = self._password_mode_locked()
+            if mode not in ("localhost", "lan-parent"):
+                raise ValueError("Hãy chọn Server LAN / VM hoặc localhost để tạo tài khoản phụ huynh.")
+            lan = mode != "localhost"
+        where = "Server LAN / VM" if lan else "Server cục bộ (localhost)"
+        try:
+            login = self._launcher.create_parent_account(self._root, lan=lan, login=username, password=password)
+        except ValueError as exc:
+            raise ValueError(f"{where}: {exc}") from None
+        self.enqueue_log(f"[Phụ huynh] Đã tạo tài khoản {login} trên {where}. "
+                         "Đăng nhập bằng tài khoản này trên trang web quản lý của Server đó.")
         return self._snapshot(seq=0)
 
-    def create_child_profile(self, nickname: str, preset: str = "balanced") -> dict[str, Any]:
-        """The "Thông tin trẻ em" dialog: create a child profile with the parent's chosen preset."""
-        nickname = " ".join(str(nickname or "").split())
-        if not 1 <= len(nickname) <= 64:
-            raise ValueError("Hãy nhập biệt danh của trẻ (1–64 ký tự).")
-        if preset not in CHILD_PRESETS:
-            raise ValueError("Hãy chọn mức kiểm soát: Chặt chẽ, Cân bằng hoặc Thoải mái.")
-        client = self._ensure_parent_client()
-        created = client.create_child(nickname, preset)
-        children = normalize_parent_children(client.list_children())
-        with self._lock:
-            pa = dict(self._state.get("parent_auth") or {})
-            pa["children"] = children
-            pa["selected_child_id"] = str(created.get("id") or "")
-            self._state["parent_auth"] = pa
-        self.enqueue_log(f"[Phụ huynh] Đã tạo hồ sơ trẻ \"{nickname}\" ({CHILD_PRESETS[preset]}).")
-        return self._snapshot(seq=0)
+    def list_parent_accounts(self) -> dict[str, Any]:
+        """Parent accounts stored on this machine, per server (LAN/VM and localhost)."""
+        return {"ok": True, "servers": self._launcher.list_parent_accounts(self._root)}
 
-    def generate_pairing_code(
-        self,
-        child_id: str,
-        expires_minutes: int = 15,
-        consent_ack: bool = False,
-    ) -> dict[str, Any]:
-        if not consent_ack:
-            raise ValueError("Cần xác nhận thông báo minh bạch privacy-v1 trước khi tạo mã.")
-        cid = str(child_id or "").strip()
-        if not cid:
-            raise ValueError("Vui lòng chọn hồ sơ trẻ em.")
-        client = self._ensure_parent_client()
-        code_info = client.create_pairing_code(cid, consent_version="privacy-v1")
-        code = str(code_info.get("code") or "").strip()
-        devices = normalize_parent_devices(client.list_devices(cid))
-        with self._lock:
-            pa = dict(self._state.get("parent_auth") or {})
-            pa["pairing_code"] = code
-            pa["devices"] = devices
-            self._state["parent_auth"] = pa
-        # The server fixes the lifetime (10 minutes); report the expiry it actually returned.
-        expires = str(code_info.get("expires_at") or "")
-        self.enqueue_log("[Ghép đôi] Đã tạo mã 8 ký tự dùng một lần, hết hạn sau 10 phút"
-                         + (f" ({expires})." if expires else "."))
-        return self._snapshot(seq=0)
-
-    def list_parent_devices(self) -> dict[str, Any]:
-        client = self._ensure_parent_client()
-        devices = normalize_parent_devices(client.list_devices())
-        with self._lock:
-            pa = dict(self._state.get("parent_auth") or {})
-            pa["devices"] = devices
-            self._state["parent_auth"] = pa
-        return self._snapshot(seq=0)
+    def delete_parent_account(self, target: str, login: str, confirm: str) -> dict[str, Any]:
+        """Delete one parent account after the parent typed its name again."""
+        login = str(login or "").strip().lower()
+        if target not in ("lan", "localhost"):
+            raise ValueError("Hãy chọn Server của tài khoản cần xóa.")
+        if not login or str(confirm or "").strip().lower() != login:
+            raise ValueError(f"Hãy gõ đúng tên tài khoản {login} để xác nhận xóa.")
+        where = "Server LAN / VM" if target == "lan" else "Server cục bộ (localhost)"
+        try:
+            deleted = self._launcher.delete_parent_account(self._root, lan=target == "lan", login=login)
+        except ValueError as exc:
+            raise ValueError(f"{where}: {exc}") from None
+        self.enqueue_log(f"[Phụ huynh] Đã xóa tài khoản {deleted} trên {where}. Các phiên đăng nhập web của tài khoản này đã kết thúc.")
+        return self.list_parent_accounts()
 
     # --- 7. Unlock verification & window close guard ---
     def verify_unlock(

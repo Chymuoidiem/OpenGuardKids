@@ -407,7 +407,6 @@ class BaseBridgeAPI:
                 "child_web_url": f"{origin.rstrip('/')}/" if origin else "",
                 "child_snapshot": {"running": False, "enrolled": False, "tasks": [], "history": []},
                 "child_profile": {},
-                "parent_auth": {"authenticated": False, "username": "", "children": [], "devices": []},
                 "demo_password": {"known": False, "shown": False, "busy": False, "display": "chưa biết · bấm Đặt lại"},
                 "hyperv": {"supported": False, "busy": False, "status": "", "vm_name": "", "checkpoints": []},
                 "logs": list(self._state.get("logs", [])),

@@ -697,3 +697,15 @@ Giới hạn còn lại: chưa thử trên VM/hai máy thật (Widgets thật, T
 
 Kiểm thử: `tests/test_music_controls.py` gồm 3 ca. Một ca chạy `ui/festive.js` thật bằng Node.js với `Audio` giả: mức đã lưu được áp dụng khi phát; thay đổi âm lượng từ bên ngoài bị đặt lại theo lựa chọn của phụ huynh; âm lượng 10 % được giữ nguyên; kéo thanh âm lượng lên thì tự bật tiếng. Một ca kiểm tra cấu hình launcher (giới hạn 0–100, giá trị sai thì về mặc định). Một ca kiểm tra liên kết giao diện. Chưa kiểm tra bằng mắt trong WebView2 và trình duyệt vì máy không có Playwright.
 
+## Launcher chỉ tạo tài khoản phụ huynh (20/12/2026)
+
+- Theo D100: gỡ ô tài khoản/mật khẩu/OTP, nút Đăng nhập, Đăng xuất, chọn hồ sơ, **＋ Thêm hồ sơ trẻ** và hộp thoại Thông tin trẻ em, tạo mã ghép đôi và danh sách thiết bị khỏi launcher. Tab đổi tên thành **Tài khoản phụ huynh**, gồm **Tạo tài khoản phụ huynh** và **Mở trang web quản lý** (báo lỗi nếu Server chưa chạy). `ui/index.html`, `ui/app.js`, `ui/styles.css`, `server/app/desktop_bridge.py`, `server/app/desktop_shell.py`, `start_openguardkids.py`, README.
+- Lý do: ô đăng nhập gây nhầm lẫn; khi launcher đã tự đăng nhập, bấm Đăng nhập không có phản hồi nhìn thấy.
+- Kiểm thử: `test_launcher_only_creates_parent_accounts` (thay ca bridge cũ), danh sách hàm bridge còn 28. Mọi `getElementById` trong `ui/app.js` đều có phần tử trong `ui/index.html`. 71 ca trong các nhóm launcher đạt. Chưa xem lại bằng mắt trong WebView2.
+- Sửa (20/12/2026): tài khoản tạo trong launcher có thể rơi vào Server không mong muốn. Launcher chọn Server theo trạng thái ngầm (Server đang chạy, nếu không thì chế độ đang chọn), nên một tài khoản định dùng cho LAN bị ghi vào `demo.sqlite3` của localhost. Hộp thoại nay có lựa chọn rõ **Server LAN / VM** hoặc **Server cục bộ (localhost)**. Nhật ký và dòng xác nhận ghi rõ Server. Có thêm kiểm thử. Đã kiểm tra bằng đăng nhập HTTPS thật vào Server LAN đang chạy.
+
+## Danh sách và xóa tài khoản phụ huynh trong launcher (20/12/2026)
+
+- D101. Mục **Tài khoản trên máy này** trong tab **Tài khoản phụ huynh** nhóm theo Server, có nút **Làm mới** và **Xóa**. Nút Xóa bị khóa kèm giải thích cho `demo.parent` và tài khoản còn hồ sơ trẻ. Hộp thoại xác nhận yêu cầu gõ lại tên tài khoản. Danh sách tự tải khi mở tab và sau khi tạo hoặc xóa. `server/seed/accounts.py` (mới), `start_openguardkids.py` (`list_parent_accounts`, `delete_parent_account`), `server/app/desktop_bridge.py`, `ui/index.html`, `ui/app.js`, `ui/styles.css`, README.
+- Kiểm thử: `tests/test_parent_accounts.py` gồm 6 ca. Danh sách không lộ bí mật. Xóa làm web đang mở bị đăng xuất (401) và ghi audit, sau đó tạo lại được cùng tên. Từ chối khi còn hồ sơ, với `demo.parent`, với tài khoản không tồn tại và khi việc xóa dữ liệu còn chờ thiết bị xác nhận. Cho phép sau khi xóa hồ sơ trên web. Bridge yêu cầu gõ đúng tên. Một ca chạy công cụ thật qua subprocess trên bản sao cơ sở dữ liệu. Danh sách hàm bridge còn 30.
+

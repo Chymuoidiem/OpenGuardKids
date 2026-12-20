@@ -310,65 +310,45 @@ def test_launcher_creates_parent_account_through_seed_module(app, config, client
         create_parent_account(config.database_url, config.master_key, "x", "short")
 
 
-def test_launcher_bridge_account_and_child_dialog(monkeypatch, tmp_path):
+def test_launcher_only_creates_parent_accounts(monkeypatch, tmp_path):
+    """20/12/2026: the launcher no longer signs parents in. It only creates the account; child
+    profiles, pairing codes and devices are managed on the web dashboard."""
     from server.app import desktop_bridge as bridge_module
-
-    class FakeClient:
-        def __init__(self):
-            self.children = []
-
-        def login(self, user, password, otp=""):
-            assert (user, password) == ("demo.parent", "Remembered-123")
-            return {"role": "parent"}
-
-        def list_children(self):
-            return list(self.children)
-
-        def list_devices(self, child_id=None):
-            return []
-
-        def create_child(self, nickname, preset):
-            row = {"id": str(uuid4()), "nickname": nickname, "preset": preset}
-            self.children.append(row)
-            return row
-
-        def logout(self):
-            pass
-
-    fake = FakeClient()
-    bridge = bridge_module.OpenGuardBridgeAPI.__new__(bridge_module.OpenGuardBridgeAPI)
     import threading
+
+    created = []
+    bridge = bridge_module.OpenGuardBridgeAPI.__new__(bridge_module.OpenGuardBridgeAPI)
     bridge._lock = threading.RLock()
-    bridge._state = {"parent_auth": {}, "config": {"mode": "localhost"}}
-    bridge._pw_value, bridge._pw_lan, bridge._pw_shown = "Remembered-123", False, False
-    bridge._parent_client = None
-    bridge._launcher = SimpleNamespace(PinnedParentClient=lambda *a: fake, parent_password_belongs_to=lambda lan, mode: lan == (mode != "localhost"))
+    bridge._state = {"config": {"mode": "localhost"}}
+    bridge._root = tmp_path
+    bridge._launcher = SimpleNamespace(
+        create_parent_account=lambda root, *, lan, login, password: created.append((lan, login)) or login.lower())
     logs = []
     bridge.enqueue_log = logs.append
-    monkeypatch.setattr(bridge, "_resolve_trust", lambda: ("https://localhost:8443", ["A" * 43 + "="], None), raising=False)
-    monkeypatch.setattr(bridge, "_snapshot", lambda seq=0: {"parent_auth": dict(bridge._state["parent_auth"])}, raising=False)
-
-    # Empty password + demo.parent uses the password the launcher already knows.
-    snap = bridge.parent_login("", "")
-    assert snap["parent_auth"]["authenticated"] is True
-    with pytest.raises(ValueError, match="biệt danh"):
-        bridge.create_child_profile("   ", "balanced")
-    with pytest.raises(ValueError, match="mức kiểm soát"):
-        bridge.create_child_profile("Sao Mai", "lenient")
-    snap = bridge.create_child_profile("  Sao   Mai ", "strict")
-    assert [c["name"] for c in snap["parent_auth"]["children"]] == ["Sao Mai"]
-    assert snap["parent_auth"]["selected_child_id"] == fake.children[0]["id"]
+    monkeypatch.setattr(bridge, "_snapshot", lambda seq=0: {"ok": True}, raising=False)
     with pytest.raises(ValueError, match="chưa khớp"):
         bridge.create_parent_account("me.an", "Password-123", "Password-124")
-    assert bridge.parent_logout()["parent_auth"]["authenticated"] is False
-    assert bridge._parent_client is None
+    assert bridge.create_parent_account("Me.An", "Password-123", "Password-123") == {"ok": True}
+    assert created == [(False, "Me.An")] and "trang web quản lý" in logs[-1]
+    # The dialog names the server explicitly: a LAN account must not land in the localhost database.
+    bridge.create_parent_account("abc", "1234567890", "1234567890", "lan")
+    assert created[-1] == (True, "abc") and "Server LAN / VM" in logs[-1]
+    bridge.create_parent_account("abc", "1234567890", "1234567890", "localhost")
+    assert created[-1] == (False, "abc") and "localhost" in logs[-1]
+    html_modal = (ROOT / "ui" / "index.html").read_text(encoding="utf-8")
+    assert 'id="account-target-lan"' in html_modal and 'id="account-target-local"' in html_modal
+    for gone in ("parent_login", "parent_logout", "create_child_profile", "generate_pairing_code", "list_parent_devices"):
+        assert not hasattr(bridge_module.OpenGuardBridgeAPI, gone), gone
 
     html = (ROOT / "ui" / "index.html").read_text(encoding="utf-8")
-    for marker in ('id="btn-parent-register"', 'id="btn-add-child"', 'id="modal-child-fields"',
-                   'id="child-preset"', 'id="modal-account-fields"'):
-        assert marker in html
+    assert 'id="btn-parent-register"' in html and 'id="modal-account-fields"' in html
+    assert 'id="btn-open-parent-web"' in html
+    for gone in ('id="parent-user"', 'id="parent-pass"', 'id="parent-otp"', 'id="btn-parent-login"',
+                 'id="btn-add-child"', 'id="modal-child-fields"', 'id="btn-gen-code"'):
+        assert gone not in html, gone
     script = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
-    assert "api.create_child_profile(" in script and "api.create_parent_account(" in script
+    assert "api.create_parent_account(" in script and "api.parent_login(" not in script
+    assert bridge_module.build_capabilities("localhost")["tabs"][1]["label"] == "Tài khoản phụ huynh"
 
 
 def test_launcher_scripts_find_python_and_uv_outside_path():
