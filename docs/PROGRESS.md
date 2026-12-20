@@ -689,3 +689,11 @@ Kiểm thử: thêm `tests/test_note_fixes.py` (17 ca: bộ đếm khi mất k�
 
 Giới hạn còn lại: chưa thử trên VM/hai máy thật (Widgets thật, Tray thật, mất mạng thật, WebView2 launcher bấm tay). Thời gian dùng lúc mất mạng chưa có ngân sách chỉ trừ trên Máy Con, không vào ledger server. Agent cũ chưa hiểu `cancel_unlock` nên cần cài lại gói Máy Con. Nhật ký của trẻ chỉ nằm trong bộ nhớ.
 
+## Điều khiển âm lượng và tắt tiếng nhạc (20/12/2026)
+
+- Launcher: cụm nút loa + thanh âm lượng cạnh nút Giáng sinh (`ui/index.html`, `ui/styles.css`, `ui/app.js`). `createFestiveMusicController` có `setVolume`, `setMuted`, `getLevels` (`ui/festive.js`). Bỏ đoạn cũ tự bật tiếng và tự đưa âm lượng về 56 % khi xuống dưới 25 %, vốn khiến không thể giảm nhỏ hay tắt tiếng. Mức âm lượng và trạng thái tắt tiếng được lưu trong `.ogk-launcher-config.json` (`music_volume` 0–100, `music_muted`; `server/app/desktop_shell.py`).
+- Dashboard web: cùng cụm điều khiển trên thanh tiêu đề, chỉnh `GainNode` của Web Audio và lưu trong `localStorage` (`ogk-music-levels`). Trên màn hình hẹp hơn 640 px chỉ hiện nút loa.
+- Hai cụm chỉ hiện ở chế độ Giáng sinh, vì chủ đề thường chưa có bài nhạc. Tắt tiếng chỉ đưa âm lượng về 0 và vẫn giữ quyền phát, nên nơi phát khác trên cùng máy không tự phát thay.
+
+Kiểm thử: `tests/test_music_controls.py` gồm 3 ca. Một ca chạy `ui/festive.js` thật bằng Node.js với `Audio` giả: mức đã lưu được áp dụng khi phát; thay đổi âm lượng từ bên ngoài bị đặt lại theo lựa chọn của phụ huynh; âm lượng 10 % được giữ nguyên; kéo thanh âm lượng lên thì tự bật tiếng. Một ca kiểm tra cấu hình launcher (giới hạn 0–100, giá trị sai thì về mặc định). Một ca kiểm tra liên kết giao diện. Chưa kiểm tra bằng mắt trong WebView2 và trình duyệt vì máy không có Playwright.
+

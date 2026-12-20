@@ -659,6 +659,14 @@ export function createFestiveSnowController() {
 }
 
 const FESTIVE_MUSIC_VOLUME = 0.56;
+
+/** Volume in 0..1; accepts 0..1 or a 0..100 percentage. */
+export function clampVolume(value, fallback = FESTIVE_MUSIC_VOLUME) {
+  let n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  if (n > 1) n /= 100;
+  return Math.min(1, Math.max(0, n));
+}
 const FESTIVE_UNLOCK_EVENTS = ["pointerdown", "keydown", "click", "touchstart"];
 
 export function createFestiveMusicController(options = {}) {
@@ -692,6 +700,16 @@ export function createFestiveMusicController(options = {}) {
   let retryCount = 0;
   let destroyed = false;
   let pendingUserSeason = null;
+  // The parent's own volume and mute choice. Muting only silences this player: it keeps the
+  // playback lease, so the web dashboard on the same machine does not start playing instead.
+  let userVolume = clampVolume(options.volume, FESTIVE_MUSIC_VOLUME);
+  let userMuted = Boolean(options.muted);
+
+  function applyLevels(el) {
+    if (!el) return;
+    if (el.muted !== userMuted) el.muted = userMuted;
+    if (Math.abs(el.volume - userVolume) > 0.001) el.volume = userVolume;
+  }
 
   function isChristmasActive() {
     if (typeof document === "undefined") return false;
@@ -958,10 +976,9 @@ export function createFestiveMusicController(options = {}) {
   }
 
   function onVolumeChange() {
-    if (destroyed || !intendedPlaying || !activeThemeHasTracks || !audio) return;
-    if (serverOnline && !leaseGranted) return;
-    if (audio.muted) audio.muted = false;
-    if (audio.volume < 0.25) audio.volume = FESTIVE_MUSIC_VOLUME;
+    // Something other than the volume controls changed the element: put the parent's choice back.
+    if (destroyed || !audio) return;
+    applyLevels(audio);
   }
 
   function onAudioError() {
@@ -984,8 +1001,7 @@ export function createFestiveMusicController(options = {}) {
     audio = new Audio();
     audio.preload = "auto";
     audio.loop = false;
-    audio.muted = false;
-    audio.volume = FESTIVE_MUSIC_VOLUME;
+    applyLevels(audio);
     audio.addEventListener("loadedmetadata", onLoadedMetadata);
     audio.addEventListener("ended", onTrackEnded);
     audio.addEventListener("pause", onAudioPause);
@@ -998,8 +1014,7 @@ export function createFestiveMusicController(options = {}) {
     const el = ensureAudio();
     if (!el || destroyed || !intendedPlaying || !activeThemeHasTracks) return;
     if (serverOnline && !leaseGranted) return;
-    el.muted = false;
-    if (el.volume < 0.25) el.volume = FESTIVE_MUSIC_VOLUME;
+    applyLevels(el);
     try {
       const p = el.play();
       if (p && typeof p.then === "function") {
@@ -1203,10 +1218,30 @@ export function createFestiveMusicController(options = {}) {
     }
   }
 
+  function setVolume(level) {
+    userVolume = clampVolume(level, userVolume);
+    if (userVolume > 0 && userMuted) userMuted = false;
+    applyLevels(audio);
+    return getLevels();
+  }
+
+  function setMuted(muted) {
+    userMuted = Boolean(muted);
+    applyLevels(audio);
+    return getLevels();
+  }
+
+  function getLevels() {
+    return { volume: userVolume, muted: userMuted };
+  }
+
   return {
     sync,
     notifyUserSeasonToggle,
     releaseNow,
     destroy,
+    setVolume,
+    setMuted,
+    getLevels,
   };
 }

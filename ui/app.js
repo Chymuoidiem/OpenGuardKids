@@ -26,6 +26,10 @@ const el = {
   topbarModePill: document.getElementById("topbar-mode-pill"),
   topbarModeText: document.getElementById("topbar-mode-text"),
   seasonSwitch: document.getElementById("season-switch"),
+  musicCtrl: document.getElementById("music-ctrl"),
+  musicMute: document.getElementById("music-mute"),
+  musicVolume: document.getElementById("music-volume"),
+  musicVolumeValue: document.getElementById("music-volume-value"),
   themeSwitch: document.getElementById("theme-switch"),
   sidebarHeading: document.getElementById("sidebar-heading"),
   sidebarEnvTag: document.getElementById("sidebar-env-tag"),
@@ -139,6 +143,8 @@ let secondaryBtnKey = "";
 const tabPanelEls = Array.from(document.querySelectorAll(".tab-panel"));
 const modeCards = Array.from(document.querySelectorAll(".mode-item"));
 const festiveSnow = createFestiveSnowController();
+let musicTouched = false;
+let musicSaveTimer = null;
 const festiveMusic = createFestiveMusicController({
   getApi,
   onExternalSeasonChange: (nextSeason) => {
@@ -882,8 +888,45 @@ function renderListsAndControls(state) {
   setLogCollapsed(Boolean(cfg.log_collapsed), false);
 }
 
+function renderMusicControls() {
+  if (!el.musicCtrl) return;
+  const { volume, muted } = festiveMusic.getLevels();
+  const pct = Math.round(volume * 100);
+  const silent = muted || pct === 0;
+  el.musicCtrl.classList.toggle("is-muted", silent);
+  el.musicMute.setAttribute("aria-pressed", silent ? "true" : "false");
+  const label = silent ? "Bật tiếng nhạc" : "Tắt tiếng nhạc";
+  el.musicMute.setAttribute("aria-label", label);
+  el.musicMute.title = label;
+  if (document.activeElement !== el.musicVolume) el.musicVolume.value = String(pct);
+  el.musicVolume.setAttribute("aria-valuetext", silent ? `Đã tắt tiếng (${pct}%)` : `${pct}%`);
+  el.musicVolumeValue.textContent = `${pct}%`;
+}
+
+function saveMusicLevels(immediate) {
+  const { volume, muted } = festiveMusic.getLevels();
+  if (musicSaveTimer) clearTimeout(musicSaveTimer);
+  const dispatch = () => {
+    musicSaveTimer = null;
+    const api = getApi();
+    if (!api || typeof api.update_settings !== "function") return;
+    // Persist only: the reply snapshot is not applied, so a slow save never moves the slider back.
+    api.update_settings({ music_volume: Math.round(volume * 100), music_muted: muted }, 0).catch(() => {});
+  };
+  if (immediate) dispatch();
+  else musicSaveTimer = setTimeout(dispatch, 250);
+}
+
+function applySavedMusicLevels(cfg) {
+  if (musicTouched || !cfg) return;
+  if (cfg.music_volume !== undefined) festiveMusic.setVolume(Number(cfg.music_volume) / 100);
+  if (cfg.music_muted !== undefined) festiveMusic.setMuted(Boolean(cfg.music_muted));
+  renderMusicControls();
+}
+
 function applySnapshot(snapshot) {
   if (!snapshot) return;
+  applySavedMusicLevels(snapshot.config);
   const wasHydrated = hydrated;
   const wasServerRunning = prevServerRunning;
   appState = snapshot;
@@ -1286,6 +1329,28 @@ if (el.seasonSwitch) {
       }
     }
   });
+}
+
+if (el.musicMute && el.musicVolume) {
+  el.musicMute.addEventListener("click", () => {
+    musicTouched = true;
+    const { volume, muted } = festiveMusic.getLevels();
+    if (muted || volume === 0) {
+      festiveMusic.setMuted(false);
+      if (volume === 0) festiveMusic.setVolume(0.56);
+    } else {
+      festiveMusic.setMuted(true);
+    }
+    renderMusicControls();
+    saveMusicLevels(true);
+  });
+  el.musicVolume.addEventListener("input", () => {
+    musicTouched = true;
+    festiveMusic.setVolume(Number(el.musicVolume.value) / 100);
+    renderMusicControls();
+    saveMusicLevels(false);
+  });
+  el.musicVolume.addEventListener("change", () => saveMusicLevels(true));
 }
 
 el.themeSwitch.addEventListener("click", async () => {

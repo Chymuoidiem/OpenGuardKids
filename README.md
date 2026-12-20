@@ -69,6 +69,7 @@ Khi Máy Con nhận quy tắc chặn, tiện ích **OpenGuard Kids · Giờ họ
 - **Mở giới hạn tạm thời** — Lệnh cho phép bỏ qua giới hạn thời gian 15 phút trên một máy. Muốn kết thúc sớm, bấm **Hủy** cạnh lệnh đó trong **Lệnh trong phiên này**, hoặc dùng **Hủy mở giới hạn tạm thời**. Lệnh hủy không tự khóa máy.
 - **Nhật ký thông báo trên Máy Con** — Thông báo chặn, nhắc giờ, trả lời của bố mẹ và nhiệm vụ được ghi vào trang **☰ Nhật ký thông báo** của ứng dụng trẻ. Ứng dụng không còn tự bật cửa sổ hay đưa trẻ về trang chính mỗi khi có thông báo chặn; cùng một nội dung chặn chỉ hiện bong bóng Windows tối đa 5 phút một lần.
 - **Nhiệm vụ** — Khi trẻ bấm **Em đã hoàn thành**, trạng thái đổi ngay từ **Chưa gửi** sang **Đã gửi · Chờ bố mẹ duyệt**.
+- **Nhạc Giáng sinh** — Khi bật chế độ Giáng sinh, cạnh nút bông tuyết có nút loa để **tắt/bật tiếng** và thanh kéo **âm lượng**, cả trong launcher lẫn trang web quản lý. Launcher lưu lựa chọn vào cấu hình của launcher, trang web lưu trong trình duyệt. Tắt tiếng không chuyển nhạc sang nơi khác: trên cùng một máy vẫn chỉ một nơi phát nhạc.
 - **Widgets và thành phần Windows** — Bảng Widgets, Start, Search, bàn phím cảm ứng và WebView2 của Windows không bị chặn, kể cả khi hồ sơ chỉ cho phép ứng dụng trong danh sách.
 
 > Cần cài lại gói Máy Con sau bản cập nhật này, vì Agent cũ chưa hiểu lệnh **Hủy mở giới hạn tạm thời**.

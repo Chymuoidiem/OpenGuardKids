@@ -616,7 +616,18 @@ const festiveMusic = (() => {
   const STREAM_URL = `/festive-audio/stream?client_id=${encodeURIComponent(clientId)}`;
   const LEADER_LOCK_NAME = 'ogk-festive-audio-leader';
   const LEADER_STORAGE_KEY = 'ogk-festive-tab-lock';
-  const VOLUME = 0.52;
+  const DEFAULT_VOLUME = 0.52;
+  const LEVELS_KEY = 'ogk-music-levels';
+  // The viewer's own volume and mute choice for this browser. Muting keeps the playback lease,
+  // so another tab or the desktop launcher on this machine does not start playing instead.
+  let userVolume = DEFAULT_VOLUME;
+  let userMuted = false;
+  try {
+    const saved = JSON.parse(localStorage.getItem(LEVELS_KEY) || 'null');
+    if (saved && Number.isFinite(Number(saved.volume))) userVolume = Math.min(1, Math.max(0, Number(saved.volume)));
+    if (saved) userMuted = Boolean(saved.muted);
+  } catch {}
+  const playbackGain = () => (userMuted ? 0 : userVolume);
   const UNLOCK_EVENTS = ['pointerdown', 'keydown', 'click', 'touchstart'];
 
   let audioCtx = null;
@@ -827,7 +838,7 @@ const festiveMusic = (() => {
     if (typeof Ctor !== 'function') return null;
     audioCtx = new Ctor();
     gainNode = audioCtx.createGain();
-    gainNode.gain.value = VOLUME;
+    gainNode.gain.value = playbackGain();
     gainNode.connect(audioCtx.destination);
     audioCtx.addEventListener('statechange', () => {
       if (!intendedPlaying || !activeThemeHasTracks || !audioCtx) return;
@@ -876,7 +887,7 @@ const festiveMusic = (() => {
   async function ensureContextRunning() {
     const ctx = ensureContext();
     if (!ctx) return null;
-    if (gainNode) gainNode.gain.value = VOLUME;
+    if (gainNode) gainNode.gain.value = playbackGain();
     if (ctx.state === 'running') return ctx;
     try {
       await ctx.resume();
@@ -938,7 +949,7 @@ const festiveMusic = (() => {
       }
 
       stopSource();
-      if (gainNode) gainNode.gain.value = VOLUME;
+      if (gainNode) gainNode.gain.value = playbackGain();
       const src = ctx.createBufferSource();
       src.buffer = decoded;
       src.loop = false;
@@ -1177,12 +1188,70 @@ const festiveMusic = (() => {
     }
   }
 
+  function applyLevels() {
+    // While stopped the gain stays at 0 (stopAudioOnly); it is restored when a track starts.
+    if (gainNode && (activeSource || isLoading)) gainNode.gain.value = playbackGain();
+    try { localStorage.setItem(LEVELS_KEY, JSON.stringify({volume: userVolume, muted: userMuted})); } catch {}
+  }
+
+  function setVolume(level) {
+    const n = Number(level);
+    if (!Number.isFinite(n)) return getLevels();
+    userVolume = Math.min(1, Math.max(0, n));
+    if (userVolume > 0) userMuted = false;
+    applyLevels();
+    return getLevels();
+  }
+
+  function setMuted(muted) {
+    userMuted = Boolean(muted);
+    applyLevels();
+    return getLevels();
+  }
+
+  function getLevels() {
+    return {volume: userVolume, muted: userMuted};
+  }
+
   window.addEventListener('ogk-appearance-change', sync);
   window.addEventListener('ogk-season-user-toggle', onUserSeasonToggle);
   window.addEventListener('pagehide', onUnload);
   startLeaderElection();
-  return {sync, stop: stopAudioOnly};
+  return {sync, stop: stopAudioOnly, setVolume, setMuted, getLevels};
 })();
+
+function renderMusicControls() {
+  const box = $('musicControls');
+  if (!box) return;
+  const {volume, muted} = festiveMusic.getLevels();
+  const pct = Math.round(volume * 100);
+  const silent = muted || pct === 0;
+  box.classList.toggle('is-muted', silent);
+  const label = silent ? 'Bật tiếng nhạc' : 'Tắt tiếng nhạc';
+  $('musicMute').setAttribute('aria-pressed', String(silent));
+  $('musicMute').setAttribute('aria-label', label);
+  $('musicMute').title = label + ' · Âm lượng ' + pct + '%';
+  if (document.activeElement !== $('musicVolume')) $('musicVolume').value = String(pct);
+  $('musicVolume').setAttribute('aria-valuetext', silent ? 'Đã tắt tiếng (' + pct + '%)' : pct + '%');
+}
+
+if ($('musicControls')) {
+  $('musicMute').addEventListener('click', () => {
+    const {volume, muted} = festiveMusic.getLevels();
+    if (muted || volume === 0) {
+      festiveMusic.setMuted(false);
+      if (volume === 0) festiveMusic.setVolume(0.52);
+    } else {
+      festiveMusic.setMuted(true);
+    }
+    renderMusicControls();
+  });
+  $('musicVolume').addEventListener('input', () => {
+    festiveMusic.setVolume(Number($('musicVolume').value) / 100);
+    renderMusicControls();
+  });
+  renderMusicControls();
+}
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) closeLiveStream();

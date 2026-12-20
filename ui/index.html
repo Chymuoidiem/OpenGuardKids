@@ -323,6 +323,21 @@
           <span id="topbar-mode-text" class="status-pill-text">Đang tải...</span>
         </div>
 
+        <div id="music-ctrl" class="music-ctrl" role="group" aria-label="Nhạc Giáng sinh">
+          <button id="music-mute" type="button" class="music-mute" aria-pressed="false" aria-label="Tắt tiếng nhạc" title="Tắt tiếng nhạc">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" class="music-icon music-icon-on" aria-hidden="true">
+              <path d="M11 5L6 9H3v6h3l5 4V5z"></path>
+              <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"></path>
+            </svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" class="music-icon music-icon-off" aria-hidden="true">
+              <path d="M11 5L6 9H3v6h3l5 4V5z"></path>
+              <path d="M16 9.5l5 5M21 9.5l-5 5"></path>
+            </svg>
+          </button>
+          <input id="music-volume" class="music-volume" type="range" min="0" max="100" step="1" value="56" aria-label="Âm lượng nhạc" title="Âm lượng nhạc">
+          <span id="music-volume-value" class="music-volume-value mono-num" aria-hidden="true">56%</span>
+        </div>
+
         <button id="season-switch" type="button" class="season-switch" aria-pressed="false" aria-label="Bật chế độ Giáng sinh" title="Bật chế độ Giáng sinh">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" class="season-icon" aria-hidden="true">
             <path d="M12 3.5v17M4.6 7.8l14.8 8.4M19.4 7.8L4.6 16.2"></path>
