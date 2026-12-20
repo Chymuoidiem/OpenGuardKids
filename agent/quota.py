@@ -1,4 +1,8 @@
-"""Durable escrow wallet and monotonic foreground counter; never mints quota locally."""
+"""Durable escrow wallet and monotonic foreground counter; never mints quota locally.
+
+While the parent machine is unreachable and no offline reservation exists, the counter keeps
+counting on the device instead of locking (D94): it spends only the remaining time it last
+learned from the server and never adds time."""
 import base64
 import copy
 from datetime import datetime
@@ -52,6 +56,7 @@ class Counter:
         self.eligible = True
         self.prefetch_capped = None
         self.credentials = None
+        self.local_offline = False  # the last paid second came from the disconnected allowance
         self.recover_segment()
         self.save()
 
@@ -254,6 +259,21 @@ class Counter:
             self.active = False
             self.save()
 
+    def disconnected_allowance(self, day, version, studying):
+        """D94: losing the connection to the parent machine must not lock the child out.
+
+        Without a parent reservation for offline use, this device keeps counting foreground
+        time locally (daily_consumed, app events) until the remaining time it last learned
+        from the server reaches zero. A parent offline reservation for the day stays the
+        limit, and a pool the server already reported exhausted stays closed."""
+        if any(r["grant"]["mode"] == "offline" and r["grant"]["day"] == day and r["grant"]["version"] == version
+               for r in self.data["leases"].values()):
+            return False
+        if not studying and any(key[0] == day and key[2] == version and "common" in exhausted
+                                for key, exhausted in self.server_exhausted.items()):
+            return False
+        return studying or self.remaining is None or self.remaining > 0
+
     def usable(self, row, stamp, day, pools, version):
         p = row["grant"]
         return (not row["sealed"] and p["day"] == day and p["version"] == version
@@ -261,7 +281,7 @@ class Counter:
                 and row["consumed"] < p["seconds"])
 
     def step(self, *, mono, stamp, policy, credentials, sample, locked=False, pause_until=0,
-             override_until=0, wall=None, online=True):
+             override_until=0, wall=None, online=True, disconnected=False):
         """Called at 10 Hz independently of networking. Prepay at most one second.
 
         The residual prepaid fraction survives ordinary idle/app transitions in memory;
@@ -400,25 +420,39 @@ class Counter:
                     self.group_credit[group] = 0
                 need_common = not studying and self.credit <= 1e-7
                 need_group = group and self.group_credit.get(group, 0) <= 1e-7
-                if need_group and not group_rows and (candidates or not need_common or self.data.get("exhausted_group") == group):
+                local_ok = (disconnected and ((need_common and not candidates) or (need_group and not group_rows))
+                            and self.disconnected_allowance(day, policy["version"], studying))
+                if need_group and not group_rows and not local_ok and (
+                        candidates or not need_common or self.data.get("exhausted_group") == group):
                     reason = "group"
-                elif need_common and not candidates:
+                elif need_common and not candidates and not local_ok:
                     reason = "quota"
                 if reason is None:
                     if need_common:
-                        row = candidates[0]
-                        row["consumed"] += 1
                         self.data["daily_consumed"][day] = self.data["daily_consumed"].get(day, 0)+1
-                        self.credit_key = row["grant"]["id"]
                         self.credit = 1.0
-                    if need_group:
-                        row = group_rows[0]
-                        if studying:
+                        if candidates:
+                            row = candidates[0]
                             row["consumed"] += 1
-                            self.funding_checked.add(context)
+                            self.credit_key = row["grant"]["id"]
+                            self.local_offline = False
+                        else:  # disconnected allowance: counted on this device only
+                            self.credit_key = None
+                            self.local_offline = True
+                            if self.remaining is not None:
+                                self.remaining = max(0, self.remaining - 1)
+                    if need_group:
+                        if group_rows:
+                            row = group_rows[0]
+                            if studying:
+                                row["consumed"] += 1
+                                self.funding_checked.add(context)
+                            else:
+                                row["group_consumed"] = row.get("group_consumed", row["consumed"]) + 1
+                            self.group_keys[group] = row["grant"]["id"]
                         else:
-                            row["group_consumed"] = row.get("group_consumed", row["consumed"]) + 1
-                        self.group_keys[group] = row["grant"]["id"]
+                            self.group_keys.pop(group, None)
+                            self.local_offline = True
                         self.group_credit[group] = 1.0
                     if need_common or need_group:
                         self.save()
@@ -444,7 +478,7 @@ class Counter:
                 else:
                     self._refresh_remaining(day, policy["version"])
                     row = row or self.data["leases"].get(self.credit_key)
-                if row and not studying:
+                if (row or (disconnected and self.local_offline)) and not studying:
                     grace = policy["warnings"]["grace_duration_sec"] if policy["warnings"]["grace_mode"] == "after_quota" else 0
                     nominal = None if self.remaining is None else max(0, self.remaining-grace)
                     for threshold in policy["warnings"]["thresholds_sec"]:
@@ -516,6 +550,7 @@ class Counter:
             return {"reason": reason, "notices": notices, "remaining": self.remaining,
                     "group": group, "time_uncertain": False, "elapsed_gap": False,
                     "waiting_budget": waiting_budget,
+                    "offline_allowance": bool(disconnected and self.local_offline and self.active),
                     "local_consumed": dict(self.data.get("daily_consumed", {})),
                     "next_check": min([0.1] + ([self.credit] if not studying and self.credit > 1e-7 else []) +
                                       ([self.group_credit[group]] if group and self.group_credit.get(group, 0) > 1e-7 else []))}

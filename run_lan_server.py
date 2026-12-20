@@ -51,6 +51,9 @@ def _is_virtual_or_vpn(name: str, ip_text: str) -> bool:
     if any(tag in lowered for tag in (
         "virtualbox", "vmware", "vethernet", "hyper-v", "wsl", "loopback",
         "vpn", "radmin", "hamachi", "zerotier", "tailscale", "wireguard", "tap-", "tun",
+        # Commercial VPN adapters: a VM or a second PC on the LAN cannot reach these addresses.
+        "nordlynx", "proton", "surfshark", "mullvad", "expressvpn", "windscribe", "cloudflare warp",
+        "openvpn", "fortinet", "cisco anyconnect", "globalprotect",
     )):
         return True
     try:

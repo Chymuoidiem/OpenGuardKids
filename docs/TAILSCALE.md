@@ -67,9 +67,9 @@ Agent và bộ lọc website chạy được khi Máy Con có thêm card Tailsca
 
 Máy Con ở nhà vẫn đồng bộ với Máy Mẹ qua Tailscale khi laptop dùng mạng di động hoặc điểm phát Wi-Fi từ điện thoại. Hai máy kết nối qua máy chủ trung chuyển (relay) của Tailscale, độ trễ khoảng 100–300 ms. Mức này đủ cho Agent.
 
-**Máy Con cần liên lạc được Máy Mẹ để nhận thời gian dùng máy.** Theo thiết kế, Agent không tự dự trữ thời gian. Nếu phụ huynh chưa cấp ngân sách offline, Windows của trẻ bị khóa sau khoảng **20 giây** kể từ lúc mất liên lạc với máy chủ (đo trên VM). Ví dụ: laptop ngủ, gập máy, hết pin, mất mạng hoặc đóng launcher. Khi máy chủ có mạng lại, Agent kết nối lại sau vài giây, trẻ đăng nhập lại Windows và thời gian tiếp tục được tính.
+**Mất liên lạc với Máy Mẹ không khóa Máy Con (D94).** Ví dụ: laptop ngủ, gập máy, hết pin, mất mạng hoặc đóng launcher. Khi đó Agent tiếp tục tính giờ trên Máy Con theo thời gian còn lại ở lần đồng bộ gần nhất, hiện thông báo "mất kết nối" cho trẻ, và chỉ khóa khi hết số giờ đó hoặc ngoài khung giờ. Nếu phụ huynh đã cấp ngân sách offline cho ngày đó, ngân sách này là giới hạn khi mất mạng. Khi máy chủ có mạng lại, Agent kết nối lại sau vài giây và đồng bộ. Phần thời gian dùng lúc mất mạng chưa có ngân sách chỉ được trừ trên Máy Con; báo cáo của phụ huynh vẫn có thời lượng ứng dụng.
 
-Trước khi mang laptop đi, chọn một trong hai cách:
+Để giới hạn chính xác cả khi mang laptop đi, chọn một trong hai cách:
 
 1. **Giữ máy chủ luôn chạy.** Cắm sạc. Vào **Settings → System → Power & battery → Screen, sleep & hibernate timeouts** và đặt chế độ ngủ khi cắm sạc thành **Never**. Nếu cần gập máy, vào **Control Panel → Power Options → Choose what closing the lid does** và chọn **Do nothing** khi cắm sạc. Giữ Tailscale đang kết nối và cửa sổ OpenGuard Kids mở.
 2. **Cấp ngân sách offline.** Trên dashboard, mở **Thời gian & Lịch tuần → Ngân sách offline riêng cho thiết bị**, chọn đúng thiết bị, ngày và số phút, rồi bấm **Cấp ngân sách offline**. Có thể cấp cho hôm nay và hai ngày tiếp theo. Agent dùng khoản này khi không liên lạc được máy chủ.

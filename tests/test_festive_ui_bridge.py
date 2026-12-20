@@ -27,8 +27,6 @@ from server.app.desktop_bridge import (
     build_capabilities,
     create_desktop_bridge,
     normalize_child_snapshot,
-    normalize_parent_children,
-    normalize_parent_devices,
 )
 from server.app.desktop_shell import (
     COALESCE_INTERVAL_MS,
@@ -78,9 +76,9 @@ EXPECTED_API_METHODS = {
     "open_child_demo_subprocess",
     "pair_child_demo",
     "child_action",
-    "parent_login",
-    "generate_pairing_code",
-    "list_parent_devices",
+    "create_parent_account",
+    "list_parent_accounts",
+    "delete_parent_account",
     "verify_unlock",
     "export_child_zip",
     "run_vm_action",
@@ -527,12 +525,6 @@ def test_bridge_api_contract_icons_normalization_and_close_guard(tmp_path, monke
     assert cs["tasks"][0]["reward_minutes"] == 10
     assert "Xin thêm giờ" in cs["history"][0]["summary"]
     assert cs["history"][0]["status"] == "Đang chờ duyệt"
-
-    children = normalize_parent_children([{"id": "c1", "nickname": "Bé An"}])
-    assert children[0]["name"] == "Bé An"
-    devices = normalize_parent_devices([{"id": "12345678-abcd", "name": "PC-1", "applied_version": 4}])
-    assert devices[0]["device_name"] == "PC-1"
-    assert devices[0]["current_policy_version"] == 4
 
     # Bridge method return shapes and close guard
     eval_calls: list[str] = []

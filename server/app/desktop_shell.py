@@ -45,6 +45,8 @@ DEFAULT_UI_CONFIG: dict[str, Any] = {
     "pytest_scope": "quick",
     "log_collapsed": False,
     "vm_name": "",
+    "music_volume": 56,
+    "music_muted": False,
 }
 
 
@@ -144,6 +146,8 @@ def normalize_ui_config(raw: dict[str, Any] | None) -> dict[str, Any]:
         "pytest_scope": pytest_scope,
         "log_collapsed": _as_bool(src.get("log_collapsed"), False),
         "vm_name": str(src.get("vm_name") or "").strip()[:64],
+        "music_volume": _clamp_int(src.get("music_volume"), 56, 0, 100),
+        "music_muted": _as_bool(src.get("music_muted"), False),
     }
 
 
@@ -403,7 +407,6 @@ class BaseBridgeAPI:
                 "child_web_url": f"{origin.rstrip('/')}/" if origin else "",
                 "child_snapshot": {"running": False, "enrolled": False, "tasks": [], "history": []},
                 "child_profile": {},
-                "parent_auth": {"authenticated": False, "username": "", "children": [], "devices": []},
                 "demo_password": {"known": False, "shown": False, "busy": False, "display": "chưa biết · bấm Đặt lại"},
                 "hyperv": {"supported": False, "busy": False, "status": "", "vm_name": "", "checkpoints": []},
                 "logs": list(self._state.get("logs", [])),

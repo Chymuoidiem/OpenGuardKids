@@ -1638,6 +1638,17 @@ body.child-view .festive-login-stage { display: none !important; }
 @media (max-width: 380px) {
   #seasonToggle .season-label { display: none; }
 }
+/* Festive music volume & mute: only while Christmas music can play. */
+.music-controls { display: none; align-items: center; gap: 6px; }
+[data-season=christmas] .music-controls { display: flex; }
+.music-controls .icon-button .music-off,
+.music-controls.is-muted .icon-button .music-on { display: none; }
+.music-controls.is-muted .icon-button .music-off { display: block; }
+#musicVolume { width: 88px; margin: 0; accent-color: var(--festive-gold, var(--primary)); cursor: pointer; }
+.music-controls.is-muted #musicVolume { opacity: .5; }
+@media (max-width: 640px) {
+  #musicVolume { display: none; }
+}
 
 [data-season=christmas] #seasonToggle[aria-pressed=true] {
   background: var(--festive-gold-soft);
@@ -2330,6 +2341,14 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
   <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
   <path d="m9 12 2 2 4-4" />
   </symbol>
+  <symbol id="icon-volume" viewBox="0 0 24 24">
+  <path d="M11 5 6 9H3v6h3l5 4V5z" />
+  <path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13" />
+  </symbol>
+  <symbol id="icon-volume-x" viewBox="0 0 24 24">
+  <path d="M11 5 6 9H3v6h3l5 4V5z" />
+  <path d="m16 9.5 5 5M21 9.5l-5 5" />
+  </symbol>
   <symbol id="icon-snowflake" viewBox="0 0 24 24">
   <path d="M12 3.5v17M4.6 7.8l14.8 8.4M19.4 7.8L4.6 16.2" />
   <path d="M10 4.8 12 6.8l2-2M10 19.2 12 17.2l2 2" />
@@ -2738,6 +2757,13 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
       <span id="connectionBadge" class="status-badge" data-tone="warning" role="status"><span class="status-dot" aria-hidden="true"></span><span id="connectionText">Đang kết nối</span></span>
       <a id="childPrivacyLink" class="action-link" href="#childPrivacy" hidden>Quyền riêng tư của em</a>
       <button id="exitPreview" type="button" class="icon-button" hidden>← Quay lại trang phụ huynh</button>
+      <div id="musicControls" class="music-controls" role="group" aria-label="Nhạc Giáng sinh">
+        <button id="musicMute" class="icon-button" type="button" aria-pressed="false" aria-label="Tắt tiếng nhạc" title="Tắt tiếng nhạc">
+          <svg class="icon music-on" aria-hidden="true"><use href="#icon-volume"></use></svg>
+          <svg class="icon music-off" aria-hidden="true"><use href="#icon-volume-x"></use></svg>
+        </button>
+        <input id="musicVolume" type="range" min="0" max="100" step="1" value="52" aria-label="Âm lượng nhạc" title="Âm lượng nhạc">
+      </div>
       <button id="seasonToggle" class="icon-button" type="button" aria-pressed="false" aria-label="Bật chế độ Giáng sinh" title="Bật chế độ Giáng sinh">
         <svg class="icon" aria-hidden="true"><use href="#icon-snowflake"></use></svg>
         <span class="season-label">Giáng sinh</span>

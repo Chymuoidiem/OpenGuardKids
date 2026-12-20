@@ -26,6 +26,10 @@ const el = {
   topbarModePill: document.getElementById("topbar-mode-pill"),
   topbarModeText: document.getElementById("topbar-mode-text"),
   seasonSwitch: document.getElementById("season-switch"),
+  musicCtrl: document.getElementById("music-ctrl"),
+  musicMute: document.getElementById("music-mute"),
+  musicVolume: document.getElementById("music-volume"),
+  musicVolumeValue: document.getElementById("music-volume-value"),
   themeSwitch: document.getElementById("theme-switch"),
   sidebarHeading: document.getElementById("sidebar-heading"),
   sidebarEnvTag: document.getElementById("sidebar-env-tag"),
@@ -77,13 +81,6 @@ const el = {
   inputPin: document.getElementById("input-pin"),
   inputCaPem: document.getElementById("input-ca-pem"),
   readyTimeoutReadout: document.getElementById("ready-timeout-readout"),
-  parentUser: document.getElementById("parent-user"),
-  parentPass: document.getElementById("parent-pass"),
-  parentOtp: document.getElementById("parent-otp"),
-  parentAuthStatus: document.getElementById("parent-auth-status"),
-  pairingCodeValue: document.getElementById("pairing-code-value"),
-  btnCopyCode: document.getElementById("btn-copy-code"),
-  devicesCompactList: document.getElementById("devices-compact-list"),
   inputChildCode: document.getElementById("input-child-code"),
   childSavedDesc: document.getElementById("child-saved-desc"),
   childTaskHint: document.getElementById("child-task-hint"),
@@ -101,6 +98,18 @@ const el = {
   modalDesc: document.getElementById("modal-desc"),
   modalUnlockFields: document.getElementById("modal-unlock-fields"),
   modalDomainFields: document.getElementById("modal-domain-fields"),
+  modalAccountFields: document.getElementById("modal-account-fields"),
+  accountUser: document.getElementById("account-user"),
+  accountPass: document.getElementById("account-pass"),
+  accountPass2: document.getElementById("account-pass2"),
+  accountTargetLan: document.getElementById("account-target-lan"),
+  accountTargetLocal: document.getElementById("account-target-local"),
+  accountHint: document.getElementById("account-hint"),
+  accountList: document.getElementById("account-list"),
+  accountListStatus: document.getElementById("account-list-status"),
+  modalDeleteFields: document.getElementById("modal-delete-fields"),
+  deleteAccountLabel: document.getElementById("delete-account-label"),
+  deleteAccountConfirm: document.getElementById("delete-account-confirm"),
   unlockUser: document.getElementById("unlock-user"),
   unlockPass: document.getElementById("unlock-pass"),
   unlockOtp: document.getElementById("unlock-otp"),
@@ -123,13 +132,16 @@ let settingsDebounceTimer = null;
 let modalCloseTimer = null;
 let modalKind = "";
 let unlockIntent = "unlock";
-let consentAck = false;
 let tabBtnMap = new Map();
 let tabThumbPlaced = false;
 let secondaryBtnKey = "";
 const tabPanelEls = Array.from(document.querySelectorAll(".tab-panel"));
 const modeCards = Array.from(document.querySelectorAll(".mode-item"));
 const festiveSnow = createFestiveSnowController();
+let accountsLoading = false;
+let pendingAccountDelete = null;
+let musicTouched = false;
+let musicSaveTimer = null;
 const festiveMusic = createFestiveMusicController({
   getApi,
   onExternalSeasonChange: (nextSeason) => {
@@ -147,7 +159,7 @@ const topbarViewSelect = createEditorialSelect({
   ariaLabel: "Chuyển bảng nhanh",
   options: [
     { value: "connect", label: "Kết nối & Mạng" },
-    { value: "pairing", label: "Ghép đôi & Thiết bị" },
+    { value: "pairing", label: "Tài khoản phụ huynh" },
     { value: "tools", label: "Đóng gói & Kiểm thử" },
   ],
   value: "connect",
@@ -238,39 +250,6 @@ const autoExportToggle = createTactileToggle({
 });
 document.getElementById("ctrl-auto-export").appendChild(autoExportToggle.el);
 
-const childProfileSelect = createEditorialSelect({
-  ariaLabel: "Hồ sơ Trẻ em",
-  placeholder: "Chưa đăng nhập Server",
-  options: [],
-  value: "",
-});
-document.getElementById("ctrl-child-select").appendChild(childProfileSelect.el);
-
-const expiresStepper = createNumericStepper({
-  ariaLabel: "Thời hạn mã ghép đôi",
-  value: 15,
-  min: 5,
-  max: 120,
-  step: 5,
-  unit: "phút",
-  onChange: (val) => {
-    optimisticUpdateConfig({ expires_minutes: val });
-    commitSettings({ expires_minutes: val }, false);
-  },
-});
-document.getElementById("ctrl-expires-stepper").appendChild(expiresStepper.el);
-
-const consentToggle = createTactileToggle({
-  label: "Xác nhận thông báo minh bạch với trẻ",
-  description: "Cam kết chỉ theo dõi giới hạn giờ và tên miền được phép theo NT1–NT6.",
-  badge: "privacy-v1",
-  badgeTone: "warn",
-  checked: false,
-  onChange: (checked) => {
-    consentAck = checked;
-  },
-});
-document.getElementById("ctrl-consent-toggle").appendChild(consentToggle.el);
 
 const pytestScopeCtrl = createSegmentedControl({
   ariaLabel: "Phạm vi kiểm thử",
@@ -422,7 +401,7 @@ function computeOptimisticCapabilities(mode, prevCaps) {
   } else {
     base.tabs = [
       { id: "connect", label: "Kết nối & Mạng" },
-      { id: "pairing", label: "Ghép đôi & Thiết bị" },
+      { id: "pairing", label: "Tài khoản phụ huynh" },
       { id: "tools", label: "Đóng gói & Kiểm thử" },
     ];
   }
@@ -567,6 +546,7 @@ function syncTabPanelsHeight() {
 }
 
 function activateTab(tabId, syncTopSelect = true) {
+  if (tabId === "pairing" && activeTabId !== "pairing" && hydrated) loadParentAccounts();
   const tabs = Array.from(tabBtnMap.keys());
   const nextIdx = Math.max(0, tabs.indexOf(tabId));
   const dirLeft = nextIdx < prevTabIndex;
@@ -713,11 +693,8 @@ function renderStatusTier(state) {
     const brOrigin = state.browser_origin || effOrigin;
     el.metricOrigin.textContent = brOrigin !== effOrigin ? `${brOrigin} (Agent: ${effOrigin})` : effOrigin;
     el.metricOrigin.title = el.metricOrigin.textContent;
-    const pa = state.parent_auth || {};
-    const nChild = Array.isArray(pa.children) ? pa.children.length : 0;
-    const nDev = Array.isArray(pa.devices) ? pa.devices.length : 0;
-    el.metricSecondKey.textContent = nChild || nDev ? "Hồ sơ / Thiết bị" : "Gói Máy Con (.zip)";
-    el.metricSecondVal.textContent = nChild || nDev ? `${nChild} trẻ · ${nDev} máy` : sys.child_zip_ready ? "Đã đóng gói .zip" : sys.bundle_ready ? "Sẵn sàng thư mục" : "Chưa đóng gói";
+    el.metricSecondKey.textContent = "Gói Máy Con (.zip)";
+    el.metricSecondVal.textContent = sys.child_zip_ready ? "Đã đóng gói .zip" : sys.bundle_ready ? "Sẵn sàng thư mục" : "Chưa đóng gói";
     el.metricThirdKey.textContent = "Dịch vụ Windows";
     const svcState = sys.child_service_state || "Chưa cài đặt";
     el.metricThirdVal.textContent = svcState !== "Chưa cài đặt" ? svcState : sys.venv_ready ? "Chưa cài (Sẵn .venv)" : "Chưa cài đặt";
@@ -750,7 +727,6 @@ function renderStatusTier(state) {
 function renderListsAndControls(state) {
   const cfg = state.config || {};
   const cs = state.child_snapshot || {};
-  const pa = state.parent_auth || {};
   const prof = state.child_profile || {};
 
   // Config controls
@@ -760,7 +736,6 @@ function renderListsAndControls(state) {
   el.readyTimeoutReadout.textContent = `${cfg.ready_timeout || 45} giây`;
   autoBrowserToggle.setChecked(cfg.auto_open_browser !== false);
   autoExportToggle.setChecked(cfg.auto_export_lan !== false);
-  expiresStepper.setValue(cfg.expires_minutes || 15);
   pytestScopeCtrl.setValue(cfg.pytest_scope || "quick");
 
   const lans = Array.isArray(state.lan_candidates) ? state.lan_candidates.slice() : [];
@@ -799,34 +774,6 @@ function renderListsAndControls(state) {
   if (document.activeElement !== el.inputPin) el.inputPin.value = cfg.pin || state.effective_pin || "";
   if (document.activeElement !== el.inputCaPem) el.inputCaPem.value = cfg.ca_pem || "";
 
-  // Parent auth & devices
-  const children = Array.isArray(pa.children) ? pa.children : [];
-  childProfileSelect.setOptions(
-    children.map((ch) => ({ value: ch.id || "", label: ch.name || ch.id || "", meta: ch.id || "" })),
-    childProfileSelect.getValue() || (children[0] ? children[0].id : "")
-  );
-  el.parentAuthStatus.textContent = pa.authenticated
-    ? `Đã đăng nhập: ${pa.username} (${children.length} hồ sơ)`
-    : "Đăng nhập phụ huynh để tạo mã ghép đôi 8 ký tự.";
-
-  const code = pa.pairing_code || "";
-  el.pairingCodeValue.textContent = code || "--------";
-  el.btnCopyCode.disabled = code.length !== 8;
-
-  const devs = Array.isArray(pa.devices) ? pa.devices : [];
-  const devFrag = document.createDocumentFragment();
-  for (const d of devs.slice(0, 6)) {
-    const row = document.createElement("div");
-    row.className = "compact-row";
-    const name = document.createElement("span");
-    name.textContent = `${d.device_name || d.id || "Thiết bị"} (${d.status || "—"})`;
-    const ver = document.createElement("span");
-    ver.className = "mono-num";
-    ver.textContent = `v${d.current_policy_version ?? 0}`;
-    row.append(name, ver);
-    devFrag.appendChild(row);
-  }
-  el.devicesCompactList.replaceChildren(devFrag);
 
   // Saved child summary
   el.childSavedDesc.textContent = prof.enrolled
@@ -870,8 +817,45 @@ function renderListsAndControls(state) {
   setLogCollapsed(Boolean(cfg.log_collapsed), false);
 }
 
+function renderMusicControls() {
+  if (!el.musicCtrl) return;
+  const { volume, muted } = festiveMusic.getLevels();
+  const pct = Math.round(volume * 100);
+  const silent = muted || pct === 0;
+  el.musicCtrl.classList.toggle("is-muted", silent);
+  el.musicMute.setAttribute("aria-pressed", silent ? "true" : "false");
+  const label = silent ? "Bật tiếng nhạc" : "Tắt tiếng nhạc";
+  el.musicMute.setAttribute("aria-label", label);
+  el.musicMute.title = label;
+  if (document.activeElement !== el.musicVolume) el.musicVolume.value = String(pct);
+  el.musicVolume.setAttribute("aria-valuetext", silent ? `Đã tắt tiếng (${pct}%)` : `${pct}%`);
+  el.musicVolumeValue.textContent = `${pct}%`;
+}
+
+function saveMusicLevels(immediate) {
+  const { volume, muted } = festiveMusic.getLevels();
+  if (musicSaveTimer) clearTimeout(musicSaveTimer);
+  const dispatch = () => {
+    musicSaveTimer = null;
+    const api = getApi();
+    if (!api || typeof api.update_settings !== "function") return;
+    // Persist only: the reply snapshot is not applied, so a slow save never moves the slider back.
+    api.update_settings({ music_volume: Math.round(volume * 100), music_muted: muted }, 0).catch(() => {});
+  };
+  if (immediate) dispatch();
+  else musicSaveTimer = setTimeout(dispatch, 250);
+}
+
+function applySavedMusicLevels(cfg) {
+  if (musicTouched || !cfg) return;
+  if (cfg.music_volume !== undefined) festiveMusic.setVolume(Number(cfg.music_volume) / 100);
+  if (cfg.music_muted !== undefined) festiveMusic.setMuted(Boolean(cfg.music_muted));
+  renderMusicControls();
+}
+
 function applySnapshot(snapshot) {
   if (!snapshot) return;
+  applySavedMusicLevels(snapshot.config);
   const wasHydrated = hydrated;
   const wasServerRunning = prevServerRunning;
   appState = snapshot;
@@ -1036,8 +1020,7 @@ function openUnlockModal(intent = "unlock") {
   }
   modalKind = "unlock";
   unlockIntent = intent;
-  el.modalUnlockFields.hidden = false;
-  el.modalDomainFields.hidden = true;
+  showModalFields("unlock");
   el.modalError.hidden = true;
   el.unlockPass.value = "";
   el.unlockOtp.value = "";
@@ -1062,8 +1045,7 @@ function openDomainModal() {
     modalCloseTimer = null;
   }
   modalKind = "domain";
-  el.modalUnlockFields.hidden = true;
-  el.modalDomainFields.hidden = false;
+  showModalFields("domain");
   el.modalError.hidden = true;
   el.reportDomainInput.value = "";
   el.modalTitle.textContent = "Báo trang bị chặn nhầm";
@@ -1079,8 +1061,7 @@ function openResetPasswordModal() {
     modalCloseTimer = null;
   }
   modalKind = "reset_pw";
-  el.modalUnlockFields.hidden = true;
-  el.modalDomainFields.hidden = true;
+  showModalFields("");
   el.modalError.hidden = true;
   const isLan = appState && appState.mode === "lan-parent";
   const targetName = isLan ? "Server LAN / VM" : "Server cục bộ (localhost)";
@@ -1089,6 +1070,149 @@ function openResetPasswordModal() {
   el.modalBackdrop.hidden = false;
   requestAnimationFrame(() => el.modalBackdrop.classList.add("is-open"));
   el.btnModalSubmit.focus();
+}
+
+function showModalFields(kind) {
+  el.modalUnlockFields.hidden = kind !== "unlock";
+  el.modalDomainFields.hidden = kind !== "domain";
+  el.modalAccountFields.hidden = kind !== "account";
+  el.modalDeleteFields.hidden = kind !== "delete_account";
+  el.btnModalSubmit.textContent = kind === "delete_account" ? "Xóa tài khoản" : "Xác nhận";
+}
+
+function openModalShell(kind, title, desc, focusEl) {
+  if (modalCloseTimer) {
+    clearTimeout(modalCloseTimer);
+    modalCloseTimer = null;
+  }
+  modalKind = kind;
+  showModalFields(kind);
+  el.modalError.hidden = true;
+  el.modalTitle.textContent = title;
+  el.modalDesc.textContent = desc;
+  el.modalBackdrop.hidden = false;
+  requestAnimationFrame(() => el.modalBackdrop.classList.add("is-open"));
+  if (focusEl) focusEl.focus();
+}
+
+function openAccountModal() {
+  el.accountUser.value = "";
+  el.accountPass.value = "";
+  el.accountPass2.value = "";
+  const isLan = !appState || appState.mode !== "localhost";
+  el.accountTargetLan.checked = isLan;
+  el.accountTargetLocal.checked = !isLan;
+  openModalShell(
+    "account",
+    "Tạo tài khoản phụ huynh",
+    "Tài khoản dùng để đăng nhập trang web quản lý của Server đã chọn. " +
+      "Server đó cần được bật ít nhất một lần. Mật khẩu không hiện khi gõ.",
+    el.accountUser
+  );
+}
+
+const SERVER_NAMES = { lan: "Server LAN / VM", localhost: "Server cục bộ (localhost)" };
+
+function formatStamp(sec) {
+  if (!sec) return "";
+  return new Date(Number(sec) * 1000).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" });
+}
+
+function accountRow(target, acc) {
+  const row = document.createElement("div");
+  row.className = "account-row";
+  const main = document.createElement("div");
+  main.className = "account-main";
+  const name = document.createElement("div");
+  name.className = "account-name";
+  name.append(document.createTextNode(acc.login));
+  for (const [show, text] of [[acc.demo, "tài khoản mẫu"], [acc.two_step, "xác minh 2 bước"]]) {
+    if (!show) continue;
+    const tag = document.createElement("span");
+    tag.className = "account-tag";
+    tag.textContent = text;
+    name.append(tag);
+  }
+  const meta = document.createElement("div");
+  meta.className = "account-meta";
+  meta.textContent = `${acc.children} hồ sơ trẻ · ${acc.devices} thiết bị · tạo ${formatStamp(acc.created_at)}` +
+    (acc.last_login ? ` · đăng nhập gần nhất ${formatStamp(acc.last_login)}` : " · chưa đăng nhập");
+  main.append(name, meta);
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "mini-btn account-delete";
+  btn.textContent = "Xóa";
+  if (acc.demo) {
+    btn.disabled = true;
+    btn.title = "Tài khoản mẫu được tạo lại mỗi lần bật Server. Dùng Đặt lại để đổi mật khẩu.";
+  } else if (acc.children > 0) {
+    btn.disabled = true;
+    btn.title = "Còn hồ sơ trẻ: xóa hồ sơ trên trang web (Quyền riêng tư → Xóa dữ liệu hồ sơ này) trước.";
+  } else {
+    btn.title = `Xóa tài khoản ${acc.login} trên ${SERVER_NAMES[target]}`;
+    btn.addEventListener("click", () => openDeleteAccountModal(target, acc.login));
+  }
+  row.append(main, btn);
+  return row;
+}
+
+function renderParentAccounts(servers) {
+  if (!el.accountList) return;
+  const frag = document.createDocumentFragment();
+  let total = 0;
+  for (const target of ["lan", "localhost"]) {
+    const title = document.createElement("div");
+    title.className = "account-group-title";
+    title.textContent = SERVER_NAMES[target];
+    frag.append(title);
+    const rows = servers ? servers[target] : null;
+    if (rows && !Array.isArray(rows) && rows.error) {
+      const err = document.createElement("div");
+      err.className = "account-meta";
+      err.textContent = "Không đọc được: " + rows.error;
+      frag.append(err);
+    } else if (!Array.isArray(rows)) {
+      const none = document.createElement("div");
+      none.className = "account-meta";
+      none.textContent = "Chưa có cơ sở dữ liệu (Server này chưa được bật lần nào).";
+      frag.append(none);
+    } else {
+      total += rows.length;
+      for (const acc of rows) frag.append(accountRow(target, acc));
+    }
+  }
+  el.accountList.replaceChildren(frag);
+  el.accountListStatus.textContent =
+    `${total} tài khoản phụ huynh · cập nhật ${new Date().toLocaleTimeString("vi-VN")}. Chỉ xóa được tài khoản không còn hồ sơ trẻ.`;
+  requestAnimationFrame(syncTabPanelsHeight);
+}
+
+async function loadParentAccounts() {
+  const api = getApi();
+  if (!api || typeof api.list_parent_accounts !== "function" || accountsLoading) return;
+  accountsLoading = true;
+  el.accountListStatus.textContent = "Đang đọc danh sách tài khoản…";
+  try {
+    const res = await api.list_parent_accounts();
+    renderParentAccounts(res && res.servers);
+  } catch (err) {
+    el.accountListStatus.textContent = "Chưa đọc được danh sách tài khoản: " + (err && err.message ? err.message : String(err));
+  } finally {
+    accountsLoading = false;
+  }
+}
+
+function openDeleteAccountModal(target, login) {
+  pendingAccountDelete = { target, login };
+  el.deleteAccountConfirm.value = "";
+  el.deleteAccountLabel.textContent = `Gõ lại "${login}" để xác nhận`;
+  openModalShell(
+    "delete_account",
+    `Xóa tài khoản ${login}?`,
+    `Tài khoản sẽ bị xóa khỏi ${SERVER_NAMES[target]}. Các trang web đang đăng nhập bằng tài khoản này sẽ bị đăng xuất. ` +
+      "Không thể hoàn tác.",
+    el.deleteAccountConfirm
+  );
 }
 
 function closeModal() {
@@ -1133,6 +1257,51 @@ async function submitModal() {
       const snap = await api.reset_demo_parent_password();
       closeModal();
       applySnapshot(snap);
+    } else if (modalKind === "delete_account") {
+      const job = pendingAccountDelete;
+      if (!job) return;
+      if (el.deleteAccountConfirm.value.trim().toLowerCase() !== job.login) {
+        el.modalError.textContent = `Hãy gõ đúng "${job.login}" để xác nhận.`;
+        el.modalError.hidden = false;
+        return;
+      }
+      el.btnModalSubmit.disabled = true;
+      try {
+        const res = await api.delete_parent_account(job.target, job.login, el.deleteAccountConfirm.value.trim());
+        pendingAccountDelete = null;
+        closeModal();
+        renderParentAccounts(res && res.servers);
+      } finally {
+        el.btnModalSubmit.disabled = false;
+      }
+    } else if (modalKind === "account") {
+      const user = el.accountUser.value.trim();
+      if (!user || !el.accountPass.value) {
+        el.modalError.textContent = "Hãy nhập tên đăng nhập và mật khẩu.";
+        el.modalError.hidden = false;
+        return;
+      }
+      if (el.accountPass.value !== el.accountPass2.value) {
+        el.modalError.textContent = "Hai mật khẩu chưa khớp. Hãy nhập lại.";
+        el.modalError.hidden = false;
+        return;
+      }
+      el.btnModalSubmit.disabled = true;
+      try {
+        const target = el.accountTargetLocal.checked ? "localhost" : "lan";
+        const snap = await api.create_parent_account(user, el.accountPass.value, el.accountPass2.value, target);
+        closeModal();
+        applySnapshot(snap);
+        loadParentAccounts();
+        if (el.accountHint) {
+          const where = target === "lan" ? "Server LAN / VM" : "Server cục bộ (localhost)";
+          el.accountHint.textContent = `✓ Đã tạo tài khoản ${user} trên ${where}. Bật Server đó, bấm Mở trang web quản lý rồi đăng nhập.`;
+        }
+      } finally {
+        el.btnModalSubmit.disabled = false;
+        el.accountPass.value = "";
+        el.accountPass2.value = "";
+      }
     }
   } catch (err) {
     el.modalError.textContent = err && err.message ? err.message : String(err);
@@ -1192,6 +1361,28 @@ if (el.seasonSwitch) {
   });
 }
 
+if (el.musicMute && el.musicVolume) {
+  el.musicMute.addEventListener("click", () => {
+    musicTouched = true;
+    const { volume, muted } = festiveMusic.getLevels();
+    if (muted || volume === 0) {
+      festiveMusic.setMuted(false);
+      if (volume === 0) festiveMusic.setVolume(0.56);
+    } else {
+      festiveMusic.setMuted(true);
+    }
+    renderMusicControls();
+    saveMusicLevels(true);
+  });
+  el.musicVolume.addEventListener("input", () => {
+    musicTouched = true;
+    festiveMusic.setVolume(Number(el.musicVolume.value) / 100);
+    renderMusicControls();
+    saveMusicLevels(false);
+  });
+  el.musicVolume.addEventListener("change", () => saveMusicLevels(true));
+}
+
 el.themeSwitch.addEventListener("click", async () => {
   const cur = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
   const next = cur === "dark" ? "light" : "dark";
@@ -1240,46 +1431,21 @@ document.getElementById("btn-pick-ca").addEventListener("click", async () => {
   if (res && res.ok && res.snapshot) applySnapshot(res.snapshot);
 });
 
-document.getElementById("btn-parent-login").addEventListener("click", async () => {
+document.getElementById("btn-parent-register").addEventListener("click", () => openAccountModal());
+el.deleteAccountConfirm.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") submitModal();
+});
+document.getElementById("btn-refresh-accounts").addEventListener("click", () => loadParentAccounts());
+document.getElementById("btn-open-parent-web").addEventListener("click", async () => {
   const api = getApi();
   if (!api) return;
   showError("");
-  try {
-    const snap = await api.parent_login(el.parentUser.value.trim(), el.parentPass.value, el.parentOtp.value.trim());
-    applySnapshot(snap);
-  } catch (err) {
-    showError(err && err.message ? err.message : String(err));
+  if (!appState || !appState.server_running) {
+    showError("Server chưa chạy. Hãy bấm Khởi chạy / Bật Máy Mẹ trước khi mở trang web quản lý.");
+    return;
   }
-});
-
-document.getElementById("btn-gen-code").addEventListener("click", async () => {
-  const api = getApi();
-  if (!api) return;
-  showError("");
   try {
-    const snap = await api.generate_pairing_code(
-      childProfileSelect.getValue(),
-      expiresStepper.getValue(),
-      consentToggle.getChecked()
-    );
-    applySnapshot(snap);
-  } catch (err) {
-    showError(err && err.message ? err.message : String(err));
-  }
-});
-
-el.btnCopyCode.addEventListener("click", async () => {
-  const api = getApi();
-  const code = el.pairingCodeValue.textContent.trim();
-  if (api && code.length === 8) await api.copy_text(code, "mã ghép đôi");
-});
-
-document.getElementById("btn-list-devices").addEventListener("click", async () => {
-  const api = getApi();
-  if (!api) return;
-  try {
-    const snap = await api.list_parent_devices();
-    applySnapshot(snap);
+    await api.open_web_url("parent");
   } catch (err) {
     showError(err && err.message ? err.message : String(err));
   }
@@ -1514,6 +1680,7 @@ async function hydrateFromBackend() {
     const snap = await api.get_initial_state();
     if (!hydrated) {
       applySnapshot(snap);
+      if (activeTabId === "pairing") loadParentAccounts();
     }
     return true;
   } catch (err) {

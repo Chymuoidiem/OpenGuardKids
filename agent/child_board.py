@@ -1,7 +1,7 @@
 """Child dashboard shared by the Windows tray and the optional demo launcher."""
 from __future__ import annotations
 
-from collections import OrderedDict
+from collections import OrderedDict, deque
 import ctypes
 import ctypes.wintypes as _wintypes
 from datetime import date, datetime
@@ -205,8 +205,16 @@ PALETTES["christmas_light"] = PALETTES["christmas"]
 
 DAYS = ("Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ nhật")
 REQUEST_STATUS = {"pending": "Đang chờ", "reviewed": "Đã xem xét", "approved": "Đã duyệt", "rejected": "Đã từ chối"}
-TASK_STATUS = {"open": "Chưa gửi", "submitted": "Đang chờ duyệt", "approved": "Đã thưởng",
+TASK_STATUS = {"open": "Chưa gửi", "submitted": "Đã gửi · Chờ bố mẹ duyệt", "approved": "Đã thưởng",
                "rejected": "Chưa được duyệt", "expired": "Đã hết hạn"}
+# An optimistic "Đã gửi" stays until the server confirms the task left "open" or this many seconds pass.
+TASK_SENDING_SECONDS = 30
+LOG_LIMIT = 200
+# Opening a page refreshes at most this often. The device API allows 20 transparency and history
+# reads a minute; fast tab switching used to hit HTTP 429 and showed "Chưa gửi được" to the child.
+PAGE_REFRESH_SECONDS = 15
+LOG_KINDS = {"block": "Chặn", "notice": "Nhắc", "request": "Yêu cầu", "reply": "Bố mẹ trả lời",
+             "task": "Nhiệm vụ", "lock": "Khóa máy", "info": "Thông báo"}
 STATES = {
     "waiting_tray": "Đang kết nối với khay hệ thống.",
     "waiting_policy": "Đang tải quy tắc.",
@@ -2458,6 +2466,11 @@ class ChildBoard:
         self.refresh, self.submit_task = refresh, submit_task
         self.view = {}
         self.page = "home"
+        # D96: notices are written to this log (page "Nhật ký thông báo") instead of popping up
+        # the window or moving the child back to the main page. Kept in memory only (NT3).
+        self.log_entries: deque = deque(maxlen=LOG_LIMIT)
+        self.submitted_tasks: dict[str, float] = {}
+        self._last_page_refresh = float("-inf")
         self.banner = tk.StringVar(parent, STARTUP)
         self.feedback = tk.StringVar(parent)
         self.request_notice = tk.StringVar(parent)
@@ -2633,6 +2646,12 @@ class ChildBoard:
             role_fg="privacy_fg", role_bg="privacy_bg", role_hover="privacy_hover", role_border="privacy_border",
         )
         self.privacy_btn.tile.pack(side="left", fill="both", expand=True, padx=(0, 5))
+        self.log_btn = self.button(
+            self.links_frame, "☰  Nhật ký thông báo", lambda: self.open("log"), BLUE, SKY,
+            role_fg="access_btn_fg", role_bg="access_btn_bg", role_hover="access_btn_hover",
+            role_border="access_btn_border",
+        )
+        self.log_btn.tile.pack(side="left", fill="both", expand=True, padx=5)
         self.emergency_btn = self.button(
             self.links_frame, "Trợ giúp 111", emergency, ROSE, PINK,
             role_fg="emergency_fg", role_bg="emergency_bg", role_hover="emergency_hover", role_border="emergency_border",
@@ -3479,7 +3498,7 @@ class ChildBoard:
         self.ring.itemconfigure(self.clock, text=clock)
         self.ring.itemconfigure(self.caption, text="Không giới hạn" if clock == "∞" else "Còn lại hôm nay")
         self._update_ring_visual(fraction)
-        self.used.configure(text=duration(today["used_sec"]) if today else "—")
+        self.used.configure(text=duration(today.get("used_sec", 0)) if today else "—")
         self.total.configure(text=duration(total) if today else "—")
         reward = today.get("reward_sec", 0)
         details = []
@@ -3510,7 +3529,7 @@ class ChildBoard:
             "report": ("transparency",), "rules": ("transparency", "exceptions", "version"),
         }
         if any(previous.get(k) != view.get(k) for k in dependencies.get(self.page, ())):
-            self.render_detail()
+            self.render_detail(keep_scroll=True)
 
     def go_home(self):
         self.page = "home"
@@ -3527,8 +3546,44 @@ class ChildBoard:
         self.render_detail()
         self.canvas.yview_moveto(0)
         self.back.focus_set()
-        if page != "privacy" and self.reload["state"] == "normal":
+        now = time.monotonic()
+        if (page not in ("privacy", "log") and self.reload["state"] == "normal"
+                and now - self._last_page_refresh >= PAGE_REFRESH_SECONDS):
+            self._last_page_refresh = now
             self.refresh()
+
+    def add_log(self, text, kind="info"):
+        """Record a notice for the child's log page. Repeats within a minute are merged."""
+        text = " ".join(str(text or "").split())
+        if not text:
+            return
+        now = datetime.now()
+        if self.log_entries:
+            last_when, last_kind, last_text = self.log_entries[-1]
+            if last_text == text and (now - last_when).total_seconds() < 60:
+                return
+        self.log_entries.append((now, kind, text))
+        if self.page == "log":
+            self.render_detail(keep_scroll=True)
+
+    def _submit_task(self, task_id, title=""):
+        self.submitted_tasks[task_id] = time.monotonic()
+        self.submit_task(task_id)
+        self.add_log(f"Em đã gửi nhiệm vụ “{title}” để bố mẹ duyệt." if title else
+                     "Em đã gửi nhiệm vụ để bố mẹ duyệt.", "task")
+        if self.page == "tasks":
+            self.render_detail(keep_scroll=True)
+
+    def task_display_state(self, row):
+        """Server state, or "submitted" right after the child pressed the button (until confirmed)."""
+        task_id, state = row.get("id"), row.get("state")
+        sent_at = self.submitted_tasks.get(task_id)
+        if sent_at is None:
+            return state
+        if state != "open" or time.monotonic() - sent_at > TASK_SENDING_SECONDS:
+            self.submitted_tasks.pop(task_id, None)
+            return state
+        return "submitted"
 
     def section(self, title, lines, fg, bg):
         pal = self.palette()
@@ -3539,7 +3594,33 @@ class ChildBoard:
                 label(card, line, fg=str(pal["ink"]))
         return card
 
-    def render_detail(self):
+    def render_detail(self, *, keep_scroll=False):
+        """Rebuild the open page. A data problem shows a message instead of breaking the window."""
+        top = None
+        if keep_scroll:
+            try:
+                top = self.canvas.yview()[0]
+            except tk.TclError:
+                top = None
+        try:
+            self._render_detail_body()
+        except tk.TclError:
+            raise
+        except Exception:  # noqa: BLE001 - malformed or partial data must never close the child board
+            for widget in self.content.winfo_children():
+                widget.destroy()
+            pal = self.palette()
+            self.section("Chưa hiển thị được mục này",
+                         ["Em bấm Cập nhật để tải lại, hoặc quay về trang của em rồi mở lại nhé."],
+                         str(pal["amber"]), str(pal["peach"]))
+        if top:
+            try:
+                self.canvas.update_idletasks()
+                self.canvas.yview_moveto(top)
+            except tk.TclError:
+                pass
+
+    def _render_detail_body(self):
         for widget in self.content.winfo_children():
             widget.destroy()
         pal = self.palette()
@@ -3563,8 +3644,12 @@ class ChildBoard:
             if view.get("history_shortened"):
                 label(self.content, "Chỉ hiện những yêu cầu gần đây nhất.", fg=p_ink)
             for row in rows:
-                title = "Xin thêm giờ" if row["kind"] == "more_time" else f"Báo chặn nhầm · {row['domain']}"
-                self.section(title, [REQUEST_STATUS[row["status"]],
+                title = ("Xin thêm giờ" if row.get("kind") == "more_time"
+                         else f"Báo chặn nhầm · {row.get('domain') or ''}")
+                status = REQUEST_STATUS.get(row.get("status"), "Đang cập nhật")
+                if row.get("kind") == "blocked_by_mistake" and row.get("status") == "approved":
+                    status += " · Bố mẹ đã mở trang này cho em"
+                self.section(title, [status,
                                      "Bố mẹ nhắn em · " + row["feedback"] if row.get("feedback") else ""], p_rose, p_surface)
         elif self.page == "tasks":
             tasks = view.get("tasks") or []
@@ -3572,11 +3657,25 @@ class ChildBoard:
             if view.get("tasks_shortened"):
                 label(self.content, "Danh sách dài nên chỉ hiện một phần. Em có thể nhờ bố mẹ xem thêm.", fg=p_ink)
             for row in tasks:
-                card = self.section(row["title"], [row.get("description"),
-                                    f"{TASK_STATUS[row['state']]}  ·  Thưởng {duration(row['reward_sec'])}"], p_teal, p_surface)
-                if row["state"] == "open" and self.reload["state"] == "normal":
-                    self.button(card, "Em đã hoàn thành", lambda task=row["id"]: self.submit_task(task),
+                state = self.task_display_state(row)
+                card = self.section(row.get("title") or "Nhiệm vụ", [row.get("description"),
+                                    f"{TASK_STATUS.get(state, 'Đang cập nhật')}  ·  "
+                                    f"Thưởng {duration(row.get('reward_sec', 0))}"], p_teal, p_surface)
+                if state == "open" and self.reload["state"] == "normal":
+                    self.button(card, "Em đã hoàn thành",
+                                lambda task=row["id"], title=row.get("title") or "": self._submit_task(task, title),
                                 p_teal, p_mint).tile.pack(fill="x", pady=(6, 0))
+        elif self.page == "log":
+            entries = list(self.log_entries)[::-1]
+            self.section("Nhật ký thông báo của em", [
+                "Thông báo về chặn, nhắc giờ, yêu cầu và nhiệm vụ được ghi ở đây, mới nhất ở trên. "
+                "Nhật ký chỉ nằm trên máy này và sẽ xóa khi ứng dụng khởi động lại.",
+            ] if entries else ["Chưa có thông báo nào."], p_violet, p_lilac)
+            if entries:
+                self.section("Gần đây", [
+                    f"{when:%H:%M:%S}  ·  {LOG_KINDS.get(kind, 'Thông báo')}  ·  {text}"
+                    for when, kind, text in entries
+                ], p_blue, p_surface)
         elif not today:
             self.section("Chưa có số liệu", ["Em có thể bấm Cập nhật để thử lại."], p_amber, p_peach)
         elif self.page == "access":

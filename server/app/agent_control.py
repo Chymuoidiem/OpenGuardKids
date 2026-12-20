@@ -166,7 +166,7 @@ def issue_command(body: CommandCreate, request: Request):
         is_credit = body.kind == "add_15_minutes"
         if not is_credit:
             db.execute(update(AgentCommand).where(AgentCommand.device_id == device.id,
-                       AgentCommand.kind.in_(("lock_now", "cancel_lock", "unlock")),
+                       AgentCommand.kind.in_(("lock_now", "cancel_lock", "unlock", "cancel_unlock")),
                        AgentCommand.status.in_(PENDING)).values(status="expired", result="superseded"))
         row = AgentCommand(id=str(body.operation_id), actor=actor.user.id, device_id=device.id,
                            child_id=device.child_id, kind=body.kind, created_at=timestamp,
@@ -436,6 +436,46 @@ def request_history(child_id: UUID, request: Request, limit: int = Query(50, ge=
         return result
 
 
+REPORTED_DOMAIN_REASON = "Bố mẹ đã duyệt báo chặn nhầm của em."
+
+
+def allow_reported_domain(db, request, actor_id, child_id, domain):
+    """D95: approving a "blocked by mistake" report opens the domain at once.
+
+    Adds (or turns into) an explicit allow rule for the reported domain and its subdomains and
+    publishes it as a new policy revision, exactly like a parent edit in Lọc website. Returns
+    the new revision, or None when the domain was already allowed."""
+    from .policy import current_revision, draft_from_payload, save_revision
+    from .resources import filter_audit, summarize
+    from .schemas import PolicyDraft
+
+    child = db.get(Child, child_id)
+    current = current_revision(db, child_id)
+    if child is None or current is None or not domain:
+        return None
+    draft = draft_from_payload(current.payload)
+    rules = draft["domain_rules"]
+    existing = next((rule for rule in rules if rule["domain"] == domain), None)
+    if existing is not None:
+        if existing["action"] == "allow":
+            return None
+        existing.update(action="allow", reason=REPORTED_DOMAIN_REASON)
+    else:
+        if len(rules) >= 200:
+            raise ApiError(409, "domain_rules_full",
+                           "Bộ lọc đã có 200 quy tắc tên miền. Hãy xóa bớt quy tắc trước khi duyệt.")
+        rules.append({"id": new_id(), "domain": domain, "include_subdomains": True,
+                      "action": "allow", "reason": REPORTED_DOMAIN_REASON})
+    revision = save_revision(db, child, PolicyDraft.model_validate(draft), actor_id, now(request),
+                             previous=current)
+    before, after = filter_audit(current.payload), filter_audit(revision.payload)
+    changed = sorted(key for key in before.keys() | after.keys() if before.get(key) != after.get(key))
+    audit(db, request, actor_id, "policy.updated", revision.id, child_id=child_id,
+          old=summarize(current) | {"filters": before},
+          new=summarize(revision) | {"filters": after, "changed": changed})
+    return revision
+
+
 @router.patch("/agent/requests/{request_id}", response_model=ChildRequestView)
 def review_request(request_id: UUID, body: ChildRequestDecision, request: Request):
     with transaction(engine(request)) as db:
@@ -450,6 +490,8 @@ def review_request(request_id: UUID, body: ChildRequestDecision, request: Reques
                 from .quota import notify, reward
                 reward(db, row.child_id, 900, "request/" + row.id, now(request))
                 notify(db, row.child_id, now(request))
+            elif row.kind == "blocked_by_mistake" and row.status == "approved":
+                allow_reported_domain(db, request, actor.user.id, row.child_id, row.domain)
             audit(db, request, actor.user.id, "agent.request_reviewed", row.id, child_id=row.child_id,
                   old={"status": "pending"}, new={"status": row.status})
         elif (row.status, row.feedback) != (body.status, body.feedback):

@@ -34,7 +34,7 @@ class AgentCommand(Base):
     __table_args__ = (
         Index("ix_agent_commands_device_status", "device_id", "status", "created_at"),
         Index("ix_agent_commands_child_credit", "child_id", "kind", "created_at"),
-        CheckConstraint("kind IN ('lock_now','cancel_lock','unlock','add_15_minutes')", name="ck_agent_command_kind"),
+        CheckConstraint("kind IN ('lock_now','cancel_lock','unlock','cancel_unlock','add_15_minutes')", name="ck_agent_command_kind"),
         CheckConstraint("status IN ('pending','delivered','applied','failed','expired')", name="ck_agent_command_status"),
     )
 

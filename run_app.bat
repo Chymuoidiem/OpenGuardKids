@@ -6,6 +6,10 @@ set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"
 cd /d "%~dp0"
 
+rem Find Python 3.11+ x64 and uv even when they are not on PATH, then add them to PATH for this window.
+call :DISCOVER_PYTHON
+call :DISCOVER_UV
+
 if /i "%~1"=="--lan" goto :MODE_LAN
 if /i "%~1"=="--child" goto :MODE_CHILD
 if /i "%~1"=="--test" goto :PROJECT_PYTHON
@@ -36,6 +40,7 @@ if not exist "start_openguardkids.py" goto :RUN_DIRECT
 echo ========================================================
 echo   OPENGUARD KIDS - TRUNG TAM DIEU KHIEN VA GHEP DOI
 echo ========================================================
+call :SHOW_TOOLS
 set "TARGET_SCRIPT=start_openguardkids.py"
 set "TARGET_ARGS="
 set "USE_STAR_ARGS=1"
@@ -52,13 +57,10 @@ if exist ".venv\Scripts\python.exe" (
     )
 )
 if not exist "uv.lock" goto :FIND_STDLIB_PYTHON
-set "DESK_UV="
-where uv >nul 2>nul
-if not errorlevel 1 set "DESK_UV=uv"
-if not defined DESK_UV if exist "%USERPROFILE%\.local\bin\uv.exe" set "DESK_UV=%USERPROFILE%\.local\bin\uv.exe"
-if not defined DESK_UV goto :FIND_STDLIB_PYTHON
+call :ENSURE_UV
+if errorlevel 1 goto :FIND_STDLIB_PYTHON
 echo [THONG BAO] Dang dong bo moi truong Desktop WebView2 ^(.venv + pywebview^)...
-"%DESK_UV%" sync --locked --no-install-project
+call :UV_SYNC
 if exist ".venv\Scripts\python.exe" (
     ".venv\Scripts\python.exe" -c "import sys, webview; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
     if not errorlevel 1 (
@@ -84,6 +86,7 @@ goto :COLLECT_CHILD_ARGS
 echo ========================================================
 echo     OPENGUARD KIDS - CAI DAT TREN MAY CUA TRE
 echo ========================================================
+call :SHOW_TOOLS
 if not exist "install_child_agent.py" goto :NO_CHILD_SCRIPT
 goto :FIND_STDLIB_PYTHON
 
@@ -100,20 +103,14 @@ goto :COLLECT_LAN_ARGS
 echo ========================================================
 echo     OPENGUARD KIDS - KHOI CHAY SERVER QUA LAN / VM
 echo ========================================================
+call :SHOW_TOOLS
 if not exist "run_lan_server.py" goto :NO_LAN_SCRIPT
 
 :PROJECT_PYTHON
 if exist ".venv\Scripts\python.exe" goto :RUN_PROJECT
-set "UV_EXE=uv"
-where uv >nul 2>nul
-if not errorlevel 1 goto :SYNC_PROJECT
-set "UV_EXE=%USERPROFILE%\.local\bin\uv.exe"
-if exist "%UV_EXE%" goto :SYNC_PROJECT
-echo [LOI] Khong tim thay uv. Hay chay python -m pip install uv.
-exit /b 1
-
-:SYNC_PROJECT
-"%UV_EXE%" sync --locked --no-install-project
+call :ENSURE_UV
+if errorlevel 1 goto :NO_UV
+call :UV_SYNC
 if errorlevel 1 exit /b %ERRORLEVEL%
 
 :RUN_PROJECT
@@ -135,6 +132,7 @@ set "PY_RUN_CMD=.venv\Scripts\python.exe"
 goto :EXEC_PY
 
 :CHECK_PF
+rem An all-users Python in Program Files comes first: the child agent service must run from there.
 set "PF_PY="
 for /f "delims=" %%D in ('dir /b /ad /o-n "%ProgramFiles%\Python3*" 2^>nul') do call :TRY_PF "%ProgramFiles%\%%D\python.exe"
 if defined PF_PY goto :USE_PF_PY
@@ -155,30 +153,13 @@ set "PY_RUN_CMD=%PF_PY%"
 goto :EXEC_PY
 
 :CHECK_PYTHON
-where python >nul 2>nul
-if errorlevel 1 goto :CHECK_PY_LAUNCHER
-python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
-if errorlevel 1 goto :CHECK_PY_LAUNCHER
-set "PY_RUN_CMD=python"
+rem Python found on PATH, by the py launcher, under %LOCALAPPDATA%\Programs\Python or C:\PythonXY.
+if not defined PY_EXE goto :CHECK_UV
+set "PY_RUN_CMD=%PY_EXE%"
 goto :EXEC_PY
 
-:CHECK_PY_LAUNCHER
-where py >nul 2>nul
-if errorlevel 1 goto :CHECK_UV
-py -3 -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >nul 2>nul
-if errorlevel 1 goto :CHECK_UV
-if defined USE_STAR_ARGS goto :EXEC_PY3_STAR
-py -3 "%TARGET_SCRIPT%"%TARGET_ARGS%
-goto :CHECK_ERR
-
-:EXEC_PY3_STAR
-py -3 "%TARGET_SCRIPT%" %*
-goto :CHECK_ERR
-
 :CHECK_UV
-where uv >nul 2>nul
-if not errorlevel 1 goto :USE_UV
-if exist "%USERPROFILE%\.local\bin\uv.exe" goto :USE_LOCAL_UV
+if defined UV_EXE goto :USE_UV
 if defined ALLOW_DIRECT_FALLBACK goto :FALLBACK_DIRECT
 goto :NO_PYTHON
 
@@ -188,20 +169,11 @@ goto :RUN_DIRECT
 
 :USE_UV
 if defined USE_STAR_ARGS goto :USE_UV_STAR
-uv run --no-project python "%TARGET_SCRIPT%"%TARGET_ARGS%
+"%UV_EXE%" run --no-project python "%TARGET_SCRIPT%"%TARGET_ARGS%
 goto :CHECK_ERR
 
 :USE_UV_STAR
-uv run --no-project python "%TARGET_SCRIPT%" %*
-goto :CHECK_ERR
-
-:USE_LOCAL_UV
-if defined USE_STAR_ARGS goto :USE_LOCAL_UV_STAR
-"%USERPROFILE%\.local\bin\uv.exe" run --no-project python "%TARGET_SCRIPT%"%TARGET_ARGS%
-goto :CHECK_ERR
-
-:USE_LOCAL_UV_STAR
-"%USERPROFILE%\.local\bin\uv.exe" run --no-project python "%TARGET_SCRIPT%" %*
+"%UV_EXE%" run --no-project python "%TARGET_SCRIPT%" %*
 goto :CHECK_ERR
 
 :EXEC_PY
@@ -218,8 +190,90 @@ echo ========================================================
 echo        DANG KHOI DONG HE THONG OPENGUARD KIDS
 echo ========================================================
 if not exist "%~dp0run_app.ps1" goto :NO_PS1
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0run_app.ps1"%PS_ARGS%
+set "PS_EXE=powershell"
+where powershell >nul 2>nul
+if errorlevel 1 if exist "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" set "PS_EXE=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+"%PS_EXE%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0run_app.ps1"%PS_ARGS%
 goto :CHECK_ERR
+
+rem ---------------------------------------------------------------------------
+rem Python / uv discovery (subroutines; every path is quoted, nothing runs in a block)
+rem ---------------------------------------------------------------------------
+:DISCOVER_PYTHON
+set "PY_EXE="
+set "PY_DIR="
+for /f "delims=" %%P in ('where python 2^>nul') do call :TRY_PY "%%P"
+if not defined PY_EXE for /f "delims=" %%P in ('py -3 -c "import sys; print(sys.executable)" 2^>nul') do call :TRY_PY "%%P"
+if not defined PY_EXE call :TRY_PY_ROOT "%ProgramW6432%"
+if not defined PY_EXE call :TRY_PY_ROOT "%ProgramFiles%"
+if not defined PY_EXE call :TRY_PY_ROOT "%LOCALAPPDATA%\Programs\Python"
+if not defined PY_EXE call :TRY_PY_ROOT "%SystemDrive%"
+if not defined PY_EXE exit /b 0
+set "PATH=%PY_DIR%;%PY_DIR%Scripts;%PATH%"
+exit /b 0
+
+:TRY_PY_ROOT
+if defined PY_EXE exit /b 0
+if "%~1"=="" exit /b 0
+if not exist "%~1\" exit /b 0
+for /f "delims=" %%D in ('dir /b /ad /o-n "%~1\Python3*" 2^>nul') do call :TRY_PY "%~1\%%D\python.exe"
+exit /b 0
+
+:TRY_PY
+rem The Microsoft Store alias (WindowsApps\python.exe) fails this probe and is skipped.
+rem Only .exe: running a python.bat/.cmd shim (pyenv-win...) without CALL would end this script.
+if defined PY_EXE exit /b 0
+if /i not "%~x1"==".exe" exit /b 0
+if not exist "%~1" exit /b 0
+"%~1" -I -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) and sys.maxsize > 2**32 else 1)" >nul 2>nul
+if errorlevel 1 exit /b 0
+set "PY_EXE=%~f1"
+set "PY_DIR=%~dp1"
+exit /b 0
+
+:DISCOVER_UV
+set "UV_EXE="
+for /f "delims=" %%U in ('where uv 2^>nul') do if not defined UV_EXE if /i "%%~xU"==".exe" set "UV_EXE=%%U"
+if not defined UV_EXE if exist "%USERPROFILE%\.local\bin\uv.exe" set "UV_EXE=%USERPROFILE%\.local\bin\uv.exe"
+if not defined UV_EXE if defined PY_DIR if exist "%PY_DIR%Scripts\uv.exe" set "UV_EXE=%PY_DIR%Scripts\uv.exe"
+if not defined UV_EXE for /f "delims=" %%D in ('dir /b /ad /o-n "%APPDATA%\Python\Python3*" 2^>nul') do if not defined UV_EXE if exist "%APPDATA%\Python\%%D\Scripts\uv.exe" set "UV_EXE=%APPDATA%\Python\%%D\Scripts\uv.exe"
+if not defined UV_EXE exit /b 0
+for %%F in ("%UV_EXE%") do set "UV_DIR=%%~dpF"
+set "PATH=%UV_DIR%;%PATH%"
+exit /b 0
+
+:ENSURE_UV
+rem uv.exe, else "python -m uv", else install uv with pip (same as run_app.ps1).
+set "UV_VIA_PY="
+if defined UV_EXE exit /b 0
+if not defined PY_EXE exit /b 1
+"%PY_EXE%" -m uv --version >nul 2>nul
+if not errorlevel 1 goto :UV_MODULE_READY
+echo [THONG BAO] Chua co uv. Dang cai uv cho %PY_EXE% bang pip...
+"%PY_EXE%" -m pip install --user --disable-pip-version-check uv || "%PY_EXE%" -m pip install --disable-pip-version-check uv
+if errorlevel 1 exit /b 1
+call :DISCOVER_UV
+if defined UV_EXE exit /b 0
+"%PY_EXE%" -m uv --version >nul 2>nul
+if errorlevel 1 exit /b 1
+:UV_MODULE_READY
+set "UV_VIA_PY=1"
+exit /b 0
+
+:UV_SYNC
+if defined UV_EXE goto :UV_SYNC_EXE
+"%PY_EXE%" -m uv sync --locked --no-install-project
+exit /b %ERRORLEVEL%
+:UV_SYNC_EXE
+"%UV_EXE%" sync --locked --no-install-project
+exit /b %ERRORLEVEL%
+
+:SHOW_TOOLS
+if defined PY_EXE echo [Python] %PY_EXE%
+if not defined PY_EXE echo [Python] Chua tim thay Python 3.11+ 64-bit.
+if defined UV_EXE echo [uv] %UV_EXE%
+if not defined UV_EXE echo [uv] Chua tim thay uv.exe (se dung "python -m uv" hoac tu cai bang pip khi can).
+exit /b 0
 
 :NO_PS1
 echo [LOI] Khong tim thay file run_app.ps1 trong thu muc hien tai.
@@ -238,6 +292,12 @@ exit /b 1
 
 :NO_VENV
 echo [LOI] Khong tim thay Python trong .venv\Scripts\python.exe.
+pause
+exit /b 1
+
+:NO_UV
+echo [LOI] Khong tim thay uv va khong tu cai duoc.
+echo Hay cai Python 3.11+ x64 roi chay lenh: python -m pip install uv
 pause
 exit /b 1
 

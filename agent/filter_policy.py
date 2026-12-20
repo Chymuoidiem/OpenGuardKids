@@ -37,6 +37,19 @@ SAFETY_APPS = frozenset({
     "wininit.exe", "winlogon.exe", "wudfhost.exe", "python.exe", "pythonw.exe",
     "securityhealthsystray.exe", "utilman.exe", "osk.exe", "magnify.exe", "narrator.exe",
 })
+# Parts of the Windows shell that run as the child (Widgets board, Start, Search, the touch
+# keyboard, the WebView2 runtime used by Widgets). They are not apps a parent allows or blocks:
+# terminating them only makes Windows restart them, so the child board kept receiving new block
+# notices. Exempt only when the image lies in Windows' own install locations (see
+# activity_windows.system_component_image), so a renamed copy elsewhere is still enforced.
+SHELL_COMPONENT_APPS = frozenset({
+    "widgets.exe", "widgetservice.exe", "widgetboard.exe", "msedgewebview2.exe",
+    "searchhost.exe", "searchapp.exe", "startmenuexperiencehost.exe", "shellexperiencehost.exe",
+    "shellhost.exe", "textinputhost.exe", "lockapp.exe", "runtimebroker.exe",
+    "applicationframehost.exe", "taskhostw.exe", "dllhost.exe", "conhost.exe",
+    "backgroundtaskhost.exe", "smartscreen.exe", "useroobebroker.exe", "systemsettingsbroker.exe",
+})
+SAFETY_APPS = SAFETY_APPS | SHELL_COMPONENT_APPS
 APP_GROUPS = {
     "scratch.exe": "education", "scratch 3.exe": "education", "geogebra.exe": "education",
     "tuxmath.exe": "education", "tuxtype.exe": "education",

@@ -18,3 +18,4 @@ __pycache__/
 *.py[co]
 /data/
 /docs/evidence/*.xml
+/.ruff_cache/

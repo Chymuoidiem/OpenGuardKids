@@ -151,13 +151,104 @@ def reset_parent_password(root: Path = ROOT, *, lan: bool) -> str:
     return data["password"]
 
 
+def create_parent_account(root: Path = ROOT, *, lan: bool, login: str, password: str) -> str:
+    """Create a parent login in the local server database (server/seed/register.py).
+
+    Replaces the README PowerShell snippet. The password goes through stdin, never argv."""
+    database = parent_database_path(root, lan=lan)
+    if database is None:
+        raise ValueError("Chưa có cơ sở dữ liệu. Hãy bật server một lần trước.")
+    key_file = database.with_name(("lan" if lan else "demo") + "-master.key")
+    if not key_file.is_file():
+        raise ValueError(f"Thiếu tệp khóa {key_file.name} cạnh cơ sở dữ liệu.")
+    python = find_venv_python(root)
+    if python is None:
+        raise ValueError("Chưa có .venv. Hãy bật server một lần trước.")
+    result = subprocess.run(
+        [str(python), "-m", "server.seed.register", "--database-url", "sqlite:///" + database.resolve().as_posix(),
+         "--key-file", str(key_file.resolve())],
+        input=json.dumps({"login": login, "password": password}), cwd=str(root),
+        env=child_inst.utf8_subprocess_env(), capture_output=True, text=True, encoding="utf-8",
+        errors="replace", timeout=60, creationflags=child_inst.nowin_creationflags(),
+    )
+    lines = [line for line in result.stdout.splitlines() if line.strip().startswith("{")]
+    try:
+        data = json.loads(lines[-1])
+    except (IndexError, ValueError):
+        raise ValueError((result.stderr or result.stdout or "Không tạo được tài khoản.").strip()[-300:]) from None
+    if result.returncode != 0 or "login" not in data:
+        raise ValueError(data.get("error") or "Không tạo được tài khoản.")
+    return data["login"]
+
+
+def _run_account_tool(root: Path, *, lan: bool, args: list[str], stdin: str | None = None,
+                      need_key: bool = False) -> dict:
+    """Run server/seed/accounts.py for one server database and return its JSON answer."""
+    database = parent_database_path(root, lan=lan)
+    if database is None:
+        raise LookupError("Chưa có cơ sở dữ liệu. Hãy bật Server này một lần trước.")
+    python = find_venv_python(root)
+    if python is None:
+        raise ValueError("Chưa có .venv. Hãy bật server một lần trước.")
+    command = [str(python), "-m", "server.seed.accounts", *args,
+               "--database-url", "sqlite:///" + database.resolve().as_posix()]
+    if need_key:
+        key_file = database.with_name(("lan" if lan else "demo") + "-master.key")
+        if not key_file.is_file():
+            raise ValueError(f"Thiếu tệp khóa {key_file.name} cạnh cơ sở dữ liệu.")
+        command += ["--key-file", str(key_file.resolve())]
+    result = subprocess.run(
+        command, input=stdin, cwd=str(root), env=child_inst.utf8_subprocess_env(), capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=60, creationflags=child_inst.nowin_creationflags(),
+    )
+    lines = [line for line in result.stdout.splitlines() if line.strip().startswith("{")]
+    try:
+        data = json.loads(lines[-1])
+    except (IndexError, ValueError):
+        raise ValueError((result.stderr or result.stdout or "Không đọc được tài khoản.").strip()[-300:]) from None
+    if result.returncode != 0 or "error" in data:
+        raise ValueError(data.get("error") or "Không đọc được tài khoản.")
+    return data
+
+
+def list_parent_accounts(root: Path = ROOT) -> dict:
+    """Parent accounts of each local server: {"lan": [...] | None, "localhost": [...] | None}.
+
+    None means that server has no database yet. An unreadable database gives {"error": text}."""
+    result: dict = {}
+    for name, lan in (("lan", True), ("localhost", False)):
+        try:
+            result[name] = _run_account_tool(root, lan=lan, args=["list"])["accounts"]
+        except LookupError:
+            result[name] = None
+        except ValueError as exc:
+            result[name] = {"error": str(exc)}
+    return result
+
+
+def delete_parent_account(root: Path = ROOT, *, lan: bool, login: str) -> str:
+    """Delete a parent account without child profiles (see server/seed/accounts.py)."""
+    return _run_account_tool(root, lan=lan, args=["delete", "--login", login], need_key=True)["deleted"]
+
+
+def uv_exe_candidates() -> list[Path]:
+    """uv.exe places that are often missing from PATH: the standalone installer (~/.local/bin),
+    `pip install uv` into this Python (Scripts) and `pip install --user uv` (%APPDATA%\\Python)."""
+    candidates = [Path.home() / ".local" / "bin" / "uv.exe", Path(sys.executable).parent / "Scripts" / "uv.exe",
+                  Path(sys.base_prefix) / "Scripts" / "uv.exe"]
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        candidates.extend(sorted((Path(appdata) / "Python").glob("Python3*/Scripts/uv.exe"), reverse=True))
+    return list(dict.fromkeys(candidates))
+
+
 def find_uv_command(root: Path = ROOT) -> list[str] | None:
     which_uv = shutil.which("uv")
     if which_uv:
         return [which_uv]
-    local_uv = Path.home() / ".local" / "bin" / "uv.exe"
-    if local_uv.is_file():
-        return [str(local_uv)]
+    for local_uv in uv_exe_candidates():
+        if local_uv.is_file():
+            return [str(local_uv)]
     for py in (find_venv_python(root), Path(sys.executable)):
         if py and py.is_file():
             chk = subprocess.run(
@@ -1356,13 +1447,16 @@ def launch_tk_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = 
             "version": snap.get("policy_version"),
             "server_offline": not snap.get("online"),
         })
-        child_board.banner.set(
-            (snap.get("lock_notice") if snap.get("simulated_locked") else snap.get("notice"))
-            or "Ứng dụng đang chạy công khai theo quy tắc của phụ huynh."
-        )
+        notice = snap.get("lock_notice") if snap.get("simulated_locked") else snap.get("notice")
+        child_board.banner.set(notice or "Ứng dụng đang chạy công khai theo quy tắc của phụ huynh.")
+        if notice and notice != state.get("last_child_notice"):
+            child_board.add_log(notice, "lock" if snap.get("simulated_locked") else "notice")
+        state["last_child_notice"] = notice
         if snap.get("job_feedback") != state.get("last_child_feedback"):
             state["last_child_feedback"] = snap.get("job_feedback")
             child_board.feedback.set(snap.get("job_feedback") or "")
+            if snap.get("job_feedback") and snap["job_feedback"] != "Đã tải dữ liệu mới nhất.":
+                child_board.add_log(snap["job_feedback"], "request")
 
     def _apply_shell_lock_view():
         if state["child_locked"]:
