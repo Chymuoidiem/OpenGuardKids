@@ -3216,25 +3216,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
               </div>
             </div>
             <div class="card">
-              <h3>Quy tắc theo tên miền</h3>
-              <details id="domainEditor">
-                <summary id="domainEditorLabel">Thêm quy tắc</summary>
-                <form id="domainForm" class="feature-form">
-                  <label>Tên miền<input id="domainName" placeholder="example.org" maxlength="253" required></label>
-                  <label>Hành động<select id="domainAction"><option value="block">Chặn</option><option value="allow">Cho phép</option><option value="category">Lọc theo danh mục</option></select></label>
-                  <label id="domainCategoryField" class="full" hidden>Danh mục<select id="domainCategory"></select></label>
-                  <label class="full">Giải thích cho trẻ<input id="domainReason" maxlength="160"></label>
-                  <label class="toggle full"><input type="checkbox" class="visually-hidden" id="domainChildren" role="switch" checked><span class="toggle-track" aria-hidden="true"></span>Áp dụng cả tên miền con</label>
-                  <div class="feature-actions full"><button id="addDomain" type="submit">Thêm vào bản nháp</button><button id="cancelDomain" type="button" class="secondary">Hủy</button></div>
-                </form>
-              </details>
-              <div id="domains" class="feature-grid">
-                <div><h4>Danh sách cho phép</h4><ul id="domainAllowlist" class="feature-list"></ul></div>
-                <div><h4>Danh sách chặn</h4><ul id="domainBlocklist" class="feature-list"></ul></div>
-                <div><h4>Tên miền được gán danh mục</h4><ul id="domainClassifications" class="feature-list"></ul></div>
-              </div>
-            </div>
-            <div class="card">
               <h3>Ngoại lệ an toàn</h3>
               <p class="hint">Tổng đài 111, Cổng Cảnh sát PCCC/CNCH, máy chủ OpenGuard Kids và cổng trường đã xác minh được ưu tiên khi lọc DNS.</p>
               <ul id="safetyExceptions" class="feature-list" hidden></ul>
@@ -3244,7 +3225,27 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
                 <textarea id="schools" rows="4" placeholder="school.example" aria-describedby="schoolsHelp" autocapitalize="off" spellcheck="false"></textarea>
               </div>
             </div>
-            <div class="feature-actions filter-save"><button id="saveFilters" type="button">Lưu bộ lọc</button></div>
+            <div class="card">
+              <h3>Quy tắc theo tên miền</h3>
+              <p class="hint">Thêm từng tên miền vào danh sách lọc, rồi bấm “Lưu thay đổi” ở cuối danh sách để áp dụng.</p>
+              <details id="domainEditor">
+                <summary id="domainEditorLabel">Thêm quy tắc</summary>
+                <form id="domainForm" class="feature-form">
+                  <label>Tên miền<input id="domainName" placeholder="example.org" maxlength="253" required></label>
+                  <label>Hành động<select id="domainAction"><option value="block">Chặn</option><option value="allow">Cho phép</option><option value="category">Lọc theo danh mục</option></select></label>
+                  <label id="domainCategoryField" class="full" hidden>Danh mục<select id="domainCategory"></select></label>
+                  <label class="full">Giải thích cho trẻ<input id="domainReason" maxlength="160"></label>
+                  <label class="toggle full"><input type="checkbox" class="visually-hidden" id="domainChildren" role="switch" checked><span class="toggle-track" aria-hidden="true"></span>Áp dụng cả tên miền con</label>
+                  <div class="feature-actions full"><button id="addDomain" type="submit">Thêm vào danh sách lọc</button><button id="cancelDomain" type="button" class="secondary">Hủy</button></div>
+                </form>
+              </details>
+              <div id="domains" class="feature-grid">
+                <div><h4>Danh sách cho phép</h4><ul id="domainAllowlist" class="feature-list"></ul></div>
+                <div><h4>Danh sách chặn</h4><ul id="domainBlocklist" class="feature-list"></ul></div>
+                <div><h4>Tên miền được gán danh mục</h4><ul id="domainClassifications" class="feature-list"></ul></div>
+              </div>
+            </div>
+            <div class="feature-actions filter-save"><button id="saveFilters" type="button">Lưu thay đổi</button></div>
           </fieldset>
           <p id="filterSaveState" class="policy-state" role="status"></p>
         </section>

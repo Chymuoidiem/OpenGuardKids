@@ -461,3 +461,9 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | DEL06 | B | Launcher tạo tài khoản phụ huynh, hộp thoại thông tin trẻ, tự dò Python/uv ngoài PATH (D98) | 3 ca launcher + thử `run_app.bat` với PATH chỉ còn `C:\WINDOWS\system32` | PASS (máy phát triển) |
 | F2 ứng dụng | B | Widgets và thành phần shell Windows không bị chặn (D99) | `test_widgets_and_shell_components_are_exempt_only_from_windows_locations` | PASS (tự động) · NOT TESTED trên VM |
 
+## Bảng điều khiển phụ huynh (21/12/2026)
+
+| Mục | Mức | Nội dung | Kiểm thử | Trạng thái |
+|---|---|---|---|---|
+| F2, F4 | B | Thêm tên miền rồi lưu danh sách, mở hoặc hủy mở trên từng thiết bị (D102) | `test_domain_form_adds_to_list_before_final_save`, `test_remote_unlock_tracks_delivery_and_override_per_device`, Chrome | PASS (API và giao diện) |
+| F406 | T | Đổi giữa tạm nghỉ và hủy trên cùng một nút của hồ sơ (D102) | `test_ui5_pause_and_audit_remain_scoped`, Chrome sau khi tải lại | PASS (API và giao diện) |

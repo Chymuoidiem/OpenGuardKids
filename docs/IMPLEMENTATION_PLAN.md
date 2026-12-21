@@ -483,3 +483,7 @@ Bước tiếp theo của P13 là nghiệm thu gói mới trên hai máy Windows
 
 Đã xử lý 12 mục trong ghi chú (D94–D99). Bước tiếp theo trên VM được phép: cài lại gói Máy Con, kiểm tra Widgets không bị đóng ở hồ sơ Chặt chẽ, ngắt Máy Mẹ trong lúc trẻ dùng máy (không khóa, khóa khi hết số dư), duyệt báo chặn nhầm rồi mở lại trang, gửi và hủy "Mở giới hạn tạm thời".
 
+
+## Điều khiển từ xa và lọc web (21/12/2026)
+
+Đã kiểm tra UI-4 và UI-5 theo D102 trên trình duyệt và API. Bước tiếp theo trên VM được phép là đối chiếu thời điểm Máy Con áp dụng, hủy và hết hạn mở giới hạn với trạng thái nút trên dashboard.

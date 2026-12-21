@@ -10,14 +10,14 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select, text
+from sqlalchemy import case, func, select, text
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from agent.filter_policy import (CATEGORY_NAMES, catalog_category, category_action, category_budget_group,
                                  category_slot_open, decide_category, load_catalog, match_domain_rule, study_slot_open, suffixes)
 
-from .agent_models import AgentChildRequest, AgentPresence
+from .agent_models import AgentChildRequest, AgentCommand, AgentPresence
 from .http import ApiError, browser, engine, now, owned_child
 from .privacy import ACTIVITY_AGE
 from .models import Device, PolicyVersion, events
@@ -137,6 +137,34 @@ def day_quota_summary(day_iso, base, reward, used, reserved, study_used, blocked
 
 
 def device_presences(db, child_id, stamp):
+    # A locked Windows session can also be caused by quota or schedule. Only a
+    # live lock_now command can be cancelled by the parent's lock button.
+    active_lock = (
+        (AgentCommand.kind == "lock_now")
+        & (AgentCommand.expires_at > stamp)
+        & AgentCommand.status.in_(("pending", "delivered", "applied"))
+    )
+    lock_status = (
+        select(case((active_lock, AgentCommand.status)))
+        .where(AgentCommand.device_id == Device.id, AgentCommand.child_id == child_id,
+               AgentCommand.kind.in_(("lock_now", "cancel_lock", "unlock")))
+        # Commands have second-resolution timestamps. SQLite rowid breaks ties.
+        .order_by(AgentCommand.created_at.desc(), text("agent_commands.rowid DESC"))
+        .limit(1).scalar_subquery()
+    )
+    # An acknowledged unlock lasts 15 minutes from application. Until then,
+    # the delivery deadline applies. A failed or timed-out cancellation does
+    # not revoke an override that was already applied on the device.
+    in_flight = AgentCommand.status.in_(("pending", "delivered")) & (AgentCommand.expires_at > stamp)
+    applied = AgentCommand.status == "applied"
+    active_unlock = (AgentCommand.kind == "unlock") & (in_flight | (AgentCommand.applied_at + 900 > stamp))
+    unlock_status = (
+        select(case((active_unlock, AgentCommand.status)))
+        .where(AgentCommand.device_id == Device.id, AgentCommand.child_id == child_id,
+               AgentCommand.kind.in_(("unlock", "cancel_unlock", "lock_now")), in_flight | applied)
+        .order_by(AgentCommand.created_at.desc(), text("agent_commands.rowid DESC"))
+        .limit(1).scalar_subquery()
+    )
     return [
         {
             "id": device.id,
@@ -144,11 +172,13 @@ def device_presences(db, child_id, stamp):
             "online": bool(device.status == "active" and presence and presence.last_heartbeat > stamp - 125),
             "last_heartbeat": presence.last_heartbeat if presence else None,
             "agent_state": presence.agent_state if presence else None,
+            "remote_lock": lock if device.status == "active" else None,
+            "remote_unlock": unlock if device.status == "active" else None,
             "queued_events": presence.queued_events if presence else 0,
             "applied_version": device.current_policy_version,
         }
-        for device, presence in db.execute(
-            select(Device, AgentPresence)
+        for device, presence, lock, unlock in db.execute(
+            select(Device, AgentPresence, lock_status, unlock_status)
             .outerjoin(AgentPresence, AgentPresence.device_id == Device.id)
             .where(Device.child_id == child_id)
             .order_by(Device.enrolled_at, Device.id)

@@ -1806,16 +1806,13 @@ function currentParentScope() {
 
 const remoteActions = {
   lock_now:{title:'Khóa máy ngay', icon:'lock', tone:'danger',
-    description:'Yêu cầu OpenGuard Kids khóa phiên Windows trên thiết bị đã chọn.'},
-  cancel_lock:{title:'Hủy khóa máy ngay', icon:'lock-open', tone:'neutral',
-    description:'Hủy lệnh Khóa máy ngay: OpenGuard Kids ngừng khóa lại máy. Lịch và hạn mức vẫn giữ nguyên. ' +
-      'Màn hình đã khóa thì trẻ mở bằng mật khẩu Windows của mình.'},
+    description:'Khóa phiên Windows trên thiết bị đã chọn. Lệnh có hiệu lực trong 60 giây.'},
+  cancel_lock:{title:'Gỡ khóa máy', icon:'lock-open', tone:'success',
+    description:'Hủy lệnh khóa ngay. Trẻ vẫn cần đăng nhập Windows nếu màn hình đã khóa. Lịch và hạn mức vẫn áp dụng.'},
   unlock:{title:'Mở giới hạn tạm thời', icon:'lock-open', tone:'success',
-    description:'Gỡ khóa OpenGuard Kids và cho phép bỏ qua giới hạn thời gian trong 15 phút trên máy đã chọn. ' +
-      'Có thể kết thúc sớm bằng Hủy mở giới hạn tạm thời.'},
+    description:'Bỏ qua giới hạn thời gian trên máy đã chọn trong 15 phút. Bạn có thể hủy sớm.'},
   cancel_unlock:{title:'Hủy mở giới hạn tạm thời', icon:'lock', tone:'neutral',
-    description:'Kết thúc sớm lệnh Mở giới hạn tạm thời trên máy đã chọn: lịch và hạn mức áp dụng lại ngay. ' +
-      'Lệnh này không tự khóa máy.'},
+    description:'Hủy yêu cầu mở hoặc áp dụng lại lịch và hạn mức trên máy đã chọn. Lệnh này không tự khóa máy.'},
   add_15_minutes:{title:'Cộng thêm 15 phút', icon:'clock-3', tone:'success',
     description:'Cộng 15 phút vào hạn mức chung của hồ sơ hôm nay. Lệnh gửi tới máy đã chọn để theo dõi xác nhận.'},
   pause:{title:'Tạm nghỉ 2 giờ', icon:'hourglass', tone:'warning',
@@ -1917,6 +1914,14 @@ function renderProfile() {
 function setRemoteAvailability() {
   const select = $('remoteDevice');
   const device = deviceRows.find(row => row.id === select.value);
+  const lock = device?.remote_lock;
+  const unlock = device?.remote_unlock;
+  const unlockStillActive = Boolean(unlock);
+  updateRemoteButton('lock_now', lock ? 'cancel_lock' : 'lock_now',
+    lock && (lock === 'applied' ? 'Đã áp dụng lệnh khóa' : 'Đang chờ xác nhận khóa máy'));
+  updateRemoteButton('unlock', unlockStillActive ? 'cancel_unlock' : 'unlock',
+    unlock && (unlock === 'applied' ? 'Đang mở giới hạn tạm thời' : 'Đang chờ xác nhận mở giới hạn'));
+  updateRemoteButton('pause', pauseUntil ? 'resume' : 'pause', pauseUntil && 'Đang tạm nghỉ');
   select.disabled = !device || remoteBusy;
   $('remoteDeviceStatus').textContent = deviceReadError ? 'Chưa xác minh được danh sách thiết bị. Hãy cập nhật ở mục Thiết bị.' :
     !device ? 'Chưa có thiết bị đang ghép đôi.' :
@@ -1924,7 +1929,7 @@ function setRemoteAvailability() {
         'Chưa rõ kết nối · Lệnh có thể chờ và hết hạn') +
       (device.last_heartbeat ? ' · Liên lạc gần nhất ' + timestampLabel(device.last_heartbeat, policy.timezone) : ' · Chưa có heartbeat');
   for (const [kind, control] of remoteButtons) {
-    const unavailable = kind === 'pause' ? !policy : kind === 'resume' ? !pauseUntil : !device;
+    const unavailable = kind === 'pause' ? !policy : !device;
     control.disabled = remoteBusy || unavailable;
   }
 }
@@ -2045,35 +2050,48 @@ function renderPause(endsAt, cancelled = false) {
   setRemoteAvailability();
 }
 
-for (const [kind, {title, description, icon, tone}] of Object.entries(remoteActions)) {
+function updateRemoteButton(id, kind, heading) {
+  const control = remoteButtons.get(id);
+  const {title, description, icon, tone} = remoteActions[kind];
+  const itemTitle = heading || title;
+  const item = control.closest('li');
+  if (control.dataset.kind === kind && item.querySelector('h3').textContent === itemTitle) return;
+  const left = item.querySelector('.feature-item');
+  left.querySelector('.metric-icon')?.remove();
+  left.prepend(featureIcon(icon, tone));
+  item.querySelector('h3').textContent = itemTitle;
+  item.querySelector('.hint').textContent = description;
+  control.textContent = {lock_now:'Khóa máy', add_15_minutes:'Cộng 15 phút', pause:'Tạm nghỉ'}[kind] || title;
+  control.className = tone === 'danger' ? 'danger' : 'secondary';
+  control.dataset.kind = kind;
+}
+
+for (const kind of ['lock_now', 'unlock', 'add_15_minutes', 'pause']) {
   const item = node('li');
   item.className = 'management-row';
   const left = node('div');
   left.className = 'feature-item';
   const body = node('div');
-  const help = node('p', description);
+  const help = node('p');
   help.id = kind + 'Help';
   help.className = 'hint';
-  body.append(node('h3', title), help);
-  left.append(featureIcon(icon, tone), body);
-  const control = node('button', {
-    lock_now:'Gửi lệnh khóa', cancel_lock:'Gửi lệnh hủy khóa', unlock:'Gửi lệnh mở', cancel_unlock:'Gửi lệnh hủy mở',
-    add_15_minutes:'Cộng 15 phút',
-    pause:'Tạm nghỉ', resume:'Hủy tạm nghỉ',
-  }[kind]);
+  body.append(node('h3'), help);
+  left.append(body);
+  const control = node('button');
   control.id = kind;
   control.type = 'button';
-  control.className = tone === 'danger' ? 'danger' : 'secondary';
   control.setAttribute('aria-describedby', help.id);
   control.disabled = true;
-  control.onclick = () => run(() => performRemoteAction(kind));
+  control.onclick = () => run(() => performRemoteAction(control));
   remoteButtons.set(kind, control);
   item.append(left, control);
   $('remoteActions').append(item);
+  updateRemoteButton(kind, kind);
 }
 
-async function performRemoteAction(kind) {
-  if (remoteBusy || parentScopeState !== 'ready' || remoteButtons.get(kind).disabled) return;
+async function performRemoteAction(control) {
+  const kind = control.dataset.kind;
+  if (remoteBusy || parentScopeState !== 'ready' || control.disabled) return;
   const scope = currentParentScope();
   const {title, description, tone} = remoteActions[kind];
   const device = deviceRows.find(row => row.id === $('remoteDevice').value);
@@ -2085,6 +2103,10 @@ async function performRemoteAction(kind) {
   remoteBusy = true;
   try {
     if (!await confirmAction(title + '?', context + description, 'Xác nhận', tone === 'danger') || !scope.current()) return;
+    if (control.dataset.kind !== kind || (!isPause && device.id !== $('remoteDevice').value)) {
+      $('commandNotice').textContent = 'Thiết bị hoặc trạng thái điều khiển đã thay đổi. Hãy kiểm tra lại trước khi gửi lệnh.';
+      return;
+    }
     setRemoteAvailability();
     if (isPause) {
       const key = 'pause/' + scope.id;
@@ -2101,7 +2123,19 @@ async function performRemoteAction(kind) {
       const {data} = await api('/commands', 'POST', {...body, operation_id:operation(key, body)});
       pending.delete(key);
       sessionCommands.set(data.id, data);
-      if (scope.current()) renderCommandHistory();
+      if (scope.current()) {
+        const target = deviceRows.find(row => row.id === device.id);
+        if (target && ['pending', 'delivered', 'applied'].includes(data.status)) {
+          if (kind === 'lock_now' || kind === 'unlock') {
+            target.remote_lock = kind === 'lock_now' ? data.status : null;
+            target.remote_unlock = kind === 'unlock' ? data.status : null;
+          } else if (kind === 'cancel_lock') target.remote_lock = null;
+          else if (kind === 'cancel_unlock') target.remote_unlock = null;
+          lastLiveDevicesKey = null;
+          setRemoteAvailability();
+        }
+        renderCommandHistory();
+      }
     }
     if (scope.current()) {
       await showAudit(scope.id, false);
@@ -2111,16 +2145,6 @@ async function performRemoteAction(kind) {
     remoteBusy = false;
     setRemoteAvailability();
   }
-}
-
-// "Mở giới hạn tạm thời" lasts 15 minutes on the device (agent override_until = applied + 900 s).
-function unlockStillActive(command, commands) {
-  if (command.kind !== 'unlock' || command.result === 'superseded' ||
-      !['pending', 'delivered', 'applied'].includes(command.status)) return false;
-  const started = command.applied_at || command.created_at;
-  if (Date.now() / 1000 >= started + 900) return false;
-  return !commands.some(other => other.device_id === command.device_id && other.created_at > command.created_at &&
-    ['cancel_unlock', 'lock_now', 'unlock'].includes(other.kind) && other.status !== 'failed');
 }
 
 function renderCommandHistory() {
@@ -2137,21 +2161,6 @@ function renderCommandHistory() {
     const state = command.result === 'superseded' ? ['Lệnh đã được thay thế', 'neutral'] :
       commandStates[command.status] || ['Chưa rõ trạng thái', 'neutral'];
     entry.append(context, badge(...state));
-    if (unlockStillActive(command, commands)) {
-      const cancel = node('button', 'Hủy');
-      cancel.type = 'button';
-      cancel.className = 'secondary';
-      cancel.setAttribute('aria-label', 'Hủy mở giới hạn tạm thời trên ' + deviceLabel({id:command.device_id}));
-      cancel.disabled = remoteBusy;
-      cancel.onclick = () => run(async () => {
-        const select = $('remoteDevice');
-        if (![...select.options].some(option => option.value === command.device_id)) return;
-        select.value = command.device_id;
-        setRemoteAvailability();
-        await performRemoteAction('cancel_unlock');
-      });
-      entry.append(cancel);
-    }
     return entry;
   });
   $('commandHistory').replaceChildren(...(rows.length ? rows : [node('li', 'Chưa gửi lệnh nào trong phiên này.')]));
@@ -4329,7 +4338,11 @@ $('appDefaultForm').onsubmit = event => {
   });
 };
 $('saveFilters').onclick = () => saveEditor('filterSaveState', draft => {
-  if (hasDomainFormInput()) throw Error('Thêm quy tắc đang nhập vào bản nháp hoặc bấm Hủy trước khi lưu.');
+  if (hasDomainFormInput()) {
+    $('domainEditor').open = true;
+    $('addDomain').focus();
+    throw Error('Bấm “' + $('addDomain').textContent + '” hoặc “Hủy” trước khi lưu thay đổi.');
+  }
   const lines = id => $(id).value.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
   draft.f2 = {...draft.f2, block_doh:$('blockDoh').checked,
     doh_endpoints:lines('dohEndpoints'), verified_schools:lines('schools')};
@@ -4376,7 +4389,7 @@ for (const id of ['newPresetOptions', 'editPresetOptions']) {
 let editingDomainId = null;
 
 function hasDomainFormInput() {
-  return $('domainEditor').open && !!(editingDomainId || $('domainName').value.trim() || $('domainReason').value.trim());
+  return !!(editingDomainId || $('domainName').value.trim() || $('domainReason').value.trim());
 }
 
 function categoryAction(key) {
@@ -4468,7 +4481,7 @@ function resetDomainForm() {
   $('domainAction').onchange();
   $('domainEditor').open = false;
   $('domainEditorLabel').textContent = 'Thêm quy tắc';
-  $('addDomain').textContent = 'Thêm vào bản nháp';
+  $('addDomain').textContent = 'Thêm vào danh sách lọc';
 }
 
 function renderDomains() {
@@ -4501,14 +4514,14 @@ function renderDomains() {
         $('domainReason').value = rule.reason || '';
         $('domainChildren').checked = rule.include_subdomains;
         $('domainEditorLabel').textContent = 'Sửa quy tắc';
-        $('addDomain').textContent = 'Cập nhật bản nháp';
+        $('addDomain').textContent = 'Cập nhật danh sách lọc';
         $('domainEditor').open = true;
         $('domainName').focus();
       }), button('Xóa', async () => {
         domainDraft = domainDraft.filter(entry => entry.id !== rule.id);
         if (editingDomainId === rule.id) resetDomainForm();
         renderDomains();
-        setPolicyFeedback('filterSaveState', 'Đã bỏ quy tắc khỏi bản nháp. Bấm Lưu bộ lọc để áp dụng.');
+        setPolicyFeedback('filterSaveState', 'Đã xóa quy tắc khỏi danh sách lọc. Bấm “Lưu thay đổi” để áp dụng.');
         $('domainEditorLabel').focus();
       }));
       row.append(actions);
@@ -4531,7 +4544,7 @@ function toggleDomainRule(rule, target) {
   if (!saved || saved.action !== rule.action) {
     rule.action = target;
     renderDomains();
-    setPolicyFeedback('filterSaveState', 'Đã cập nhật bản nháp. Bấm Lưu bộ lọc để áp dụng.');
+    setPolicyFeedback('filterSaveState', 'Đã cập nhật danh sách lọc. Bấm “Lưu thay đổi” để áp dụng.');
     focusDomainRule(rule.id, 'domainEditorLabel');
     return;
   }
@@ -4593,7 +4606,7 @@ $('domainForm').onsubmit = event => {
   try {
     const domain = normalizedDomain($('domainName').value);
     const existing = domainDraft.find(rule => rule.domain === domain);
-    if (editingDomainId && existing && editingDomainId !== existing.id) throw Error('Tên miền đã có trong bản nháp.');
+    if (editingDomainId && existing && editingDomainId !== existing.id) throw Error('Tên miền đã có trong danh sách lọc.');
     const rule = editingDomainId ? domainDraft.find(row => row.id === editingDomainId) : existing;
     const values = {
       domain, action:$('domainAction').value, include_subdomains:$('domainChildren').checked,
@@ -4605,8 +4618,9 @@ $('domainForm').onsubmit = event => {
     else domainDraft.push({id:crypto.randomUUID(), ...values});
     renderDomains();
     resetDomainForm();
-    setPolicyFeedback('filterSaveState', 'Đã cập nhật bản nháp. Bấm Lưu bộ lọc để áp dụng.');
-    $('domainEditorLabel').focus();
+    const message = rule ? 'Đã cập nhật ' + domain : 'Đã thêm ' + domain + ' vào danh sách lọc';
+    setPolicyFeedback('filterSaveState', message + '. Bấm “Lưu thay đổi” để áp dụng.');
+    $('saveFilters').focus();
   } catch (error) {
     setPolicyFeedback('filterSaveState', error.message, 'danger');
     $('domainName').focus();
