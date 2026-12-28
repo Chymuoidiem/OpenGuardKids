@@ -21,4 +21,4 @@ Tài liệu này khai báo phần nào của dự án có sự hỗ trợ của 
 
 1. Bổ sung tên công cụ, phiên bản và người dùng cho các phiên P00 → Task 5.
 2. Ghi người trong nhóm đã đọc lại từng module (server, agent, dashboard, scripts) và ngày đọc.
-3. Đính kèm bằng chứng VM khi chạy xong danh sách [Windows E2E](WINDOWS_E2E_CHECKLIST.md).
+3. Đính kèm bằng chứng VM khi chạy xong danh sách [Windows E2E](TEST_PLAN.md#nghiệm-thu-trên-windows).

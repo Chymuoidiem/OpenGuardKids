@@ -41,7 +41,7 @@ OpenAPI có ở `/openapi.json`. Mọi đường dẫn trong bảng dùng tiền
 | `POST /heartbeat`, `POST /agent/control` | Bearer thiết bị. Trả nonce, epoch, thời gian server, version hiện hành, credit trong ngày và lệnh đang chờ. Heartbeat gửi thêm boot ID, sequence, policy version, trạng thái Tray, độ dài queue và `quota_used_sec`. |
 | `GET /devices/{id}/agent-status` | Parent hoặc child-view được cấp scope xem hai mốc heartbeat gần nhất cùng lần khởi động, trạng thái Tray và `quota_used_sec` của lần nhận gần nhất. |
 | `WSS /ws/device/{id}` | Bearer header phải khớp ID trong path. Frame `{"type":"control_changed"}` đánh thức client gọi HTTPS control; không chứa token hay dữ liệu trẻ. |
-| `POST /commands`, `GET /commands/{id}`, `POST /commands/{id}/ack` | Parent tạo/đọc lệnh cho thiết bị sở hữu, device đích ACK. `operation_id` là UUID idempotency, `ttl_seconds` 30–3600. Credit 900 giây thuộc hồ sơ và được ghi một lần vào quota ledger F1. |
+| `POST /commands`, `GET /commands/{id}`, `POST /commands/{id}/ack` | Parent tạo/đọc lệnh cho thiết bị sở hữu, device đích ACK. `operation_id` là UUID idempotency, `ttl_seconds` từ 30 đến 3.600 giây. Riêng `lock_now` cho phép tối đa 43.200 giây (12 giờ). Credit 900 giây thuộc hồ sơ và được ghi một lần vào quota ledger F1. |
 | `POST /events/batch` | Bearer thiết bị; tối đa 100 event đúng bảy trường. Trả `batch_id` và số hàng đã nhận; retry cùng UUID và nội dung không ghi lần hai. |
 | `GET /children/{id}/transparency`, `GET /children/{id}/agent-requests` | Device, parent hoặc child-view cùng scope; tổng app đã đồng bộ, lịch sử phiên bản, credit trong ngày và lịch sử yêu cầu. |
 | `POST /agent/requests`, `PATCH /agent/requests/{id}` | Thiết bị gửi yêu cầu có UUID thao tác. Phụ huynh quyết định và phản hồi. Duyệt xin thêm giờ cấp 900 giây một lần. Vẫn hỗ trợ trạng thái `reviewed` của phiên bản cũ. |
@@ -59,6 +59,21 @@ Bảng Windows lấy thống kê tuần hiện tại, bốn tuần gần nhất,
 
 `POST /children` và `PUT /policy/{child_id}` hỗ trợ `Idempotency-Key` trong 24 giờ. Phản hồi token và mã ghép đôi chỉ cấp trong lần thành công để tránh lưu plaintext có thể phát lại. Khi PUT policy, gửi ETag hiện tại (ví dụ `If-Match: "1"`) và `PolicyDraft` theo OpenAPI. Lược bỏ metadata revision và trường `actor` trong từng rule khi chuyển từ payload đọc sang draft chỉnh sửa.
 
+
+## Phiên bản và xác nhận chính sách
+
+Lưu chính sách qua `PUT /policy/{child_id}` với ETag hiện hành. Máy chủ tạo phiên bản mới và trả 412 nếu ETag đã cũ. Máy Con tải bản chính sách đã ký, kiểm tra thiết bị, phiên bản và thời hạn, rồi gửi `ACK` kèm phiên bản, digest và kết quả áp dụng. Mỗi hồ sơ có thể xem phiên bản cũ bằng tham số `?version=N`.
+
+## Thao tác trên dashboard
+
+| Thao tác | Yêu cầu của trình duyệt | Khi nào thay đổi có hiệu lực |
+|---|---|---|
+| Thêm tên miền | **Thêm vào danh sách lọc** cập nhật danh sách trên trang. **Lưu thay đổi** gửi `PUT /policy/{child_id}` với `If-Match`. | Máy Con áp dụng sau khi nhận phiên bản chính sách mới. |
+| Khóa hoặc gỡ khóa một máy | `POST /commands` với `lock_now` hoặc `cancel_lock` | Thời hạn khóa tính từ khi tạo lệnh. Máy nhận trễ chỉ khóa trong thời gian còn lại đến `expires_at`. Gỡ khóa dừng việc khóa lại sau khi đăng nhập. |
+| Mở hoặc hủy mở giới hạn một máy | `POST /commands` với `unlock` hoặc `cancel_unlock` | Lệnh mở có 60 giây để giao khi gửi từ dashboard. Thời gian mở 15 phút bắt đầu khi thiết bị áp dụng lệnh. |
+| Tạm nghỉ hoặc hủy tạm nghỉ | `POST` hoặc `DELETE /children/{id}/pause` | Tất cả máy của hồ sơ nhận thay đổi khi đồng bộ. Máy chủ trả về `pause_until` trong báo cáo. |
+
+Dashboard đọc `remote_lock` và `remote_unlock` theo thiết bị từ báo cáo và luồng cập nhật trực tiếp. Trạng thái `pending` và `delivered` cho phép phụ huynh hủy yêu cầu trong lúc chờ. Chỉ `applied` cho biết thiết bị đã xác nhận áp dụng.
 
 ## F1 — quota, nhiệm vụ và pause
 
@@ -79,7 +94,7 @@ Giao diện phụ huynh cùng origin tại `/f1`; các API bên dưới vẫn c�
 | POST/DELETE `/children/{id}/pause` | Parent own; POST operation_id tạo TTL7200, DELETE hủy. Control/heartbeat trả pause_until cho mọi máy cùng trẻ. |
 | POST `/agent/security` | Device: operation_id, code clock_tamper/elapsed_gap, ts. Idempotent audit riêng, không thay schema F3. |
 
-`add_15_minutes` đã tích hợp ledger, không còn credit chỉ hiển thị như mốc P07. Thưởng task cũng có trong `bonus_seconds_today`. Grant ký riêng purpose quota; không dùng MAC policy cho grant. Late usage phải đúng device/epoch/lease, được đối soát vào ngày cũ dù current policy đã tăng version. Xem [F1_TIME_QUOTA](F1_TIME_QUOTA.md) về rounding, reboot, offline và giới hạn nghiệm thu.
+`add_15_minutes` đã tích hợp ledger, không còn credit chỉ hiển thị như mốc P07. Thưởng task cũng có trong `bonus_seconds_today`. Grant ký riêng purpose quota; không dùng MAC policy cho grant. Late usage phải đúng device/epoch/lease, được đối soát vào ngày cũ dù current policy đã tăng version. Xem [các ca kiểm thử hạn mức trên Windows](TEST_PLAN.md#nghiệm-thu-trên-windows) để kiểm tra sai số bộ đếm, khởi động lại và sử dụng ngoại tuyến.
 
 ## Task 5 — Báo cáo và vòng đời dữ liệu
 

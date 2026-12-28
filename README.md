@@ -62,15 +62,17 @@ Khi Máy Con nhận quy tắc chặn, tiện ích **OpenGuard Kids · Giờ họ
 1. **Bật lọc website** trên Máy Con. Nếu chưa bật khi cài đặt, mở lại `install_child_agent.bat` → **Nâng cao → Bật lọc website (tự động)**. Kiểm tra kết nối Wi-Fi hoặc Ethernet được chọn rồi xác nhận.
 2. **Cài tiện ích** trong tài khoản Windows và hồ sơ trình duyệt của trẻ. Mở `chrome://extensions` trên Chrome hoặc `edge://extensions` trên Edge. Bật **Chế độ dành cho nhà phát triển** → **Tải tiện ích đã giải nén (Load unpacked)** → chọn thư mục `C:\Program Files\OpenGuardKids\agent\study_extension`. Nếu trẻ dùng cả hai trình duyệt, cài trên từng trình duyệt.
 3. **Kiểm tra kết nối** bằng cách mở một trang web trên Máy Con, sau đó bấm biểu tượng khiên OpenGuard Kids. Mục **Tiện ích trình duyệt** sẽ hiện **Đã kết nối**.
-4. **Trên Máy Mẹ**, chọn hồ sơ của trẻ → **Lọc website → Quy tắc theo tên miền → Thêm quy tắc**. Nhập tên miền cần chặn, chọn **Chặn** → **Thêm vào bản nháp → Lưu bộ lọc**.
+4. **Trên Máy Mẹ**, chọn hồ sơ của trẻ → **Lọc website → Quy tắc theo tên miền → Thêm quy tắc**. Nhập tên miền cần chặn, chọn **Chặn** → **Thêm vào danh sách lọc → Lưu thay đổi**.
 
 ## 6. Dùng hằng ngày
 
 - **Báo trang bị chặn nhầm** — Khi phụ huynh bấm **Duyệt** yêu cầu này trên web, tên miền (kèm tên miền con) được tự động thêm vào danh sách **Cho phép** của Lọc website và gửi tới Máy Con ngay, không cần sửa bộ lọc bằng tay. **Từ chối** thì quy tắc giữ nguyên.
-- **Mở giới hạn tạm thời** — Lệnh cho phép bỏ qua giới hạn thời gian 15 phút trên một máy. Muốn kết thúc sớm, bấm **Hủy** cạnh lệnh đó trong **Lệnh trong phiên này**, hoặc dùng **Hủy mở giới hạn tạm thời**. Lệnh hủy không tự khóa máy.
+- **Khóa máy** — Trong **Điều khiển từ xa**, chọn thiết bị và **Thời gian khóa** từ 15 phút đến 12 giờ. Mặc định là 1 giờ. Nếu trẻ đăng nhập lại khi lệnh còn hiệu lực, Máy Con sẽ khóa lại. Bấm **Gỡ khóa máy** để kết thúc sớm. Trẻ vẫn cần tự đăng nhập Windows.
+- **Mở giới hạn tạm thời** — Máy đã chọn được bỏ qua giới hạn thời gian trong 15 phút. Bấm lại cùng nút khi nó chuyển thành **Hủy mở giới hạn tạm thời** để áp dụng lại lịch và hạn mức.
+- **Tạm nghỉ** — Tạm dừng giới hạn trong 2 giờ trên mọi thiết bị của hồ sơ. Bấm **Hủy tạm nghỉ** để kết thúc sớm. Lệnh khóa máy vẫn có ưu tiên.
 - **Nhật ký thông báo trên Máy Con** — Thông báo chặn, nhắc giờ, trả lời của bố mẹ và nhiệm vụ được ghi vào trang **☰ Nhật ký thông báo** của ứng dụng trẻ. Ứng dụng không còn tự bật cửa sổ hay đưa trẻ về trang chính mỗi khi có thông báo chặn; cùng một nội dung chặn chỉ hiện bong bóng Windows tối đa 5 phút một lần.
 - **Nhiệm vụ** — Khi trẻ bấm **Em đã hoàn thành**, trạng thái đổi ngay từ **Chưa gửi** sang **Đã gửi · Chờ bố mẹ duyệt**.
 - **Nhạc Giáng sinh** — Khi bật chế độ Giáng sinh, cạnh nút bông tuyết có nút loa để **tắt/bật tiếng** và thanh kéo **âm lượng**, cả trong launcher lẫn trang web quản lý. Launcher lưu lựa chọn vào cấu hình của launcher, trang web lưu trong trình duyệt. Tắt tiếng không chuyển nhạc sang nơi khác: trên cùng một máy vẫn chỉ một nơi phát nhạc.
 - **Widgets và thành phần Windows** — Bảng Widgets, Start, Search, bàn phím cảm ứng và WebView2 của Windows không bị chặn, kể cả khi hồ sơ chỉ cho phép ứng dụng trong danh sách.
 
-> Cần cài lại gói Máy Con sau bản cập nhật này, vì Agent cũ chưa hiểu lệnh **Hủy mở giới hạn tạm thời**.
+> Nếu đang dùng phiên bản cũ, hãy xuất lại gói cài từ Máy Mẹ và cập nhật Máy Con để sử dụng tính năng khóa theo thời gian và bộ đếm mới.

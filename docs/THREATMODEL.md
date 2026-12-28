@@ -2,7 +2,7 @@
 
 Cập nhật 2026-11-14 (Task 6) theo kết quả rà soát mã thực tế. Ranh giới tin cậy: trình duyệt phụ huynh, phiên child-view, API HTTPS/WSS, SQLite server và nhật ký xóa, agent LocalSystem, Tray Standard User, named pipe, DNS proxy loopback, proxy HTTPS lab. Kho cục bộ nằm trong ProgramData có ACL riêng. Mọi kiểm thử dùng người dùng giả trên thiết bị được ủy quyền.
 
-Likelihood: **C** cao, **TB** trung bình, **T** thấp (đánh giá cho bối cảnh gia đình có trẻ 6–11 tuổi). Cột kiểm thử ghi test tự động đã chạy; mục Windows ghi ID trong [danh sách E2E](WINDOWS_E2E_CHECKLIST.md) (đều **BLOCKED**).
+Likelihood: **C** cao, **TB** trung bình, **T** thấp (đánh giá cho bối cảnh gia đình có trẻ 6–11 tuổi). Cột kiểm thử ghi test tự động đã chạy; mục Windows ghi ID trong [danh sách E2E](TEST_PLAN.md#nghiệm-thu-trên-windows) (đều **BLOCKED**).
 
 ## Mười bốn mối đe dọa bắt buộc
 

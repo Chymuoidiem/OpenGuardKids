@@ -275,7 +275,7 @@ Các đoạn ngoài bảng LO1–6, danh mục cấm, sơ đồ kiến trúc, v�
 
 ## Bằng chứng F1 ngày 2026-11-13
 
-Mã ở Bright; [test F1](../tests/test_f1.py), [giao thức và runbook VM](F1_TIME_QUOTA.md), [kết quả cuối](PROGRESS.md). Không dùng bảng này để coi Windows E2E là PASS. [JUnit cuối](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/all-bright-final.xml), [phép đo dispatch QPC](evidence/f1-realtime-180-v2.json) (không gọi khóa Windows).
+Mã ở Bright; [test F1](../tests/test_f1.py), [API hạn mức](API.md#f1--quota-nhiệm-vụ-và-pause), [nghiệm thu Windows](TEST_PLAN.md#nghiệm-thu-trên-windows), [kết quả cuối](PROGRESS.md). Không dùng bảng này để coi Windows E2E là PASS. [JUnit cuối](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/all-bright-final.xml), [phép đo dispatch QPC](evidence/f1-realtime-180-v2.json) (không gọi khóa Windows).
 
 | Yêu cầu | Implementation và bằng chứng tự động | Nghiệm thu Windows còn lại |
 |---|---|---|
@@ -290,18 +290,18 @@ Mã ở Bright; [test F1](../tests/test_f1.py), [giao thức và runbook VM](F1_
 | Nhắc mắt 20-20-20 | Mỗi 1200s active, checkpoint và notification ID riêng; tests idle/locked/sleep không cộng; không phát desktop lock | Hiển thị nhiều chu kỳ trong Tray thật |
 | Freshness 72h, NT1–NT6 liên quan F1 | Đúng 259200s fail-open, time-uncertain reboot, không truy thu; UI/tray và event bảy trường; audit riêng | DPAPI LocalSystem/ACL và mất Tray/shell trên VM; retention/deletion toàn hệ thống thuộc P12 |
 
-Bảng phân loại riêng đầy đủ 16 hạng mục (triển khai / unit-integration / Windows thật / còn thiếu) và checklist SCM/Tray/idle/sleep/ngoại lệ an toàn: [F1_TIME_QUOTA](F1_TIME_QUOTA.md#chốt-từng-hạng-mục-f1). Windows E2E chưa thực hiện trong lượt chốt này.
+Xem [kế hoạch kiểm thử](TEST_PLAN.md) để đối chiếu các ca tự động, SCM, Tray, idle và sleep. Windows E2E chưa thực hiện trong lượt chốt này.
 
 ## Mốc chuẩn bị VM F1 (2026-11-13)
 
-W-F1-01 đến W-F1-07 **BLOCKED** tại mốc này vì chưa có guest Windows hoàn tất cài đặt. Hai VM đã có snapshot đĩa trống. Regression **56 PASS / 0 FAIL / 0 SKIPPED** thuộc kiểm thử tự động. Dispatch 180 giây, WTS lock, độ chính xác một giờ và các phép đo VM còn **NOT TESTED**. [Bằng chứng](evidence/f1-vm-preflight.json), [checklist](F1_TIME_QUOTA.md#checklist-nghiệm-thu-vm-còn-lại).
+W-F1-01 đến W-F1-07 **BLOCKED** tại mốc này vì chưa có guest Windows hoàn tất cài đặt. Hai VM đã có snapshot đĩa trống. Regression **56 PASS / 0 FAIL / 0 SKIPPED** thuộc kiểm thử tự động. Dispatch 180 giây, WTS lock, độ chính xác một giờ và các phép đo VM còn **NOT TESTED**. [Bằng chứng](evidence/f1-vm-preflight.json), [checklist](TEST_PLAN.md#nghiệm-thu-trên-windows).
 
 Mốc khôi phục 21:07 UTC+7: W-F1-01 đến W-F1-07 vẫn **BLOCKED** vì cài guest chưa hoàn tất. A đang cài thủ công trên đĩa mới, B giữ nguyên ở 23%. Không có dữ liệu WTS lock hoặc độ chính xác một giờ. [Trạng thái và bằng chứng](evidence/f1-vm-recovery.json).
 
 
 ## Bằng chứng F2
 
-[Hướng dẫn và checklist VM](F2_FILTERING.md) · [JUnit regression](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/f2-regression-final.xml) · [Kết quả từng domain](evidence/f2-domain-results.csv).
+[Hướng dẫn và checklist VM](TEST_PLAN.md#nghiệm-thu-lọc-web) · [JUnit regression](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/f2-regression-final.xml) · [Kết quả từng domain](evidence/f2-domain-results.csv).
 
 | Yêu cầu | Bằng chứng tự động hoặc kiểm tra mã | Nghiệm thu Windows |
 |---|---|---|
@@ -329,11 +329,11 @@ Mốc khôi phục 21:07 UTC+7: W-F1-01 đến W-F1-07 vẫn **BLOCKED** vì cà
 | F508, F510–F511 | Duy trì Service LocalSystem, Tray Standard User, ACL, DPAPI và IPC kiểm SID/session/PID | W-T5-01/06 |
 | F509 | [Mô hình STRIDE và checklist ASVS](THREATMODEL.md) | Các bài VM và backup ghi riêng trong tài liệu |
 
-Bài kiểm thử mới nằm trong [test_task5.py](../tests/test_task5.py). Xem [phương pháp tổng hợp báo cáo](API.md#cách-tổng-hợp-báo-cáo) và [checklist Windows](WINDOWS_E2E_CHECKLIST.md).
+Bài kiểm thử mới nằm trong [test_task5.py](../tests/test_task5.py). Xem [phương pháp tổng hợp báo cáo](API.md#cách-tổng-hợp-báo-cáo) và [checklist Windows](TEST_PLAN.md#nghiệm-thu-trên-windows).
 
 ## Task 6 — Bảng truy vết tổng hợp (2026-11-14)
 
-Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phiên trước. Cột **Tự động** là kết quả pytest của lần regression cuối Task 6 ([JUnit](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/task6-regression.xml)); cột **Nghiệm thu** là trạng thái theo tiêu chí của đề. Trạng thái chỉ dùng PASS / FAIL / NOT TESTED / BLOCKED / NOT APPLICABLE. Mọi tiêu chí cần Windows thật đều **BLOCKED** vì chưa có VM ([danh sách](WINDOWS_E2E_CHECKLIST.md)).
+Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phiên trước. Cột **Tự động** là kết quả pytest của lần regression cuối Task 6 ([JUnit](https://github.com/Chymuoidiem/OpenGuardKids/blob/8d2e43514f12bf405b6dee1aee8fd7146e168e57/docs/evidence/task6-regression.xml)); cột **Nghiệm thu** là trạng thái theo tiêu chí của đề. Trạng thái chỉ dùng PASS / FAIL / NOT TESTED / BLOCKED / NOT APPLICABLE. Mọi tiêu chí cần Windows thật đều **BLOCKED** vì chưa có VM ([danh sách](TEST_PLAN.md#nghiệm-thu-trên-windows)).
 
 ### Kiến trúc, giao thức, NT1–NT6
 
@@ -446,7 +446,7 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | DEL05 | B | PRIVACY (+ bản trẻ), THREATMODEL, AI_USAGE | Có đủ; AI_USAGE cần nhóm bổ sung tên công cụ các phiên trước | PASS (nội dung kỹ thuật) |
 | DEL06 | B | README cài trong 15 phút | Một launcher chung, tách dữ liệu vào data/, giữ launcher riêng trong gói Máy Con; chưa đo thời gian trên máy sạch | NOT TESTED |
 | DEL07 | B | ARCHITECTURE/API/POLICY_PROTOCOL/TEST_PLAN, .env.example | Có đủ (TEST_PLAN, .env.example thêm ở Task 6) | PASS |
-| DEL08 | B | Checklist demo D1 | demo/demo_checklist.md (Task 6) | PASS (chưa quay) |
+| DEL08 | B | Video demo D1 dài 5–7 phút | Kiểm tra video có phụ đề hoặc thuyết minh tiếng Việt | Bản mã nguồn chưa kèm video |
 | FNL01–03 | B | BaoCao.docx, BaoCaoKyThuatMang.pdf, video | Hoãn theo yêu cầu đợt phát triển | NOT TESTED (hoãn) |
 | BAN01–10 | C | Danh mục cấm | Quét mã/dependency Task 6: không có keylogger, chụp màn hình, đọc nội dung, ẩn tiến trình, URL đầy đủ, analytics; telemetry framework tắt cố định | PASS (rà soát mã); BAN05 phụ thuộc quy trình nhóm |
 
@@ -467,3 +467,4 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 |---|---|---|---|---|
 | F2, F4 | B | Thêm tên miền rồi lưu danh sách, mở hoặc hủy mở trên từng thiết bị (D102) | `test_domain_form_adds_to_list_before_final_save`, `test_remote_unlock_tracks_delivery_and_override_per_device`, Chrome | PASS (API và giao diện) |
 | F406 | T | Đổi giữa tạm nghỉ và hủy trên cùng một nút của hồ sơ (D102) | `test_ui5_pause_and_audit_remain_scoped`, Chrome sau khi tải lại | PASS (API và giao diện) |
+| DEL04, DEL07 | B | Đồng bộ bản nộp và gộp tài liệu giao diện (D109) | [Kết quả theo nhóm](TEST_PLAN.md#kết-quả-ngày-28122026) | 394/394 ca tự động đạt. Nghiệm thu Windows riêng. |
