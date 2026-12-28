@@ -715,3 +715,27 @@ Kiểm thử: `tests/test_music_controls.py` gồm 3 ca. Một ca chạy `ui/fes
 - D102. Đã đồng bộ `dashboard/dashboard.js`, `dashboard/index.html`, `server/app/reports.py`, `tests/test_dashboard_ui4.py` và `tests/test_dashboard_ui5.py` giữa Bright và OpenGuardKids-NopBai. Nút mở giới hạn theo máy và nút tạm nghỉ theo hồ sơ đổi sang thao tác hủy. Phần nhập quy tắc tên miền nằm sát cuối bộ lọc và giữ tên miền chưa thêm khi thu gọn.
 - Mỗi bản đạt 43/43 ca với pytest cho `test_dashboard*.py`, `test_note_fixes.py` và `test_live_sse.py`. Kiểm tra cú pháp JavaScript đạt. Chrome qua Playwright với máy chủ HTTPS và SQLite tạm trên cả hai bản đã kiểm tra đổi máy, tải lại, gửi và hủy lệnh, thêm tên miền, chỉ gửi một PUT khi lưu và đọc lại sau khi tải trang. Bản nộp bài còn được kiểm tra ở chiều rộng 320, 390, 600, 768 và 1360 px, hủy sửa và từ chối URL.
 - Chưa thử trên Máy Con thật. Bước tiếp theo là đối chiếu trạng thái trên VM được phép, kể cả khi thiết bị ngắt kết nối trong lúc hủy.
+
+## Sửa hai lỗi phát hiện khi đo trên VM (21/12/2026)
+
+- D103: lease bị từ chối vì phiên bản chính sách cũ (409 `quota_day_version`) không còn khóa máy trẻ; Agent tải chính sách mới rồi xin lại sau 2 s. `agent/quota.py` (`renew`, `STALE_RETRY_SECONDS`, `policy_stale`), `agent/runtime.py` (`sync_quota`).
+- D104: mỗi đợt chỉnh đồng hồ có một dòng audit `agent.clock_tamper`, kể cả đợt thứ hai sau khi đồng hồ đã được sửa. `agent/quota.py` (`alert`, `end_alert`, `step`).
+- Bằng chứng gốc: báo cáo đo ngày 21/12/2026 (P8: khóa lúc 03:44:28 khi đổi chính sách 30 lần; T2: không có audit lần hai).
+
+Kiểm thử: `tests/test_lease_version_clock_alert.py` gồm 4 ca (409 giữ thời gian chờ; với server thật: 409 rồi chính sách mới được cấp lease; `sync_quota` tải chính sách sau 409; audit lại sau khi sửa giờ). Cả 4 ca thất bại trên mã cũ và đạt trên mã mới. Toàn bộ: 385 passed.
+
+Giới hạn còn lại: chưa đo lại P8 và T2 trên VM với bản sửa (cần cài lại gói Máy Con). Bộ đếm hụt khoảng 52 s mỗi giờ khi đo trên VM, đang điều tra.
+
+## Khóa máy theo thời gian, bảng trẻ khi phóng to, nút CSV, bộ đếm giờ (26/12/2026)
+
+- D105: sửa bộ đếm hụt giờ. `agent/quota.py`.
+- D106: Khóa máy ngay theo thời gian. `agent/protocol.py`, `agent/runtime.py` (`lock_held`, `quota_loop`, `_tick_lock`), `agent/notices.py`, `dashboard/dashboard.js`, `dashboard/index.html`. Không cần migration.
+- D107: bảng trẻ khi phóng to và lớp tuyết. `agent/child_board.py`.
+- D108: nút tải CSV. `dashboard/dashboard.js`, `dashboard/index.html`.
+- Gộp với D102: giữ một nút Khóa/Gỡ khóa theo trạng thái máy chủ; ô thời gian khóa ẩn khi máy đang có lệnh khóa. Lịch sử chỉ hiển thị trạng thái và mốc "Khóa đến", không còn nút **Hủy**.
+
+Kiểm thử: `tests/test_timed_lock.py` (mới), một ca trong `tests/test_child_board.py`, một ca trong `tests/test_lease_version_clock_alert.py`. Đã thử dashboard thật bằng Edge (Playwright, server HTTPS tạm, dữ liệu giả): tải CSV, báo lỗi 503, gửi khóa 2 giờ, hủy từ lịch sử, màn hình 390 px. Đã mở bảng trẻ thật trên màn hình 2560x1440 ở cỡ thường, phóng to và toàn màn hình. Toàn bộ bộ test trên Windows 11, Python 3.14: 391 ca đạt (390 ca chạy theo nhóm song song; ca bộ đếm một giờ chạy riêng). Bộ đếm chạy thật 28 s trên Python 3.12: hụt 0 % (trước khi sửa 0,75–1,1 %).
+
+Sau khi gộp `main` (28/12/2026): 394/394 ca đạt (4 nhóm song song). Edge với máy chủ HTTPS tạm: khóa 2 giờ, nút đổi thành **Gỡ khóa máy** và vẫn đúng sau khi tải lại trang, gỡ khóa, mở giới hạn, tải CSV, màn hình 390 px không cuộn ngang.
+
+Giới hạn còn lại: chưa thử khóa Windows thật và chưa đo lại bộ đếm trên VM; Máy Con cần cài lại gói để nhận thay đổi của Agent.

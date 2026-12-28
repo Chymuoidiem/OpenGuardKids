@@ -20,7 +20,7 @@ from server.app.schemas import DeviceTokens, EnrollmentResult, PolicyKey
 
 from .browser_study import browser_peer
 from .filter_policy import Decision, approved_study_rule, decide_app, event_domain, study_access_open, study_slot_open
-from .notices import CANCEL_UNLOCK_NOTICE, DISCONNECTED_NOTICE, LOCK_NOTICE, RECONNECTED_NOTICE, UNLOCK_NOTICE
+from .notices import CANCEL_UNLOCK_NOTICE, DISCONNECTED_NOTICE, LOCK_ENDED_NOTICE, RECONNECTED_NOTICE, UNLOCK_NOTICE, lock_notice
 from .protocol import AGENT_APP_NAME, ChildRequestCreate, Control, EventReceipt, RequestHistory, Transparency
 from .transport import HTTPError
 
@@ -537,8 +537,9 @@ class Agent:
             if active is None or active["id"] != command_id:
                 self.lock_attempt = None
                 self.bridge.set_action(None)
-                self._save(active_lock={"id": command_id, "expires_at": command.expires_at}, override_until=None)
-                self.notice = LOCK_NOTICE
+                self._save(active_lock={"id": command_id, "created_at": command.created_at,
+                                        "expires_at": command.expires_at}, override_until=None)
+                self.notice = self._lock_text(command.expires_at)
 
     def _record_command(self, command_id, result, **updates):
         results = self.state.get("results", {})
@@ -559,6 +560,26 @@ class Agent:
                     self._save(active_lock=None)
                     LOG.warning("Local event queue reached its capacity.")
 
+    def _lock_text(self, expires_at):
+        zone = (self.policy or {}).get("timezone") or "Asia/Ho_Chi_Minh"
+        return lock_notice(datetime.fromtimestamp(expires_at, ZoneInfo(zone)))
+
+    def lock_held(self):
+        """The parent's lock once Windows confirmed it, until it ends or is cancelled (D106).
+
+        quota_loop locks again whenever the child signs in during this time, also offline. After a
+        restart without network there is no server time yet; the Windows clock, which a child
+        account cannot change, is used then."""
+        active = self.state.get("active_lock")
+        if not active or not self.windows_lock_available or active["id"] not in self.state.get("results", {}):
+            return None
+        stamp = self.now()
+        if stamp is None:
+            stamp = time.time()
+            if stamp < active.get("created_at", active["expires_at"]):
+                return None
+        return active if stamp < active["expires_at"] else None
+
     def _tick_lock(self):
         present, locked, session = self.bridge.presence()
         stamp = self.now()
@@ -576,7 +597,12 @@ class Agent:
             self.bridge.set_action(None)
             if active and stamp is not None and stamp >= active["expires_at"]:
                 self._save(active_lock=None)
-                self.notice = "Lệnh Khóa ngay đã hết hạn."
+                self.notice = LOCK_ENDED_NOTICE
+            return
+        if active["id"] in self.state.get("results", {}):
+            # Confirmed once: quota_loop keeps the computer locked from here (lock_held).
+            self.lock_attempt = None
+            self.bridge.set_action(None)
             return
         if self.lock_attempt:
             attempt_session, deadline = self.lock_attempt
@@ -590,17 +616,15 @@ class Agent:
                 return
             self.lock_attempt = None
             self.bridge.set_action(None)
-            if active["id"] in self.state.get("results", {}):
-                self._save(active_lock=None)
-            else:
-                self._record_command(active["id"], "failed", active_lock=None)
+            self._record_command(active["id"], "failed", active_lock=None)
             self.notice = "Windows chưa xác nhận khóa phiên. Em có thể tiếp tục dùng máy."
             return
         if locked:
             self._lock_confirmed(active["id"])
             return
         self.lock_attempt = (session, self.clock() + 4)
-        self.bridge.set_action({"type": "lock", "id": str(uuid4()), "notice": LOCK_NOTICE,
+        self.bridge.set_action({"type": "lock", "id": str(uuid4()),
+                                "notice": self._lock_text(active["expires_at"]),
                                 "deadline": time.monotonic() + 3})
 
     def _send_pending(self):
@@ -1063,7 +1087,16 @@ class Agent:
                 tab_blocked = reason in {"group", "study_schedule"} or keep_study_open
                 if signal:
                     self.browser_study.restrict(signal, tab_blocked)
-                if signal and tab_blocked:
+                held = self.lock_held() if present else None
+                if held:
+                    action = self.bridge.quota_action
+                    if locked:
+                        self.bridge.set_quota_action(None)
+                    elif action is None or action["deadline"] <= time.monotonic():
+                        self.bridge.set_quota_action({"type": "lock", "id": str(uuid4()),
+                            "notice": self._lock_text(held["expires_at"]),
+                            "deadline": time.monotonic()+2, "immediate": True})
+                elif signal and tab_blocked:
                     self.quota_notice = "Tab hiện tại đã hết giờ hoặc nằm ngoài khung giờ được phép."
                     self.bridge.set_quota_action(None)
                 elif sample and tab_blocked:
@@ -1107,6 +1140,16 @@ class Agent:
             return
         self.counter.reconcile(self._api, self.credentials, self.state["keys"], self.now(), self.policy)
         self.counter.renew(self._api, self.credentials, self.state["keys"], self.now(), self.policy)
+        if self.counter.policy_stale:
+            # The lease request named an older policy version than the server holds: fetch it now
+            # instead of waiting for the next control poll, so the funding wait can still succeed.
+            self.counter.policy_stale = False
+            old_version = self.policy["version"]
+            self.fetch_policy()
+            if self.policy["version"] != old_version:
+                self.counter.reset_funding_wait(seal_common_online=True, keep_credit=True)
+                self.quota_needed.set()
+                self._view_dirty = True
         with self.counter.guard:
             now_stamp = self.now()
             if now_stamp is not None:

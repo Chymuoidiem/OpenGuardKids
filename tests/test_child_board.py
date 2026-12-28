@@ -5,7 +5,7 @@ import pytest
 
 tk = pytest.importorskip("tkinter")
 
-from agent.child_board import ChildBoard, periods, quota_display
+from agent.child_board import ChildBoard, periods, quota_display, scrollable
 from conftest import API, bearer, child, enroll, expect, mutation, parent
 
 
@@ -63,6 +63,24 @@ def tk_app():
         yield root
     finally:
         root.destroy()
+
+
+def test_wide_window_keeps_the_board_centred(tk_app):
+    window = tk.Toplevel(tk_app)
+    try:
+        window.geometry("1000x300+5000+5000")
+        frame = scrollable(window, max_width=600)
+        tk.Label(frame, text="x").pack()
+        window.update()
+        canvas = frame.master
+        item = canvas.find_all()[0]
+        assert frame.winfo_width() == 600 and canvas.coords(item)[0] == (canvas.winfo_width() - 600) // 2
+        assert canvas.xview() == (0.0, 1.0)
+        window.geometry("500x300")
+        window.update()
+        assert frame.winfo_width() == canvas.winfo_width() and canvas.coords(item)[0] == 0
+    finally:
+        window.destroy()
 
 
 @pytest.fixture
