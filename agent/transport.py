@@ -11,11 +11,12 @@ import select
 import socket
 import ssl
 import time
+from threading import Event
 from urllib.parse import urlsplit
 
 from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-from websockets.sync.client import connect
+from websockets.sync.client import ClientConnection, connect
 
 from server.app.json_input import parse_json
 
@@ -145,6 +146,32 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
         self._create_connection = _fast_create_connection
 
 
+class _WSSClientConnection(ClientConnection):
+    """Finish writing the HTTP Upgrade before starting reads on the TLS socket."""
+
+    def __init__(self, *args, **kwargs):
+        # websockets starts the reader in __init__, before calling handshake().
+        # A concurrent TLS read can process session tickets during the first write.
+        self._reader_ready = Event()
+        super().__init__(*args, **kwargs)
+
+    def recv_events(self):
+        self._reader_ready.wait()
+        super().recv_events()
+
+    def send_data(self):
+        super().send_data()
+        if self.response is None:
+            self._reader_ready.set()
+
+    def close_socket(self):
+        # connect() joins the reader even when setup fails before the first write.
+        try:
+            super().close_socket()
+        finally:
+            self._reader_ready.set()
+
+
 class Transport:
     def __init__(self, origin, pins, ca_file=None):
         url = urlsplit(origin)
@@ -184,7 +211,7 @@ class Transport:
         sock = _fast_create_connection((self.url.hostname, self.url.port or 443), timeout=t)
         try:
             return connect("wss://" + self.url.netloc + API + "/ws/device/" + device_id,
-                           sock=sock, ssl=self.tls, proxy=None,
+                           sock=sock, ssl=self.tls, proxy=None, create_connection=_WSSClientConnection,
                            additional_headers={"Authorization": "Bearer " + token},
                            open_timeout=t, close_timeout=1, max_size=4096, max_queue=4)
         except Exception:

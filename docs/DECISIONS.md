@@ -2,6 +2,10 @@
 
 Ngày lập: 2026-11-12. Phạm vi: giai đoạn 0, chỉ phân tích và thiết kế. Tài liệu này không phải bằng chứng chức năng đã chạy. Nguồn gốc là [DOCX](requirements/DoAn_UD_QL_SD_PC_TreEm.docx), [MASTER_PROMPT](MASTER_PROMPT.md) và [AGENTS](../AGENTS.md). Các định vị TnRm trong ma trận là bảng n, hàng m của DOCX theo thứ tự XML, tính cả hàng tiêu đề.
 
+## Kết nối WebSocket của Máy Con (28/12/2026)
+
+Agent đợi gửi xong yêu cầu HTTP Upgrade trước khi đọc phản hồi TLS. Nếu kết nối đóng trước khi gửi, luồng đọc cũng được giải phóng. Cách này giữ nguyên xác minh chứng chỉ, SPKI pin, giới hạn kết nối và thời gian chờ. Khi nâng phiên bản `websockets`, chạy lại hai ca `test_wss_*` để kiểm tra thứ tự đọc, ghi và kết thúc luồng.
+
 ## Thẩm quyền và phạm vi
 
 DOCX là nguồn yêu cầu gốc; quyết định đã chốt trong MASTER_PROMPT cụ thể hóa điểm mơ hồ và không được vượt danh mục cấm. Yêu cầu hiện tại của người dùng giới hạn công việc ở bốn tài liệu kế hoạch, ghi đè chỉ dẫn bắt đầu lập trình ở cuối MASTER_PROMPT. Tất cả BẮT BUỘC, NÊN CÓ và CÓ THÌ TỐT được đưa vào lộ trình. Báo cáo học thuật và video được giữ trong danh mục bàn giao cuối, nhưng hoãn ngoài đợt phát triển này, không xóa khỏi yêu cầu.

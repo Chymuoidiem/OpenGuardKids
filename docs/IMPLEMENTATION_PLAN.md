@@ -1,5 +1,9 @@
 # Kế hoạch triển khai OpenGuard Kids
 
+## Kết nối WebSocket của Máy Con (28/12/2026)
+
+Đã cập nhật hướng dẫn chạy trên một máy và ghép đôi qua LAN. Đã sửa thứ tự đọc và ghi khi mở WSS, kiểm tra kết nối lại trên loopback và thử hai gói Máy Con riêng biệt. Bước tiếp theo là xuất lại gói cài, cập nhật Agent trên máy ảo và kiểm tra kết nối lại sau khi ngắt rồi khôi phục mạng.
+
 ## Xem thử Bright (18/12/2026)
 
 Đã khôi phục giao diện Máy Con theo `934c8ec`. Khi thử gói cài mới trên máy ảo Windows, kiểm tra ngôi sao và vòng thời gian màu tím ở các mức DPI khác nhau.

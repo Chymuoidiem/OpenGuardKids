@@ -1,5 +1,11 @@
 # Ma trận yêu cầu OpenGuard Kids
 
+## Kết nối WebSocket của Máy Con (28/12/2026)
+
+| Phạm vi | Đã kiểm chứng | Còn cần kiểm tra |
+|---|---|---|
+| Mở lại kênh WSS và nhận thông báo lệnh | `tests/test_windows_agent.py` kiểm tra thứ tự gửi HTTP Upgrade, đóng sớm, ghép đôi, xác minh chứng chỉ và nhận lệnh. Ca tích hợp từng lỗi đạt 5 lần liên tiếp trên Windows. | Nghiệm thu dịch vụ đã cài trên hai máy qua LAN hoặc Tailscale. |
+
 ## Giao diện Bright (18/12/2026)
 
 | Phạm vi | Đã kiểm chứng | Còn cần kiểm tra |
