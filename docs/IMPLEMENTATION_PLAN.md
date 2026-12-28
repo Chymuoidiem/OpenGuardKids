@@ -443,3 +443,7 @@ Trong UI-3 và UI-7, kiểm tra chuyển từ hạn mức học riêng sang hạ
 ## Sửa lỗi nghiệm thu sản phẩm (2026-11-27)
 
 Chạy hồi quy heartbeat có quota, nâng cấp dữ liệu sự kiện và tự dừng khi Tray không hoạt động. Các bước P13 còn lại cần guest Windows x64 gồm quan sát SCM sau mất Tray, khôi phục DNS lab và đối chiếu nhịp tim cùng quota với thời gian sử dụng.
+
+## PR #17 và HTTPS Tailscale (2026-12-16)
+
+Kiểm thử tự động việc giữ pin khi tên Agent trùng tên dashboard, từ chối chứng chỉ thay thế không hợp lệ và xuất gói Máy Con ngoại tuyến. Bước tiếp theo trên máy thử nghiệm là kiểm tra nhịp tim trước và sau khi chuyển Agent sang IP, rồi mở dashboard bằng chứng chỉ Tailscale thật trên điện thoại.

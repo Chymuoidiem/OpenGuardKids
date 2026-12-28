@@ -1,5 +1,12 @@
 # Ma trận yêu cầu OpenGuard Kids
 
+## Bổ sung ngày 16/12/2026 cho PR #17
+
+| Phạm vi | Bằng chứng tự động | Còn cần kiểm tra trực tiếp |
+|---|---|---|
+| F504 – TLS và SPKI pin | `tests/test_tailscale_https.py` kiểm tra giữ chứng chỉ LAN cho tên cũ, chuyển sang IP và giữ chứng chỉ đang chạy khi cặp mới sai tên hoặc ngoài thời hạn. | Kiểm tra Agent đã ghép thật và trình duyệt điện thoại khi gia hạn qua Tailscale. |
+| NT2 – Giảm dữ liệu công khai | Kiểm thử xuất ZIP và `--prepare-only` xác nhận không gọi Tailscale. | Khi cấp chứng chỉ cho dashboard, tên máy và tailnet vẫn được công khai theo cơ chế Certificate Transparency. |
+
 ## Đối chiếu ngày 13/12/2026
 
 Nguồn là [đề bài Word](requirements/DoAn_UD_QL_SD_PC_TreEm.docx). Kết quả dưới đây cập nhật các mốc cũ trong bảng chi tiết. 268 ca tự động đạt trên Windows, không có ca bỏ qua. [Nhật ký chạy](PROGRESS.md)

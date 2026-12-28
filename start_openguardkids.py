@@ -397,10 +397,12 @@ def prepare_parent_lan_via_subprocess(
     port: int = 8443,
     export_dir: Path | None = DEFAULT_BUNDLE_DIR,
     root: Path = ROOT,
+    for_server: bool = False,
 ) -> dict:
     """Chuẩn bị chứng chỉ đa SAN và gói cài máy con bằng .venv Python."""
     venv_py = ensure_venv_python(root)
-    cmd = [str(venv_py), str(root / "run_lan_server.py"), "--host", public_host, "--port", str(int(port)), "--prepare-only"]
+    cmd = [str(venv_py), str(root / "run_lan_server.py"), "--host", public_host, "--port", str(int(port)),
+           "--prepare-for-server" if for_server else "--prepare-only"]
     if export_dir is None:
         cmd.append("--no-export")
     else:
@@ -682,8 +684,12 @@ def launch_server_process(
     port: int = 8443,
     root: Path = ROOT,
     stream_output: bool = False,
+    https: dict | None = None,
 ) -> subprocess.Popen:
-    """Khởi động run_app.ps1 ở chế độ cục bộ hoặc LAN/VM (luôn truyền -NoBrowser để launcher chủ động mở sau khi sẵn sàng)."""
+    """Khởi động run_app.ps1 ở chế độ cục bộ hoặc LAN/VM (luôn truyền -NoBrowser để launcher chủ động mở sau khi sẵn sàng).
+
+    `https` carries https_name/https_cert_path/https_key_path from run_lan_server when the
+    Tailscale HTTPS certificate is available."""
     ps_args = [
         "powershell.exe",
         "-NoProfile",
@@ -706,6 +712,9 @@ def launch_server_process(
             "-CaFile", str(_prefer_root_or_data(root, "lan-ca.pem")),
             "-SkipCertGen",
         ])
+        if https and https.get("https_name"):
+            ps_args.extend(["-HttpsName", https["https_name"], "-HttpsCert", https["https_cert_path"],
+                            "-HttpsKey", https["https_key_path"]])
     env = child_inst.utf8_subprocess_env()
     if stream_output:
         flags = child_inst.nowin_creationflags()
@@ -822,10 +831,17 @@ def execute_mode_pipeline(
             cands = detect_lan_candidates_safe(root)
             selected_host = cands[0]["ip"] if cands else "ogk-lab.local"
         emit(f"[Bước 2] Đang tạo/kiểm tra chứng chỉ đa SAN & gói Máy Con cho {selected_host}:{port}...")
-        info = prepare_parent_lan_via_subprocess(selected_host, port=port, export_dir=export_dir, root=root)
+        info = prepare_parent_lan_via_subprocess(selected_host, port=port, export_dir=export_dir, root=root,
+                                                 for_server=True)
         emit(f"[Bước 2] Origin LAN: {info['origin']} | SPKI Pin: {info['pin']}")
-        if info.get("phone_ca_path"):
-            emit(f"[Bước 2] CA cho điện thoại: {info['phone_ca_path']} | SHA-256: {info['phone_ca_sha256']}")
+        if info.get("https_name"):
+            emit(f"[Bước 2] HTTPS Tailscale: {info['browser_origin']} (điện thoại không cần cài CA). "
+                 f"Máy Con vẫn dùng {info['origin']} với CA riêng.")
+        else:
+            if info.get("https_note"):
+                emit(f"[Bước 2] {info['https_note']}")
+            if info.get("phone_ca_path"):
+                emit(f"[Bước 2] CA cho điện thoại: {info['phone_ca_path']} | SHA-256: {info['phone_ca_sha256']}")
         if info.get("pin_changed"):
             emit("[CẢNH BÁO] Bộ chứng chỉ cũ không có khóa CA nên đã được tạo lại. Máy Con đã ghép đôi trước đây "
                  "sẽ không kết nối được: hãy cài lại bằng gói Máy Con mới. Từ nay, đổi địa chỉ máy chủ sẽ giữ nguyên SPKI pin.")
@@ -838,6 +854,7 @@ def execute_mode_pipeline(
             port=info["port"],
             root=root,
             stream_output=stream_output,
+            https=info,
         )
         if on_process:
             on_process(proc)
@@ -849,9 +866,10 @@ def execute_mode_pipeline(
             proc=proc,
         )
         emit(f"[Bước 2] Server Máy Mẹ đã sẵn sàng tại {ready['origin']}.")
+        browser_origin = info.get("browser_origin") or ready["origin"]
         if open_browser:
-            emit(f"[Bước 3] Đang mở Web Dashboard phụ huynh trên trình duyệt: {ready['origin']}")
-            webbrowser.open(ready["origin"])
+            emit(f"[Bước 3] Đang mở Web Dashboard phụ huynh trên trình duyệt: {browser_origin}")
+            webbrowser.open(browser_origin)
         return {"mode": mode, "proc": proc, **info, **ready}
 
     defaults = infer_server_trust_defaults(root)
@@ -1136,6 +1154,9 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     lan_host_var = tk.StringVar(master=root, value=initial_host if initial_host not in {"localhost", "127.0.0.1"} else "")
     port_var = tk.StringVar(master=root, value="8443")
     origin_var = tk.StringVar(master=root, value=defaults.get("origin") or "https://localhost:8443")
+    # What browsers open: the server origin, or its Tailscale HTTPS name once the server reports one.
+    browser_var = tk.StringVar(master=root, value=origin_var.get())
+    origin_var.trace_add("write", lambda *_: browser_var.set(origin_var.get()))
     pin_var = tk.StringVar(master=root, value=(defaults.get("pins") or [""])[0])
     ca_var = tk.StringVar(master=root, value=defaults.get("ca_pem") or "")
     open_browser_var = tk.BooleanVar(master=root, value=auto_open_browser)
@@ -1455,7 +1476,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     lan_url_row = tk.Frame(lan_url_strip, bg=WARN_BG)
     lan_url_row.pack(fill="x")
     tk.Label(lan_url_row, text="Địa chỉ Web LAN:", bg=WARN_BG, fg=WARN_FG, font=("Segoe UI", 9, "bold")).pack(side="left")
-    tk.Label(lan_url_row, textvariable=origin_var, bg=WARN_BG, fg=INK, font=("Consolas", 10, "bold")).pack(side="left", padx=(8, 10))
+    tk.Label(lan_url_row, textvariable=browser_var, bg=WARN_BG, fg=INK, font=("Consolas", 10, "bold")).pack(side="left", padx=(8, 10))
     btn_lan_copy = StyledButton(lan_url_row, text="📋 Sao chép", variant="compact")
     btn_lan_copy.pack(side="right")
     make_password_row(lan_url_strip, WARN_BG, WARN_FG).pack(fill="x", pady=(5, 0))
@@ -2266,6 +2287,8 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
                     state["server_proc"] = res["proc"]
                 if res.get("origin"):
                     origin_var.set(res["origin"])
+                if res.get("browser_origin"):
+                    browser_var.set(res["browser_origin"])
                 if res.get("pin"):
                     pin_var.set(res["pin"])
                 if res.get("ca_pem"):
@@ -2571,7 +2594,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
             _refresh_action_buttons()
 
     def on_open_parent_web():
-        url = origin_var.get().strip() or "https://localhost:8443"
+        url = browser_var.get().strip() or origin_var.get().strip() or "https://localhost:8443"
         log(f"> Mở Web Dashboard: {url}")
         webbrowser.open(url)
 
@@ -3062,7 +3085,7 @@ def launch_gui(initial_mode: str = "localhost", *, auto_open_browser: bool = Tru
     btn_lan_open.configure(command=on_open_parent_web)
     btn_lan_child.configure(command=on_one_click_child)
     btn_lan_stop.configure(command=on_stop_server)
-    btn_lan_copy.configure(command=lambda: on_copy_text(origin_var.get(), "địa chỉ Web LAN"))
+    btn_lan_copy.configure(command=lambda: on_copy_text(browser_var.get(), "địa chỉ Web LAN"))
 
     btn_pair_and_run.configure(command=on_pair_and_run_child)
     btn_pair_open_web.configure(command=on_open_child_web)

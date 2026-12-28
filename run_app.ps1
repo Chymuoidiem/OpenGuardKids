@@ -6,7 +6,10 @@
     [string]$KeyFilePem = "lab.key",
     [string]$CaFile = "lab-ca.pem",
     [switch]$SkipCertGen,
-    [switch]$NoBrowser
+    [switch]$NoBrowser,
+    [string]$HttpsName = "",
+    [string]$HttpsCert = "",
+    [string]$HttpsKey = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -33,6 +36,10 @@ $LanMode = $ListenHost -notin @("127.0.0.1", "localhost", "::1")
 $OriginHost = if ($PublicHost.Contains(":") -and -not $PublicHost.StartsWith("[")) { "[$PublicHost]" } else { $PublicHost }
 $OriginUrl = if ($Port -eq 443) { "https://$OriginHost" } else { "https://{0}:{1}" -f $OriginHost, $Port }
 $LoopbackOrigin = if ($Port -eq 443) { "https://localhost" } else { "https://localhost:${Port}" }
+# Tailscale HTTPS: browsers use the Tailscale name with its public certificate; agents keep $OriginUrl.
+$HttpsName = $HttpsName.Trim().TrimEnd(".")
+if ($HttpsName -and -not ($HttpsCert -and $HttpsKey)) { throw "-HttpsName cần -HttpsCert và -HttpsKey." }
+$BrowserUrl = if (-not $HttpsName) { $OriginUrl } elseif ($Port -eq 443) { "https://$HttpsName" } else { "https://{0}:{1}" -f $HttpsName, $Port }
 
 Write-Host "====================================================" -ForegroundColor Cyan
 Write-Host "       KHỞI CHẠY HỆ THỐNG OPENGUARD KIDS            " -ForegroundColor Cyan
@@ -189,6 +196,7 @@ if ($LanMode -and $SeedResult -contains "Created: demo.parent") {
 }
 Remove-Item Env:OGK_DEMO_PASSWORD -ErrorAction SilentlyContinue
 $env:OGK_ORIGIN = $OriginUrl
+if ($HttpsName) { $env:OGK_EXTRA_ORIGINS = $BrowserUrl } else { Remove-Item Env:OGK_EXTRA_ORIGINS -ErrorAction SilentlyContinue }
 
 Write-Host "[5/6] Lên lịch tự động mở Web Dashboard..." -ForegroundColor Yellow
 if (-not $NoBrowser) {
@@ -196,12 +204,15 @@ if (-not $NoBrowser) {
         param($TargetUrl)
         Start-Sleep -Seconds 3
         Start-Process $TargetUrl
-    } -ArgumentList $OriginUrl | Out-Null
+    } -ArgumentList $BrowserUrl | Out-Null
 }
 
 Write-Host "[6/6] Khởi động OpenGuard Kids Server tại $OriginUrl (listen ${ListenHost}:${Port})..." -ForegroundColor Green
 Write-Host "----------------------------------------------------" -ForegroundColor Gray
-Write-Host "Dashboard URL  : $OriginUrl" -ForegroundColor White
+Write-Host "Dashboard URL  : $BrowserUrl" -ForegroundColor White
+if ($HttpsName) {
+    Write-Host "Máy Con dùng   : $OriginUrl (CA riêng + SPKI pin)" -ForegroundColor White
+}
 Write-Host "Tài khoản demo : demo.parent" -ForegroundColor White
 if (-not $LanMode) {
     Write-Host "Mật khẩu mẫu   : $LoopbackDemoPassword (nếu mới khởi tạo)" -ForegroundColor White
@@ -209,5 +220,9 @@ if (-not $LanMode) {
 Write-Host "(Nhấn Ctrl+C để dừng server)" -ForegroundColor Gray
 Write-Host "----------------------------------------------------" -ForegroundColor Gray
 
-& $VenvPython -m server.app.serve --host $ListenHost --port $Port --cert $CertPath --key $KeyPath
+$ServeArgs = @("-m", "server.app.serve", "--host", $ListenHost, "--port", $Port, "--cert", $CertPath, "--key", $KeyPath)
+if ($HttpsName) {
+    $ServeArgs += @("--sni-name", $HttpsName, "--sni-cert", (Resolve-ProjectFile $HttpsCert), "--sni-key", (Resolve-ProjectFile $HttpsKey), "--tailscale-renew")
+}
+& $VenvPython @ServeArgs
 exit $LASTEXITCODE
