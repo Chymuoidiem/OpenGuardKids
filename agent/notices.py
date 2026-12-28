@@ -17,8 +17,9 @@ Thông báo chặn cho em biết điều gì bị chặn, lý do, ai đặt quy 
 Khi bật lọc web, trang trường học đã xác minh và trang hỗ trợ khẩn cấp như Tổng đài 111 được miễn lọc. Khi Windows khóa, em cần đăng nhập trước khi mở trình duyệt. Em cũng có thể gọi 111 từ điện thoại.
 
 Nếu tiện ích OpenGuard Kids được cài trong trình duyệt, tiện ích chỉ gửi tên miền của tab đang mở cho ứng dụng trên chính máy này, để tính giờ học và đóng ngay trang bố mẹ vừa chặn. Tiện ích không gửi địa chỉ trang đầy đủ hay nội dung trang."""
-LOCK_NOTICE = ("Phiên Windows sẽ khóa. Phụ huynh đã chọn Khóa ngay. "
-               "Em có thể đăng nhập bằng mật khẩu hoặc mã PIN Windows và gửi yêu cầu thêm giờ.")
+LOCK_NOTICE = ("Bố mẹ đã khóa máy này. Nếu em đăng nhập lại trong thời gian khóa, máy sẽ tự khóa tiếp. "
+               "Khi cần giúp đỡ, em hãy gọi bố mẹ hoặc gọi 111 từ điện thoại.")
+LOCK_ENDED_NOTICE = "Đã hết thời gian bố mẹ khóa máy. Em dùng máy theo lịch và hạn mức như bình thường."
 UNLOCK_NOTICE = ("Phụ huynh đã gỡ lệnh Khóa ngay của OpenGuard Kids. "
                  "Em vẫn đăng nhập Windows như bình thường.")
 CANCEL_UNLOCK_NOTICE = ("Phụ huynh đã kết thúc thời gian mở giới hạn tạm thời. "
@@ -26,6 +27,11 @@ CANCEL_UNLOCK_NOTICE = ("Phụ huynh đã kết thúc thời gian mở giới h�
 DISCONNECTED_NOTICE = ("Máy đang mất kết nối với máy của bố mẹ. Máy không bị khóa vì mất kết nối: "
                        "thời gian vẫn được tính trên máy này và sẽ cập nhật khi kết nối lại.")
 RECONNECTED_NOTICE = "Đã kết nối lại với máy của bố mẹ. Thời gian dùng máy đã được đồng bộ."
+
+
+def lock_notice(until):
+    """LOCK_NOTICE with the local time (datetime) when the lock ends."""
+    return LOCK_NOTICE.replace("đã khóa máy này.", f"đã khóa máy này đến {until:%H:%M ngày %d/%m}.")
 
 
 def friendly_notice(message):

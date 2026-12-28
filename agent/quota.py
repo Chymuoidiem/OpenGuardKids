@@ -25,6 +25,9 @@ EXHAUSTED_RETRY_SECONDS = 5
 # loop, and each request opens a new TLS connection: about 0.5 s on a relayed link
 # (phone hotspot + Tailscale DERP), so 3 s locked children who still had time left.
 FUNDING_WAIT_SECONDS = 12
+# After the server answers 409 quota_day_version (this request named an older policy version
+# or another day), wait this long before asking again so the runtime can fetch the policy.
+STALE_RETRY_SECONDS = 2
 
 
 class Counter:
@@ -57,6 +60,8 @@ class Counter:
         self.prefetch_capped = None
         self.credentials = None
         self.local_offline = False  # the last paid second came from the disconnected allowance
+        self.policy_stale = False  # set by renew() on 409 quota_day_version; the runtime fetches the policy
+        self.stale_retry_at = 0
         self.recover_segment()
         self.save()
 
@@ -88,8 +93,20 @@ class Counter:
         self.store.write_quota(self.data)
 
     def alert(self, code, stamp):
-        if not self.data["alerts"] or self.data["alerts"][-1]["code"] != code:
+        """Queue one security signal per episode.
+
+        Repeats while the same condition lasts are collapsed. An episode that end_alert() closed
+        (for clock_tamper: the clock was back within the threshold) lets the next one be recorded,
+        so a second clock change after a correction is audited too."""
+        last = self.data["alerts"][-1] if self.data["alerts"] else None
+        if last is None or last["code"] != code or last.get("ended"):
             self.data["alerts"] = (self.data["alerts"] + [{"code": code, "ts": int(stamp), "operation_id": str(uuid4()), "synced": False}])[-32:]
+            self.save()
+
+    def end_alert(self, code):
+        last = self.data["alerts"][-1] if self.data["alerts"] else None
+        if last is not None and last["code"] == code and not last.get("ended"):
+            last["ended"] = True
             self.save()
 
     def accept(self, envelope, credentials, keys):
@@ -142,6 +159,7 @@ class Counter:
                 self.server_exhausted = {k: v for k, v in self.server_exhausted.items() if k[0] != day}
             self.study_wait = (None, 0)
             self.exhausted_retry_at = 0
+            self.stale_retry_at = 0
             self.prefetch_capped = None
             self.data["exhausted_group"] = None
             if seal_common_online:
@@ -302,8 +320,11 @@ class Counter:
                 self.ready = False
                 self.alert("elapsed_gap", stamp or 0)
             invalid = (stamp is None or policy is None or credentials is None or not self.ready)
-            if not invalid and sample is not None and wall is not None and abs(wall-stamp) > 120:
-                self.alert("clock_tamper", stamp)
+            if not invalid and sample is not None and wall is not None:
+                if abs(wall-stamp) > 120:
+                    self.alert("clock_tamper", stamp)
+                else:
+                    self.end_alert("clock_tamper")
             if invalid:
                 self.end_segment()
                 for row in self.data["leases"].values():
@@ -375,7 +396,9 @@ class Counter:
             study_closed = scheduled and studying and not study_slot_open(policy, local.weekday(), slot)
             current_active = not locked and not paused and scheduled and not study_closed and sample["idle_sec"] < 300
             self.eligible = current_active
-            observed = min(max(0, delta), awake_elapsed) if self.active else 0
+            # One clock only: taking the smaller of two clocks at every step loses the rounding
+            # of the coarser one (15.6 ms ticks on Python 3.12), about 1-2 % of the hour (D104).
+            observed = max(0, awake_elapsed) if self.active else 0
             if sample["idle_sec"] >= 300:
                 observed = min(observed, max(0, 300-(sample["idle_sec"]-delta)))
             if locked or paused:
@@ -654,7 +677,7 @@ class Counter:
 
     def renew(self, api, credentials, keys, stamp, policy):
         with self.guard:
-            if not self.ready or self.context is None or not self.eligible:
+            if not self.ready or self.context is None or not self.eligible or stamp < self.stale_retry_at:
                 return
             day, group, version = self.context
             current_day = datetime.fromtimestamp(stamp, ZoneInfo(policy["timezone"])).date().isoformat()
@@ -704,6 +727,14 @@ class Counter:
             if isinstance(exc, HTTPError) and exc.status == 409:
                 with self.guard:
                     self.data["request"] = None
+                    if exc.detail.get("code") == "quota_day_version":
+                        # The server holds a newer policy (or another day) than this request named.
+                        # That says nothing about the budget, so the funding wait keeps running:
+                        # ending it here locked children during rapid policy edits (P8, 21/12/2026).
+                        self.policy_stale = True
+                        self.stale_retry_at = stamp + STALE_RETRY_SECONDS
+                        self.save()
+                        return
                     if usable_ids and exc.detail.get("code") in ("quota_exhausted", "reconcile_first"):
                         self.prefetch_capped = (day, version, tuple(pools), usable_ids)
                         self.save()

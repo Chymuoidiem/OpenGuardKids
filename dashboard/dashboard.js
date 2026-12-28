@@ -1806,9 +1806,10 @@ function currentParentScope() {
 
 const remoteActions = {
   lock_now:{title:'Khóa máy ngay', icon:'lock', tone:'danger',
-    description:'Yêu cầu OpenGuard Kids khóa phiên Windows trên thiết bị đã chọn.'},
+    description:'Khóa máy đã chọn trong thời gian bên cạnh. Nếu trẻ đăng nhập lại trước khi hết giờ, máy tự khóa tiếp. ' +
+      'Có thể mở sớm bằng Hủy khóa máy ngay.'},
   cancel_lock:{title:'Hủy khóa máy ngay', icon:'lock-open', tone:'neutral',
-    description:'Hủy lệnh Khóa máy ngay: OpenGuard Kids ngừng khóa lại máy. Lịch và hạn mức vẫn giữ nguyên. ' +
+    description:'Hủy lệnh Khóa máy ngay: OpenGuard Kids ngừng khóa lại máy, kể cả khi chưa hết giờ khóa. Lịch và hạn mức vẫn giữ nguyên. ' +
       'Màn hình đã khóa thì trẻ mở bằng mật khẩu Windows của mình.'},
   unlock:{title:'Mở giới hạn tạm thời', icon:'lock-open', tone:'success',
     description:'Gỡ khóa OpenGuard Kids và cho phép bỏ qua giới hạn thời gian trong 15 phút trên máy đã chọn. ' +
@@ -1823,6 +1824,13 @@ const remoteActions = {
   resume:{title:'Hủy tạm nghỉ', icon:'refresh-cw', tone:'neutral',
     description:'Yêu cầu các thiết bị áp dụng lại giới hạn khi nhận cập nhật tiếp theo.'},
 };
+// Lock length in seconds; the server accepts up to 12 hours for lock_now (agent/protocol.py).
+const lockDurations = [[900, '15 phút'], [1800, '30 phút'], [3600, '1 giờ'], [7200, '2 giờ'],
+  [14400, '4 giờ'], [28800, '8 giờ'], [43200, '12 giờ']];
+const lockDuration = node('select');
+lockDuration.id = 'lockDuration';
+lockDuration.append(...lockDurations.map(([value, label]) => new Option(label, value)));
+lockDuration.value = '3600';
 const commandStates = {
   pending:['Đang chờ thiết bị nhận', 'warning'],
   delivered:['Thiết bị đã nhận · Chờ xác nhận áp dụng', 'info'],
@@ -1927,6 +1935,8 @@ function setRemoteAvailability() {
     const unavailable = kind === 'pause' ? !policy : kind === 'resume' ? !pauseUntil : !device;
     control.disabled = remoteBusy || unavailable;
   }
+  // The history is drawn while a command is being sent, so its cancel buttons start disabled.
+  for (const cancel of $('commandHistory').querySelectorAll('button')) cancel.disabled = remoteBusy;
 }
 
 function renderDeviceLinks() {
@@ -2068,7 +2078,14 @@ for (const [kind, {title, description, icon, tone}] of Object.entries(remoteActi
   control.disabled = true;
   control.onclick = () => run(() => performRemoteAction(kind));
   remoteButtons.set(kind, control);
-  item.append(left, control);
+  if (kind === 'lock_now') {
+    const controls = node('div');
+    controls.className = 'lock-controls';
+    const field = node('label', 'Thời gian khóa');
+    field.append(lockDuration);
+    controls.append(field, control);
+    item.append(left, controls);
+  } else item.append(left, control);
   $('remoteActions').append(item);
 }
 
@@ -2078,13 +2095,18 @@ async function performRemoteAction(kind) {
   const {title, description, tone} = remoteActions[kind];
   const device = deviceRows.find(row => row.id === $('remoteDevice').value);
   const isPause = kind === 'pause' || kind === 'resume';
+  const isLock = kind === 'lock_now';
+  const lockSeconds = Number(lockDuration.value);
+  const detail = isLock ? 'Máy bị khóa trong ' + lockDuration.selectedOptions[0].textContent +
+    ' tính từ bây giờ. Trẻ đăng nhập lại thì máy tự khóa tiếp cho đến khi hết giờ hoặc khi phụ huynh hủy khóa.' : description;
   const context = 'Hồ sơ · ' + selectedProfileName() + '. ' + (isPause ? '' :
     deviceLabel(device) + (device.online ? '. ' : device.online === false ?
+      isLock ? ' đang ngoại tuyến. Máy sẽ khóa khi kết nối lại, nếu chưa hết thời gian khóa. ' :
       ' đang ngoại tuyến. Lệnh có thể hết hạn trước khi máy nhận. ' :
       ' chưa rõ kết nối. Lệnh có thể hết hạn trước khi máy nhận. '));
   remoteBusy = true;
   try {
-    if (!await confirmAction(title + '?', context + description, 'Xác nhận', tone === 'danger') || !scope.current()) return;
+    if (!await confirmAction(title + '?', context + detail, 'Xác nhận', tone === 'danger') || !scope.current()) return;
     setRemoteAvailability();
     if (isPause) {
       const key = 'pause/' + scope.id;
@@ -2096,7 +2118,7 @@ async function performRemoteAction(kind) {
         $('overviewPolicyNote').textContent = $('pauseResult').textContent;
       }
     } else {
-      const body = {device_id:device.id, kind, ttl_seconds:60};
+      const body = {device_id:device.id, kind, ttl_seconds:isLock ? lockSeconds : 60};
       const key = device.id + '/' + kind;
       const {data} = await api('/commands', 'POST', {...body, operation_id:operation(key, body)});
       pending.delete(key);
@@ -2123,6 +2145,16 @@ function unlockStillActive(command, commands) {
     ['cancel_unlock', 'lock_now', 'unlock'].includes(other.kind) && other.status !== 'failed');
 }
 
+// "Khóa máy ngay" holds until expires_at unless a later command replaced it.
+function lockStillActive(command, commands) {
+  if (command.kind !== 'lock_now' || command.result === 'superseded' ||
+      !['pending', 'delivered', 'applied'].includes(command.status) ||
+      Date.now() / 1000 >= command.expires_at) return false;
+  return !commands.some(other => other.device_id === command.device_id && other.created_at >= command.created_at &&
+    other.id !== command.id && ['lock_now', 'cancel_lock', 'unlock'].includes(other.kind) &&
+    other.status !== 'failed' && commands.indexOf(other) < commands.indexOf(command));
+}
+
 function renderCommandHistory() {
   const commands = [...sessionCommands.values()].filter(row => row.child_id === $('child').value).reverse();
   $('refreshCommands').hidden = !commands.some(command => ['pending', 'delivered'].includes(command.status));
@@ -2133,22 +2165,24 @@ function renderCommandHistory() {
     const label = policy ? timestampLabel(command.applied_at || command.created_at, policy.timezone) : '';
     context.append(node('strong', remoteActions[command.kind].title),
       node('p', deviceLabel({id:command.device_id}) + (label ? ' · ' + label : '')));
+    const locking = lockStillActive(command, commands);
+    if (locking && policy) context.append(node('p', 'Khóa đến ' + timestampLabel(command.expires_at, policy.timezone)));
     entry.dataset.commandStatus = command.status;
     const state = command.result === 'superseded' ? ['Lệnh đã được thay thế', 'neutral'] :
       commandStates[command.status] || ['Chưa rõ trạng thái', 'neutral'];
     entry.append(context, badge(...state));
-    if (unlockStillActive(command, commands)) {
+    if (locking || unlockStillActive(command, commands)) {
       const cancel = node('button', 'Hủy');
       cancel.type = 'button';
       cancel.className = 'secondary';
-      cancel.setAttribute('aria-label', 'Hủy mở giới hạn tạm thời trên ' + deviceLabel({id:command.device_id}));
+      cancel.setAttribute('aria-label', (locking ? 'Hủy khóa máy trên ' : 'Hủy mở giới hạn tạm thời trên ') + deviceLabel({id:command.device_id}));
       cancel.disabled = remoteBusy;
       cancel.onclick = () => run(async () => {
         const select = $('remoteDevice');
         if (![...select.options].some(option => option.value === command.device_id)) return;
         select.value = command.device_id;
         setRemoteAvailability();
-        await performRemoteAction('cancel_unlock');
+        await performRemoteAction(locking ? 'cancel_lock' : 'cancel_unlock');
       });
       entry.append(cancel);
     }
@@ -2714,6 +2748,7 @@ function renderReport(data, childMode, childId) {
       ['Giờ thưởng', childDuration(day.reward_sec)], ['Lượt chặn hôm nay', day.blocked_apps + day.blocked_domains]]);
     horizontalBars('appRanking', data.today_apps, 'seconds', childDuration, {icon:'monitor'});
   } else {
+    csvReport = {childId, week:data.week};
     $('downloadCsv').href = '/api/v1/reports/' + childId + '/weekly.csv?week=' + data.week;
     $('downloadCsv').hidden = false;
     horizontalBars('appRanking', data.top_apps, 'seconds', clockDuration, {icon:'monitor'});
@@ -2726,6 +2761,36 @@ function renderReport(data, childMode, childId) {
     {distribution:true});
 }
 
+// A click is handled with fetch() instead of following the link: an expired session or a server error is reported on the page,
+// not saved to disk as a broken file.
+let csvReport = null;
+async function downloadWeeklyCsv() {
+  if (!csvReport) return;
+  const {childId, week} = csvReport;
+  $('downloadCsvLabel').textContent = 'Đang tải…';
+  try {
+    const response = await fetch('/api/v1/reports/' + childId + '/weekly.csv?week=' + encodeURIComponent(week));
+    if (!response.ok) {
+      const detail = await response.json().catch(() => null);
+      const error = Error(detail?.message_vi || 'Chưa tải được tệp CSV. Hãy thử lại.');
+      error.status = response.status;
+      throw error;
+    }
+    const link = node('a');
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = 'openguard-' + week + '.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    showToast('Đã tải báo cáo tuần bắt đầu ' + civilDate(week) + '.', 'success');
+  } finally {
+    $('downloadCsvLabel').textContent = 'Tải báo cáo tuần (CSV)';
+  }
+}
+$('downloadCsv').onclick = event => {
+  event.preventDefault();
+  void busyControl($('downloadCsv'), downloadWeeklyCsv);
+};
+
 async function loadReport(week, currentReport, {silent = false} = {}) {
   const id = childScope || $('child').value;
   if (!id) return;
@@ -2736,6 +2801,7 @@ async function loadReport(week, currentReport, {silent = false} = {}) {
   if (!silent || $('reportData').hidden) {
     $('reportData').hidden = true;
     $('downloadCsv').hidden = true;
+    csvReport = null;
     $('downloadCsv').removeAttribute('href');
     $('reportZone').textContent = '';
     featureState('report', 'loading', 'Đang tải báo cáo…');
@@ -3708,6 +3774,7 @@ async function enterPreview(id) {
   $('reports').hidden = false;
   $('reportData').hidden = true;
   $('downloadCsv').hidden = true;
+  csvReport = null;
   $('downloadCsv').removeAttribute('href');
   dismissToast();
   setSessionView('child-view');

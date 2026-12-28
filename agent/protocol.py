@@ -16,6 +16,8 @@ Natural = Annotated[int, Field(strict=True, ge=0, le=2**53 - 1)]
 State = Literal["waiting_tray", "waiting_policy", "active", "fail_open", "locked"]
 CommandKind = Literal["lock_now", "cancel_lock", "unlock", "cancel_unlock", "add_15_minutes"]
 Result = Literal["applied", "failed"]
+COMMAND_MAX_SECONDS = 3600
+LOCK_MAX_SECONDS = 12 * 3600
 
 
 class ControlRequest(Message):
@@ -49,7 +51,15 @@ class CommandCreate(Message):
     operation_id: UUID
     device_id: UUID
     kind: CommandKind
-    ttl_seconds: Annotated[int, Field(strict=True, ge=30, le=3600)] = 900
+    # How long the command may still be delivered. For lock_now this is also how long the
+    # computer stays locked: it is locked again after every sign-in until expires_at (D105).
+    ttl_seconds: Annotated[int, Field(strict=True, ge=30, le=LOCK_MAX_SECONDS)] = 900
+
+    @model_validator(mode="after")
+    def only_locks_last_for_hours(self):
+        if self.kind != "lock_now" and self.ttl_seconds > COMMAND_MAX_SECONDS:
+            raise ValueError("Only lock_now may last longer than one hour")
+        return self
 
 
 class Command(Message):

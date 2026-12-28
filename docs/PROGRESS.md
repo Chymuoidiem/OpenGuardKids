@@ -709,3 +709,23 @@ Kiểm thử: `tests/test_music_controls.py` gồm 3 ca. Một ca chạy `ui/fes
 - D101. Mục **Tài khoản trên máy này** trong tab **Tài khoản phụ huynh** nhóm theo Server, có nút **Làm mới** và **Xóa**. Nút Xóa bị khóa kèm giải thích cho `demo.parent` và tài khoản còn hồ sơ trẻ. Hộp thoại xác nhận yêu cầu gõ lại tên tài khoản. Danh sách tự tải khi mở tab và sau khi tạo hoặc xóa. `server/seed/accounts.py` (mới), `start_openguardkids.py` (`list_parent_accounts`, `delete_parent_account`), `server/app/desktop_bridge.py`, `ui/index.html`, `ui/app.js`, `ui/styles.css`, README.
 - Kiểm thử: `tests/test_parent_accounts.py` gồm 6 ca. Danh sách không lộ bí mật. Xóa làm web đang mở bị đăng xuất (401) và ghi audit, sau đó tạo lại được cùng tên. Từ chối khi còn hồ sơ, với `demo.parent`, với tài khoản không tồn tại và khi việc xóa dữ liệu còn chờ thiết bị xác nhận. Cho phép sau khi xóa hồ sơ trên web. Bridge yêu cầu gõ đúng tên. Một ca chạy công cụ thật qua subprocess trên bản sao cơ sở dữ liệu. Danh sách hàm bridge còn 30.
 
+## Sửa hai lỗi phát hiện khi đo trên VM (21/12/2026)
+
+- D102: lease bị từ chối vì phiên bản chính sách cũ (409 `quota_day_version`) không còn khóa máy trẻ; Agent tải chính sách mới rồi xin lại sau 2 s. `agent/quota.py` (`renew`, `STALE_RETRY_SECONDS`, `policy_stale`), `agent/runtime.py` (`sync_quota`).
+- D103: mỗi đợt chỉnh đồng hồ có một dòng audit `agent.clock_tamper`, kể cả đợt thứ hai sau khi đồng hồ đã được sửa. `agent/quota.py` (`alert`, `end_alert`, `step`).
+- Bằng chứng gốc: báo cáo đo ngày 21/12/2026 (P8: khóa lúc 03:44:28 khi đổi chính sách 30 lần; T2: không có audit lần hai).
+
+Kiểm thử: `tests/test_lease_version_clock_alert.py` gồm 4 ca (409 giữ thời gian chờ; với server thật: 409 rồi chính sách mới được cấp lease; `sync_quota` tải chính sách sau 409; audit lại sau khi sửa giờ). Cả 4 ca thất bại trên mã cũ và đạt trên mã mới. Toàn bộ: 385 passed.
+
+Giới hạn còn lại: chưa đo lại P8 và T2 trên VM với bản sửa (cần cài lại gói Máy Con). Bộ đếm hụt khoảng 52 s mỗi giờ khi đo trên VM, đang điều tra.
+## Khóa máy theo thời gian, bảng trẻ khi phóng to, nút CSV, bộ đếm giờ (26/12/2026)
+
+- D104: sửa bộ đếm hụt giờ. `agent/quota.py`.
+- D105: Khóa máy ngay theo thời gian. `agent/protocol.py`, `agent/runtime.py` (`lock_held`, `quota_loop`, `_tick_lock`), `agent/notices.py`, `dashboard/dashboard.js`, `dashboard/index.html`. Không cần migration.
+- D106: bảng trẻ khi phóng to và lớp tuyết. `agent/child_board.py`.
+- D107: nút tải CSV. `dashboard/dashboard.js`, `dashboard/index.html`.
+- Sửa thêm: nút **Hủy** trong "Lệnh trong phiên này" bị mờ mãi sau khi gửi lệnh.
+
+Kiểm thử: `tests/test_timed_lock.py` (mới), một ca trong `tests/test_child_board.py`, một ca trong `tests/test_lease_version_clock_alert.py`. Đã thử dashboard thật bằng Edge (Playwright, server HTTPS tạm, dữ liệu giả): tải CSV, báo lỗi 503, gửi khóa 2 giờ, hủy từ lịch sử, màn hình 390 px. Đã mở bảng trẻ thật trên màn hình 2560x1440 ở cỡ thường, phóng to và toàn màn hình. Toàn bộ bộ test trên Windows 11, Python 3.14: 391 ca đạt (390 ca chạy theo nhóm song song; ca bộ đếm một giờ chạy riêng). Bộ đếm chạy thật 28 s trên Python 3.12: hụt 0 % (trước khi sửa 0,75–1,1 %).
+
+Giới hạn còn lại: chưa thử khóa Windows thật và chưa đo lại bộ đếm trên VM; Máy Con cần cài lại gói để nhận thay đổi của Agent.

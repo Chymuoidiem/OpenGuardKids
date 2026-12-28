@@ -41,6 +41,9 @@ PURPLE = "#603cb5"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CHILD_PREFS_FILENAME = "child_ui_prefs.json"
 SNOW_INTERVAL_MS = 38
+# Widest content column (logical px). On a maximized or fullscreen window the cards stay readable
+# and centred instead of stretching across the whole screen.
+BOARD_MAX_WIDTH = 1120
 _AA_LRU_LIMIT = 256
 _GLOBAL_AA_CACHE: OrderedDict[tuple, tk.PhotoImage] = OrderedDict()
 
@@ -1402,6 +1405,7 @@ class _Win32SnowOverlay:
         self._dpr = max(1.0, float(dpr))
         self._win: tk.Toplevel | None = None
         self._hwnd = 0
+        self._owner_hwnd = 0
         self._active = False
         self._paused = False
         self._after_id: str | None = None
@@ -1458,6 +1462,8 @@ class _Win32SnowOverlay:
             u.GetParent.restype = _wintypes.HWND
             u.GetAncestor.argtypes = [_wintypes.HWND, _wintypes.UINT]
             u.GetAncestor.restype = _wintypes.HWND
+            u.SetWindowLongPtrW.argtypes = [_wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+            u.SetWindowLongPtrW.restype = ctypes.c_ssize_t
             u.UpdateLayeredWindow.argtypes = [
                 _wintypes.HWND, _wintypes.HDC, ctypes.POINTER(_wintypes.POINT),
                 ctypes.POINTER(_wintypes.SIZE), _wintypes.HDC, ctypes.POINTER(_wintypes.POINT),
@@ -1895,6 +1901,27 @@ class _Win32SnowOverlay:
         elif dy < -1.5:
             self._scroll_vel = max(-2.2, self._scroll_vel + max(dy, -60.0) * 0.025)
 
+    def _sync_hwnd(self) -> None:
+        """Follow the overlay's current outer window and keep it layered and click-through.
+
+        Tk destroys and recreates that window when the board is maximized, made fullscreen or
+        reopened. The new one has none of the extended styles: the snow vanished and a plain
+        window lay over the board and took the mouse clicks."""
+        wid = int(self._win.winfo_id())
+        # Resolve the TRUE outer TkTopLevel Win32 HWND (winfo_id() is the inner TkChild frame!)
+        hwnd = int(self._u.GetAncestor(wid, 2) or self._u.GetParent(wid) or wid)
+        board = int(self._u.GetAncestor(int(self._target.winfo_id()), 2) or 0)
+        if (hwnd, board) == (self._hwnd, self._owner_hwnd):
+            return
+        # GWLP_HWNDPARENT: an owned window stays in front of the board. Tk does not set the owner of a
+        # borderless window, so a click on the board used to bring it in front of the snow.
+        self._u.SetWindowLongPtrW(hwnd, -8, board)
+        self._owner_hwnd = board
+        ex = int(self._u.GetWindowLongW(hwnd, -20))
+        # WS_EX_LAYERED | WS_EX_TRANSPARENT (click-through) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+        self._u.SetWindowLongW(hwnd, -20, ex | 0x00080000 | 0x00000020 | 0x08000000 | 0x00000080)
+        self._hwnd = hwnd
+
     def start(self) -> bool:
         if not self._win32_ready:
             return False
@@ -1915,15 +1942,10 @@ class _Win32SnowOverlay:
                 ov.geometry(f"{w}x{h}+{rx}+{ry}")
                 ov.withdraw()
                 ov.update_idletasks()
-                wid = int(ov.winfo_id())
-                # Resolve the TRUE outer TkTopLevel Win32 HWND (winfo_id() is the inner TkChild frame!)
-                hwnd = int(self._u.GetAncestor(wid, 2) or self._u.GetParent(wid) or wid)
-                ex = int(self._u.GetWindowLongW(hwnd, -20))
-                # WS_EX_LAYERED | WS_EX_TRANSPARENT (click-through) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
-                self._u.SetWindowLongW(hwnd, -20, ex | 0x00080000 | 0x00000020 | 0x08000000 | 0x00000080)
-                ov.deiconify()
                 self._win = ov
-                self._hwnd = hwnd
+                self._hwnd = 0
+                self._sync_hwnd()
+                ov.deiconify()
                 self._last_geom = (w, h, rx, ry)
             else:
                 self._win.geometry(f"{w}x{h}+{rx}+{ry}")
@@ -2029,6 +2051,7 @@ class _Win32SnowOverlay:
             if geom != self._last_geom:
                 self._last_geom = geom
                 self._win.geometry(f"{w}x{h}+{rx}+{ry}")
+            self._sync_hwnd()
             if not self._ensure_backbuffer(w, h):
                 return
             if resized and self._particles:
@@ -2105,7 +2128,7 @@ class _Win32SnowOverlay:
             except Exception:
                 pass
             self._win = None
-            self._hwnd = 0
+            self._hwnd = self._owner_hwnd = 0
         self._last_geom = (0, 0, 0, 0)
         self._free_backbuffer()
         for pool in self._sprites.values():
@@ -2276,7 +2299,8 @@ def access_note(report, offline):
     return "Từng trang vẫn theo lịch, thời gian còn lại và quy tắc riêng của bố mẹ."
 
 
-def scrollable(parent, bg: str = CANVAS):
+def scrollable(parent, bg: str = CANVAS, *, max_width: int | None = None):
+    """Vertical scroll area. With max_width the content stays centred on wide windows."""
     outer = tk.Frame(parent, bg=bg)
     outer.pack(fill="both", expand=True)
     canvas = tk.Canvas(outer, bg=bg, highlightthickness=0, yscrollincrement=24)
@@ -2286,8 +2310,19 @@ def scrollable(parent, bg: str = CANVAS):
     canvas.pack(side="left", fill="both", expand=True)
     frame = tk.Frame(canvas, bg=bg)
     window = canvas.create_window(0, 0, window=frame, anchor="nw")
-    canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window, width=e.width))
-    frame.bind("<Configure>", lambda _: canvas.configure(scrollregion=canvas.bbox("all")))
+
+    def fit(_event=None):
+        # The region always starts at x=0, or Tk would scroll the centred content to the left.
+        canvas.configure(scrollregion=(0, 0, canvas.winfo_width(), frame.winfo_height()))
+
+    def place(event):
+        width = min(event.width, max_width) if max_width else event.width
+        canvas.itemconfigure(window, width=width)
+        canvas.coords(window, (event.width - width) // 2, 0)
+        fit()
+
+    canvas.bind("<Configure>", place)
+    frame.bind("<Configure>", fit)
 
     def show_focused(event):
         top = event.widget.winfo_rooty() - frame.winfo_rooty()
@@ -2460,7 +2495,7 @@ class ChildBoard:
         # Child UI is strictly Light Mode Only
         self.child_theme = "light"
 
-        self.frame = scrollable(parent)
+        self.frame = scrollable(parent, max_width=int(round(BOARD_MAX_WIDTH * self.dpr)))
         self.canvas = self.frame.master
         self._snow_overlay = _Win32SnowOverlay(self.canvas, dpr=self.dpr)
         self.refresh, self.submit_task = refresh, submit_task
@@ -2972,6 +3007,8 @@ class ChildBoard:
 
         if self.christmas:
             self.art.itemconfigure(self.art._star_poly, state="hidden")
+            if hasattr(self.art, "_img_item"):
+                self.art.itemconfigure(self.art._img_item, state="hidden")  # its edges showed beside the tree
             tree_img = render_festive_motif_photo(self.art, "tree", hdr_bg, dpr=self.dpr, asset_root=self._asset_root)
             if tree_img is not None:
                 self._festive_images["tree"] = tree_img
