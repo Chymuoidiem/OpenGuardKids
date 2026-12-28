@@ -52,7 +52,7 @@ class CommandCreate(Message):
     device_id: UUID
     kind: CommandKind
     # How long the command may still be delivered. For lock_now this is also how long the
-    # computer stays locked: it is locked again after every sign-in until expires_at (D105).
+    # computer stays locked: it is locked again after every sign-in until expires_at (D106).
     ttl_seconds: Annotated[int, Field(strict=True, ge=30, le=LOCK_MAX_SECONDS)] = 900
 
     @model_validator(mode="after")

@@ -397,7 +397,7 @@ class Counter:
             current_active = not locked and not paused and scheduled and not study_closed and sample["idle_sec"] < 300
             self.eligible = current_active
             # One clock only: taking the smaller of two clocks at every step loses the rounding
-            # of the coarser one (15.6 ms ticks on Python 3.12), about 1-2 % of the hour (D104).
+            # of the coarser one (15.6 ms ticks on Python 3.12), about 1-2 % of the hour (D105).
             observed = max(0, awake_elapsed) if self.active else 0
             if sample["idle_sec"] >= 300:
                 observed = min(observed, max(0, 300-(sample["idle_sec"]-delta)))

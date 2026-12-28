@@ -1,8 +1,8 @@
-"""Fixes for two findings of the VM measurements on 21/12/2026 (D102, D103).
+"""Fixes for two findings of the VM measurements on 21/12/2026 (D103, D104).
 
-D102: a lease request that names an older policy version gets 409 quota_day_version. That
+D103: a lease request that names an older policy version gets 409 quota_day_version. That
 must not end the funding wait (it used to lock the child during rapid policy edits).
-D103: a clock change after the clock was corrected is a new clock_tamper episode and is
+D104: a clock change after the clock was corrected is a new clock_tamper episode and is
 queued for the audit again.
 """
 import copy
@@ -148,7 +148,7 @@ def test_clock_tamper_is_audited_again_after_the_clock_was_corrected(app, clock,
 
 
 def test_coarse_service_clock_does_not_lose_screen_time(app, client, clock, family, tmp_path):
-    """D104: time.monotonic() moves in 15.6 ms ticks on Python 3.12; the awake clock is precise."""
+    """D105: time.monotonic() moves in 15.6 ms ticks on Python 3.12; the awake clock is precise."""
     _, devices, policy = family
     grant = issue(app, devices[0], policy, clock(), seconds=120, mode="offline")
     counter = wallet(tmp_path, devices[0], policy, grant)

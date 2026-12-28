@@ -565,7 +565,7 @@ class Agent:
         return lock_notice(datetime.fromtimestamp(expires_at, ZoneInfo(zone)))
 
     def lock_held(self):
-        """The parent's lock once Windows confirmed it, until it ends or is cancelled (D105).
+        """The parent's lock once Windows confirmed it, until it ends or is cancelled (D106).
 
         quota_loop locks again whenever the child signs in during this time, also offline. After a
         restart without network there is no server time yet; the Windows clock, which a child

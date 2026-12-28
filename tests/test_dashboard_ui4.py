@@ -6,6 +6,15 @@ from conftest import API, ORIGIN, bearer, child, enroll, expect, login, mutation
 from test_policy_device_integration import draft
 
 
+def test_domain_form_adds_to_list_before_final_save(client):
+    page = client.get("/").text
+    editor = page.split('id="filterEdit"', 1)[1].split('id="filterSaveState"', 1)[0]
+    form, after_form = editor.split('<form id="domainForm"', 1)[1].split("</form>", 1)
+    assert form.index('id="domainName"') < form.index('id="addDomain" type="submit">Thêm vào danh sách lọc')
+    assert after_form.index('id="domains"') < after_form.index('id="saveFilters" type="button">Lưu thay đổi')
+    assert 'id="saveFilters"' not in form
+
+
 def test_ui4_website_policy_round_trip_keeps_other_f2_settings(client):
     parent(client)
     profile = child(client)

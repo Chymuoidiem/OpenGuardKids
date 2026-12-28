@@ -3,7 +3,7 @@ import secrets
 from datetime import datetime
 from uuid import uuid4
 
-from conftest import API, bearer, child, enrollment_body, expect, mutation, parent
+from conftest import API, bearer, child, enroll, enrollment_body, expect, mutation, parent
 
 
 def test_ui5_commands_distinguish_receipt_acknowledgment_and_expiry(client, clock):
@@ -44,16 +44,114 @@ def test_ui5_commands_distinguish_receipt_acknowledgment_and_expiry(client, cloc
     clock.advance(60)
     assert expect(client.get(API + f"/commands/{command['id']}"), 200)["status"] == "expired"
 
-    # "Hủy khóa máy ngay" replaces a Lock now that the device has not applied yet.
-    assert "cancel_lock:{title:'Hủy khóa máy ngay'" in client.get("/dashboard.js").text
+    # The same button can cancel even before the device has picked up the lock.
+    def lock_state():
+        return expect(client.get(f"{API}/reports/{profile['id']}/live"), 200)["devices"][0]["remote_lock"]
+
     lock = issue("lock_now")
+    assert lock_state() == "pending"
     cancel = issue("cancel_lock")
+    assert lock_state() is None
     superseded = expect(client.get(API + f"/commands/{lock['id']}"), 200)
     assert (superseded["status"], superseded["result"]) == ("expired", "superseded")
     assert [row["kind"] for row in control()["commands"]] == ["cancel_lock"]
     ack = expect(client.post(API + f"/commands/{cancel['id']}/ack", headers=bearer(device),
                              json={"result": "applied"}), 200)
     assert ack["status"] == "applied"
+
+
+def test_remote_lock_follows_device_latest_command_and_deadline(client, clock):
+    parent(client)
+    profile = child(client)
+    first, second = (enroll(client, profile["id"]) for _ in range(2))
+    report = f"{API}/reports/{profile['id']}"
+
+    def states():
+        devices = expect(client.get(report), 200)["devices"]
+        assert expect(client.get(report + "/live"), 200)["devices"] == devices
+        by_id = {row["id"]: row["remote_lock"] for row in devices}
+        return by_id[first["device_id"]], by_id[second["device_id"]]
+
+    def issue(kind, result=None):
+        command = expect(mutation(client, "POST", "/commands", {
+            "device_id": first["device_id"], "operation_id": str(uuid4()), "kind": kind, "ttl_seconds": 60,
+        }), 201)
+        if result:
+            expect(client.post(API + "/agent/control", headers=bearer(first),
+                               json={"device_id": first["device_id"], "nonce": secrets.token_hex(16)}), 200)
+            if kind == "lock_now":
+                assert states() == ("delivered", None)
+            expect(client.post(f"{API}/commands/{command['id']}/ack", headers=bearer(first),
+                               json={"result": result}), 200)
+
+    assert states() == (None, None)
+    issue("lock_now", "failed")
+    assert states() == (None, None)
+    issue("lock_now", "applied")
+    issue("add_15_minutes")
+    assert states() == ("applied", None)
+    issue("cancel_lock", "applied")
+    assert states() == (None, None)
+    issue("lock_now", "applied")
+    issue("unlock", "applied")
+    assert states() == (None, None)
+    issue("lock_now", "applied")
+    clock.advance(59)
+    assert states() == ("applied", None)
+    clock.advance(1)
+    assert states() == (None, None)
+
+
+def test_remote_unlock_tracks_delivery_and_override_per_device(client, clock):
+    parent(client)
+    profile = child(client)
+    first, second = (enroll(client, profile["id"]) for _ in range(2))
+    report = f"{API}/reports/{profile['id']}"
+
+    def state():
+        devices = expect(client.get(report + "/live"), 200)["devices"]
+        assert devices == expect(client.get(report), 200)["devices"]
+        by_id = {row["id"]: row["remote_unlock"] for row in devices}
+        assert by_id[second["device_id"]] is None
+        return by_id[first["device_id"]]
+
+    def issue(kind, result=None):
+        command = expect(mutation(client, "POST", "/commands", {
+            "device_id": first["device_id"], "operation_id": str(uuid4()), "kind": kind, "ttl_seconds": 60,
+        }), 201)
+        if result:
+            expect(client.post(API + "/agent/control", headers=bearer(first),
+                               json={"device_id": first["device_id"], "nonce": secrets.token_hex(16)}), 200)
+            if kind == "unlock":
+                assert state() == "delivered"
+                clock.advance(5)
+            expect(client.post(f"{API}/commands/{command['id']}/ack", headers=bearer(first),
+                               json={"result": result}), 200)
+
+    issue("unlock")
+    assert state() == "pending"
+    issue("cancel_unlock")
+    assert state() is None
+    issue("unlock")
+    clock.advance(60)
+    assert state() is None
+    issue("unlock", "failed")
+    assert state() is None
+    issue("unlock", "applied")
+    issue("cancel_unlock", "applied")
+    assert state() is None
+    issue("unlock", "applied")
+    issue("lock_now", "applied")
+    assert state() is None
+    issue("unlock", "applied")
+    issue("add_15_minutes")
+    assert state() == "applied"
+    issue("cancel_unlock", "failed")
+    assert state() == "applied"
+    clock.advance(899)
+    assert state() == "applied"
+    clock.advance(1)
+    assert state() is None
 
 
 def test_ui5_pause_and_audit_remain_scoped(client, clock):
