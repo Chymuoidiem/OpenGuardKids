@@ -52,7 +52,7 @@ Cập nhật 2026-11-14 (Task 6). **Tất cả các bài dưới đây đang BLO
 | W-F2-SAFE | SafeSearch Google/Bing/YouTube; trước/sau `ipconfig /flushdns` | CNAME đúng; trình duyệt ở chế độ an toàn |
 | W-T6-05 | Trang trò chơi đang mở khi hết quota trò chơi | Truy vấn mới bị NXDOMAIN trong ≤ 30 s (TTL đã rút ngắn); ghi rõ kết nối đang mở có tiếp tục hay không |
 | W-F2-DOH | Chrome/Edge bật Secure DNS trước và sau chính sách | Ghi kết quả thực tế; canary NXDOMAIN |
-| W-F2-MANUAL | Standard User đổi DNS sang 8.8.8.8; `nslookup x 8.8.8.8` | Đổi adapter bị từ chối; truy vấn trực tiếp được ghi là giới hạn (chưa có firewall rule) |
+| W-F2-MANUAL | Standard User đổi DNS sang 8.8.8.8; `nslookup x 8.8.8.8` | Đổi adapter bị từ chối; truy vấn trực tiếp tới cổng 53 và 853 bị firewall chặn khi lọc web chạy (D111); tài khoản khác không bị ảnh hưởng |
 | W-F2-HTTPS | Proxy lab `/allowed`, `/blocked`, CA sai, proxy dừng, gỡ CA | 200 / 403 có giải thích; không lưu URL |
 
 ## F3–F5, gỡ cài đặt

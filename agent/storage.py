@@ -1,5 +1,5 @@
 """Atomic encrypted state and durable, idempotent SQLite event batches."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 import json
 from pathlib import Path
 import sqlite3
@@ -10,6 +10,12 @@ from .protocol import AGENT_APP_NAME, LEGACY_AGENT_SUBJECTS, Event
 MAX_EVENTS = 20000
 DNS_QUERY_LIMIT = MAX_EVENTS - 4000
 MAX_AGE = 90 * 86400
+BUSY_TIMEOUT_MS = 3000
+LOCKED_CODES = (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
+class StoreBusy(OSError):
+    """SQLite stayed locked past busy_timeout. Nothing was written, so the caller can try again."""
 
 
 class DPAPI:
@@ -32,7 +38,7 @@ class Store:
         self.path = directory
         self.protector = protector
         self.publish_removal_proof = publish_removal_proof
-        with closing(self.connection()) as db, db:
+        with self.transaction() as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.execute("""CREATE TABLE IF NOT EXISTS agent_state (
                 singleton INTEGER PRIMARY KEY CHECK (singleton = 1), blob BLOB NOT NULL)""")
@@ -43,10 +49,26 @@ class Store:
 
     def connection(self):
         db = sqlite3.connect(self.path / "agent.sqlite3")
-        db.execute("PRAGMA busy_timeout=3000")
-        db.execute("PRAGMA secure_delete=ON")
-        db.execute("PRAGMA synchronous=FULL")
+        try:
+            db.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+            db.execute("PRAGMA secure_delete=ON")
+            db.execute("PRAGMA synchronous=FULL")
+        except BaseException:
+            db.close()
+            raise
         return db
+
+    @contextmanager
+    def transaction(self):
+        """One connection and one transaction. A lock timeout becomes StoreBusy (an OSError):
+        sqlite3.OperationalError is not one, so it used to end the whole service (D109)."""
+        try:
+            with closing(self.connection()) as db, db:
+                yield db
+        except sqlite3.OperationalError as exc:
+            if getattr(exc, "sqlite_errorcode", 0) & 0xFF not in LOCKED_CODES:
+                raise
+            raise StoreBusy("Local database is locked") from exc
 
     def seal(self, data):
         return self.protector.protect(json.dumps(data, ensure_ascii=False, allow_nan=False).encode())
@@ -55,7 +77,7 @@ class Store:
         return json.loads(self.protector.unprotect(raw))
 
     def read(self):
-        with closing(self.connection()) as db:
+        with self.transaction() as db:
             row = db.execute("SELECT blob FROM agent_state WHERE singleton=1").fetchone()
             return self.unseal(row[0]) if row else {}
 
@@ -84,14 +106,14 @@ class Store:
     def write(self, data):
         self.write_removal_proof(data.get("proof"))
         sealed = self.seal(data)
-        with closing(self.connection()) as db, db:
+        with self.transaction() as db:
             db.execute("""INSERT INTO agent_state(singleton, blob) VALUES(1, ?)
                           ON CONFLICT(singleton) DO UPDATE SET blob=excluded.blob""", (sealed,))
 
     def add_event(self, value):
         event = Event.model_validate(value)
         limit = DNS_QUERY_LIMIT if event.type == "domain_query" else MAX_EVENTS
-        with closing(self.connection()) as db, db:
+        with self.transaction() as db:
             if db.execute("SELECT count(*) FROM queued").fetchone()[0] >= limit:
                 return False
             db.execute("INSERT INTO queued(ts, blob) VALUES (?, ?)",
@@ -99,7 +121,7 @@ class Store:
             return True
 
     def count(self):
-        with closing(self.connection()) as db:
+        with self.transaction() as db:
             return db.execute("SELECT count(*) FROM queued").fetchone()[0]
 
     @staticmethod
@@ -109,11 +131,11 @@ class Store:
                    (stamp - MAX_AGE,) * 2)
 
     def prune(self, stamp):
-        with closing(self.connection()) as db, db:
+        with self.transaction() as db:
             self._prune(db, stamp)
 
     def batch(self, trusted_now):
-        with closing(self.connection()) as db, db:
+        with self.transaction() as db:
             self._prune(db, trusted_now)
             head = db.execute("SELECT batch_id FROM queued ORDER BY id LIMIT 1").fetchone()
             if head is None:
@@ -137,11 +159,11 @@ class Store:
             return {"batch_id": batch_id, "events": [self.unseal(row[0]) for row in rows]}
 
     def ack(self, batch_id):
-        with closing(self.connection()) as db, db:
+        with self.transaction() as db:
             db.execute("DELETE FROM queued WHERE batch_id=?", (batch_id,))
 
     def clear(self, pending=None):
-        with closing(self.connection()) as db, db:
+        with self.transaction() as db:
             db.execute("DELETE FROM queued")
             db.execute("DELETE FROM agent_state")
             db.execute("DELETE FROM quota_state")
@@ -151,15 +173,15 @@ class Store:
             if not pending or not pending.get("retired_proof"):
                 for name in ("removal-proof.dpapi", "removal-proof.pending"):
                     (self.path / name).unlink(missing_ok=True)
-        with closing(self.connection()) as db:
+        with self.transaction() as db:
             db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
     def read_quota(self):
-        with closing(self.connection()) as db:
+        with self.transaction() as db:
             row = db.execute("SELECT blob FROM quota_state WHERE singleton=1").fetchone()
             return self.unseal(row[0]) if row else {}
 
     def write_quota(self, value):
         sealed = self.seal(value)
-        with closing(self.connection()) as db, db:
+        with self.transaction() as db:
             db.execute("INSERT INTO quota_state VALUES (1, ?) ON CONFLICT(singleton) DO UPDATE SET blob=excluded.blob", (sealed,))

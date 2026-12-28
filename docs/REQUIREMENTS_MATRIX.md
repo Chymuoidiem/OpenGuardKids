@@ -391,7 +391,7 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | F205 (mở rộng UI) | Theo yêu cầu | Ba danh mục bổ sung, công tắc và gán danh mục theo tên miền | agent/filter_policy.py, server/app/schemas.py, dashboard | test_profile_presets.py, test_f2.py | PASS (API và ra quyết định) | Chrome qua HTTPS loopback | DNS Proxy trên Windows guest còn chờ |
 | F206 | B | SafeSearch bằng DNS | filter_policy.SAFE_SEARCH, DNSProxy.rewrite | test_f2.py::test_dns_safesearch_warm_cache | PASS | BLOCKED (W-F2-SAFE) | Chỉ Google/Bing/YouTube |
 | F207 | N | DoH: endpoint, canary, chính sách browser | filter_policy.DOH_*, Set-F2LabNetwork.ps1 | test_f2.py | PASS | BLOCKED (W-F2-DOH) | DoH tùy chỉnh/VPN |
-| F208 | N | Chặn đổi DNS thủ công | Set-F2LabNetwork.ps1, Standard User | — | NOT TESTED | BLOCKED (W-F2-MANUAL) | Chưa có firewall rule cổng 53: truy vấn trực tiếp tới resolver ngoài vẫn đi được |
+| F208 | N | Chặn đổi DNS thủ công | Set-F2LabNetwork.ps1, connection_cutter.py, Standard User | test_connection_cutter.py | PASS | PASS (VM 28/12/2026) | Đã thêm luật firewall cổng 53/853 theo SID của trẻ (D111); đo trên VM 28/12/2026: trẻ vượt được 0/8 đường (trước 8/8), đổi DNS card bị từ chối |
 | F209 | T | Proxy HTTPS lọc đường dẫn (lab) | agent/lab_https.py | test_f2.py::test_lab_https_connect_tls_and_privacy | PASS | BLOCKED (W-F2-HTTPS) | Proxy/CA cấu hình và gỡ thủ công |
 | F210 | B | Thứ tự an toàn > hash > tên > nhóm > mặc định | filter_policy, activity_windows (Task 6: chủ sở hữu tệp) | test_f2.py::test_app_priority_and_safety, test_task6.py | PASS | BLOCKED (W-T6-04) | — |
 | F211 | B | Khôi phục DNS, giới hạn DoH | Set-F2LabNetwork.ps1, Install (RemoveService) | Kiểm tra cú pháp PowerShell | NOT TESTED | BLOCKED (W-T5-05) | — |

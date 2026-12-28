@@ -1,5 +1,6 @@
 """Resetting open connections to newly blocked sites. Connection table, reset and firewall are faked."""
 from collections import namedtuple
+from pathlib import Path
 import socket
 from threading import Event as Signal
 from uuid import uuid4
@@ -8,9 +9,10 @@ import dns.message
 import dns.rcode
 import dns.rdatatype
 import dns.rrset
+import pytest
 
-from agent.connection_cutter import (MIB_TCP_STATE_DELETE_TCB, QUIC_RULE, ConnectionCutter, allow_quic,
-                                     block_quic, tcp_row)
+from agent.connection_cutter import (DNS_RULE, MIB_TCP_STATE_DELETE_TCB, QUIC_RULE, ConnectionCutter, allow_direct_dns,
+                                     allow_quic, block_direct_dns, block_quic, tcp_row)
 from agent.dns_proxy import DNSProxy
 from agent.filter_policy import Decision, DomainFilter, load_catalog
 from agent.runtime import Agent, TrayBridge
@@ -140,6 +142,20 @@ def test_quic_rule_commands():
           "profile=any", "enable=yes"), True),
         (("delete", "rule", f"name={QUIC_RULE}"), False),
     ]
+
+
+def test_direct_dns_rule_is_bound_to_the_child_only():
+    sid, calls, scripts = "S-1-5-21-1-22-333-1001", [], []
+    block_direct_dns(sid, lambda *args, check: calls.append(args), scripts.append)
+    allow_direct_dns(lambda *args, check: calls.append(args))
+    assert calls == [("delete", "rule", f"name={DNS_RULE}")] * 2
+    assert len(scripts) == 1 and "-RemotePort 53,853" in scripts[0] and "'UDP','TCP'" in scripts[0]
+    assert f"-LocalUser 'D:(A;;CC;;;{sid})'" in scripts[0] and "-Action Block" in scripts[0]
+    for bad in ("", "S-1-5-18", "S-1-1-0", sid + "'; exit #"):
+        with pytest.raises(ValueError):
+            block_direct_dns(bad, lambda *args, check: None, scripts.append)
+    root = Path(__file__).resolve().parents[1]
+    assert f"name={DNS_RULE}" in (root / "scripts/Install-WindowsAgent.ps1").read_text(encoding="utf-8")
 
 
 class Upstream:
