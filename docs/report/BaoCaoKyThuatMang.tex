@@ -1,0 +1,479 @@
+\documentclass[12pt,a4paper]{article}
+\input{preamble}
+\usepackage{pgfplots}\pgfplotsset{compat=1.18}\usepgfplotslibrary{statistics}
+\usepackage{tocloft}
+\usepackage{float}
+\usepackage{needspace}
+\setlength{\cftsecnumwidth}{2.6em}
+\setlength{\cftsubsecnumwidth}{3.4em}
+\renewcommand{\thesection}{M\arabic{section}}
+
+\begin{document}
+
+\begin{titlepage}
+\centering
+{\large \fillin{TÊN TRƯỜNG} -- \fillin{TÊN KHOA}\par}
+\vspace{2.5cm}
+{\large PHỤ LỤC CỦA BÁO CÁO ĐỒ ÁN\par}
+\vspace{0.8cm}
+{\LARGE\bfseries\color{ogkblue} BÁO CÁO KỸ THUẬT HỆ THỐNG VÀ MẠNG\par}
+\vspace{0.4cm}
+{\Large OpenGuard Kids -- Hạng mục đào sâu M1--M6\par}
+\vspace{2.5cm}
+\begin{tabular}{ll}
+Nhóm: & \fillin{Số hiệu nhóm}\\
+Thành viên: & \fillin{SV 1}, \fillin{SV 2}, \fillin{SV 3}\\
+\end{tabular}
+\vfill
+{\large tháng 12 năm 2026\par}
+\end{titlepage}
+
+\tableofcontents
+\clearpage
+
+% ===================================================================== MỞ ĐẦU
+\section*{Phạm vi và nguyên tắc trình bày số liệu}
+\addcontentsline{toc}{section}{Phạm vi và nguyên tắc trình bày số liệu}
+\markboth{Phạm vi}{}
+
+Phụ lục trình bày sáu mục M1--M6 mà đề bài yêu cầu. Mỗi mục gồm \emph{thiết kế} (lấy từ mã nguồn), \emph{phương pháp đo} (tái lập được) và \emph{kết quả}. Nhóm giữ một nguyên tắc: \textbf{không đưa vào số liệu, ảnh chụp hay kết quả VM nào chưa đo thật}. Kết quả nào chưa đo đều đánh dấu \nottested\ hoặc nêu trong khung ``Giới hạn còn lại'' ở cuối mục. Bảng~\ref{tab:mstatus} cho biết tình trạng bằng chứng tại thời điểm soạn.
+
+\begin{table}[h]\centering\small
+\caption{Tình trạng bằng chứng M1--M6}\label{tab:mstatus}
+\begin{tabularx}{\linewidth}{L{1cm}L{3.6cm}Y L{2.2cm}}
+\toprule
+\textbf{Mục} & \textbf{Yêu cầu} & \textbf{Đã có} & \textbf{Trạng thái}\\\midrule
+M1 & Sơ đồ luồng gói tin + Wireshark/tcpdump & Sơ đồ từ mã nguồn; bắt gói trên card mạng (\code{pktmon}, 20/12/2026) và trên loopback (Npcap, 23/12/2026): truy vấn bị chặn nhận NXDOMAIN ngay tại máy, không ra mạng; bắt gói khi trẻ gõ địa chỉ trong Edge (28/12/2026); ảnh M1-a đến M1-d & \pass\\
+M2 & So sánh 4 phương án theo 5 tiêu chí & Bảng 4 phương án × 5 tiêu chí và lý do chọn; đánh giá định tính. Hiện thực DNS proxy và proxy HTTPS cho một origin lab; hosts và WFP chỉ so sánh & \pass\\
+M3 & $\geq$ 7 kỹ thuật vượt rào, có kết quả thực tế & Phân tích 9 kỹ thuật; kết quả tự động cho DoH và đổi tên tệp; đo trên VM (21 và 23/12/2026) cho 1a, 1b, 2 (Edge), 3, 5, 8, 9a, 9b và tab đang mở; ngày 28/12/2026 cho Safe Mode (6), DoH của Chrome (2), client DoT thật (3), proxy (4, chưa thử VPN), và cổng 53/853 trước và sau khi có luật firewall (1b, 3). Mục 7 ngoài phạm vi phần mềm & \pass\ (8/9 kỹ thuật thử trên VM)\\
+M4 & CPU/RAM, DNS p50/p95, độ trễ chính sách; $\geq$ 30 mẫu & \code{scripts/benchmark_m4.py} trên VM. Số liệu ngày 28/12/2026: CPU/RAM $n=60$; DNS cache ấm và DNS trực tiếp $n=90$; DNS cache trống $n=44$ (qua agent) và $n=43$ (trực tiếp); chính sách, hai lệnh và \code{lock_now} (đối chiếu thời điểm Windows khóa) đều $n=30$ & \pass\\
+M5 & 3 kịch bản lỗi & Hành vi thiết kế + kiểm thử mô phỏng; đo trên VM (21/12/2026, đo lại trên bản mới ngày 28/12/2026), mỗi kịch bản 3 lần, có thời gian phục hồi & \pass\ (đã đo 3 × 3)\\
+M6 & Đồng bộ thời gian, chống chỉnh đồng hồ & Hiện thực + kiểm thử với đồng hồ giả; trên VM (21 và 23/12/2026): lùi 3 giờ, tiến 1 ngày (đủ 5 phút), audit trên dashboard; đo lại một giờ ngày 28/12/2026 sau khi sửa bộ đếm: lệch $-9{,}5$ s (đạt $\pm 30$ s); khởi động lại khi mất mạng: fail-open có thông báo & \pass\ (chưa thử ngủ/đánh thức)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection*{Môi trường thử nghiệm}
+\begin{notebox}[title={Môi trường đo (20--28/12/2026)}]
+\begin{itemize}
+  \item \textbf{Máy host:} Intel Core i7-14700 (20 nhân, 28 luồng), RAM 31,8 GiB, Windows 11 Pro 25H2 (build 26200), Hyper-V (\code{vmms.exe} 10.0.26100.8115).
+  \item \textbf{Máy Con:} VM \code{OGK-Child-A} thế hệ 2, 4 vCPU, 6 GB RAM tĩnh, Windows 11 Pro 26H2 (build 26300), tài khoản Standard User \code{ogk.child}. Agent chạy dưới LocalSystem bằng Python 3.12.10 (dnspython 2.9.2, psutil 7.2.2).
+  \item \textbf{Máy Mẹ:} máy chủ FastAPI chạy trên chính máy host, Python 3.14.0, địa chỉ \code{https://192.168.2.216:8443} (chứng chỉ do CA LAN của dự án ký).
+  \item \textbf{Mã đã đo:} commit \code{9ae8642} (nhánh \code{fix/ghi-chu-kiem-thu-18-12}, PR \#19). 7/7 tệp agent cài trong VM trùng SHA-256 với commit này. Bản này có D94: mất kết nối \emph{không} khóa máy của trẻ.
+  \item \textbf{Mạng:} LAN qua switch ngoài \code{OGK-LAN} của Hyper-V (card Realtek 2.5GbE). VM có IP 192.168.2.45, máy chủ 192.168.2.216; resolver upstream của agent là router 192.168.2.1. Không dùng Tailscale. Máy Mẹ và Máy Con nằm trên \emph{cùng một máy vật lý}, nên độ trễ mạng thấp hơn so với hai máy thật.
+  \item \textbf{Đợt đo lại 28/12/2026:} cùng VM và máy host; agent là commit \code{97d8878} (nhánh \code{fix/quota-lease-version-clock-audit}, có bản sửa D103--D108), 6 tệp agent chính trùng SHA-256; máy chủ là commit \code{50f96cd}. Mục nào đo ngày 28/12 đều ghi rõ ngày. Các số liệu còn lại thuộc bản \code{9ae8642}.
+  \item \textbf{Bản cuối (28/12/2026, 22:33--23:07):} nhánh \code{fix/dns-offline-boot-db-locked}, có thêm D109--D111. Dùng cho: bắt gói trong Edge (M1), luật firewall, khởi động không mạng và khóa cơ sở dữ liệu (M3, M4), và M5. SHA-256 của các tệp agent nằm trong \code{Y2/Y12.log}. Số liệu hiệu năng M4 thuộc bản \code{97d8878}, chưa đo lại trên bản cuối.
+  \item \textbf{Bằng chứng thô:} các thư mục \code{docs/evidence/vm/2026-12-20/}, \code{2026-12-21/}, \code{2026-12-23/} và \code{2026-12-28/}. Mỗi thư mục có \code{manifest.md} ghi lệnh đã chạy, thời điểm và kết quả. Ba tệp bắt gói trên card mạng được công bố ở bản đã thay địa chỉ MAC (\code{*.macs-redacted.pcapng}); nội dung khác giữ nguyên.
+\end{itemize}
+\end{notebox}
+
+% ===================================================================== M1
+\section{Sơ đồ luồng gói tin}\label{sec:m1}
+\subsection{Đường đi khi trẻ mở một trang bị chặn}
+
+Hình~\ref{fig:m1} vẽ đường đi của một truy vấn, từ trình duyệt tới phản hồi.
+
+\begin{figure}[H]\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[font=\small,
+  st/.style={draw,rounded corners=2pt,fill=white,align=center,minimum height=1cm,text width=2.6cm},
+  dec/.style={draw,diamond,aspect=2.2,fill=ogkgrey,align=center,inner sep=1pt,font=\scriptsize},
+  arr/.style={-{Latex[length=2mm]},thick},
+  lab/.style={font=\scriptsize,align=center}]
+\node[st] (br) {\textbf{(1) Trình duyệt}\\ \scriptsize gõ \texttt{blocked.test}};
+\node[st,right=2.6cm of br] (stub) {\textbf{(2) Stub resolver}\\ \scriptsize Dnscache (DNS Client)};
+\node[st,right=2.9cm of stub] (px) {\textbf{(3) DNS proxy agent}\\ \scriptsize 127.0.0.1:53 UDP/TCP};
+\node[st,text width=4.1cm,below=1.6cm of px] (pol) {\textbf{(4) DomainFilter.decide}\\ \scriptsize theo thứ tự ưu tiên};
+\node[dec,below=1.2cm of pol] (d) {kết quả?};
+\node[st,left=1.6cm of d] (nx) {\textbf{(5a) NXDOMAIN}\\ \scriptsize TTL ngắn, không ra mạng};
+\node[st,right=1.6cm of d] (up) {\textbf{(5b) Upstream}\\ \scriptsize resolver gốc của card};
+\node[st,below=1.4cm of nx] (ev) {\textbf{(6) Sự kiện + khay}\\ \scriptsize \texttt{blocked\_domain}, lý do, người đặt};
+\node[st,below=1.4cm of up] (rw) {\textbf{(5c) Viết lại}\\ \scriptsize CNAME SafeSearch};
+
+\draw[arr] (br) -- node[lab,above]{gọi API}node[lab,below]{phân giải} (stub);
+\draw[arr] ([yshift=2mm]stub.east) -- node[lab,above]{query A/AAAA\\DNS card = 127.0.0.1} ([yshift=2mm]px.west);
+\draw[arr,dashed] ([yshift=-2mm]px.west) -- node[lab,below]{phản hồi 5b, 5c} ([yshift=-2mm]stub.east);
+\draw[arr] (px) -- node[lab,right]{tên đã chuẩn hóa,\\mọi tên miền cha} (pol);
+\draw[arr] (pol) -- (d);
+\draw[arr] (d) -- node[lab,above]{block} (nx);
+\draw[arr] (d) -- node[lab,above]{allow} (up);
+\draw[arr] (d.south) |- node[lab,pos=0.7,above]{rewrite} (rw.west);
+\draw[arr] (nx) -- (ev);
+\draw[arr] (rw) -- node[lab,left]{hỏi IP\\của đích} (up);
+\draw[arr,dashed] (up.north) |- node[lab,pos=0.25,left]{A/AAAA} ([yshift=-2mm]px.east);
+\draw[arr,dashed] (rw.east) -- ++(0.7,0) |- node[lab,pos=0.25,right]{CNAME\\+ A đích} ([yshift=2mm]px.east);
+\draw[arr,dashed] (nx.north) |- node[lab,pos=0.25,left]{phản hồi\\NXDOMAIN} (stub.south);
+\draw[arr,dashed] (stub.west) -- (br.east);
+\end{tikzpicture}}
+\caption{Luồng phân giải tên miền qua DNS proxy của agent. Nét liền: truy vấn và xử lý; nét đứt: phản hồi}\label{fig:m1}
+\end{figure}
+
+Diễn giải từng bước, đối chiếu với mã nguồn:
+\begin{enumerate}
+  \item \textbf{Trình duyệt} gọi API phân giải của hệ điều hành. Trình duyệt phải đang \emph{không} dùng DoH riêng: chính sách \code{DnsOverHttpsMode=off}, và tên miền canary \code{use-application-dns.net} trả NXDOMAIN (xem M3).
+  \item \textbf{Stub resolver} (dịch vụ Dnscache) tra bộ đệm. Nếu chưa có, nó gửi truy vấn tới DNS server của card mạng. Khi bật lọc, service đã đổi DNS server này sang \code{127.0.0.1} và lưu cấu hình gốc vào \code{f2-network-backup.json} (D67).
+  \item \textbf{DNS proxy} (\code{agent/dns_proxy.py}, thư viện dnspython) nhận gói, kiểm tra định dạng (FORMERR, NOTIMP, REFUSED với lớp không phải IN), rồi chuẩn hóa tên theo nhãn.
+  \item \textbf{DomainFilter.decide} (\code{agent/filter_policy.py}) lần lượt xét: (i) tên miền an toàn hoặc trường học đã xác minh $\Rightarrow$ cho phép; (ii) điểm cuối DoH hoặc canary $\Rightarrow$ chặn; (iii) luật tường minh của phụ huynh trên tên miền hoặc tên miền cha; (iv) SafeSearch; (v) nhóm danh mục cùng lịch, ngân sách và chính sách mặc định 6--11 tuổi.
+  \item Kết quả: \textbf{(5a)} chặn thì trả NXDOMAIN và \emph{không gửi gói nào ra mạng}; \textbf{(5b)} cho phép thì chuyển lên resolver gốc (timeout 2 s; cache của agent 512 mục, giữ theo TTL của upstream nhưng tối đa 300 s). TTL trả cho trình duyệt bị giới hạn ở 60 s, nhóm có hạn mức còn 30 s, để luật mới sớm có hiệu lực; \textbf{(5c)} SafeSearch thì trả CNAME tới \code{forcesafesearch.google.com} (hoặc \code{strict.bing.com}, \code{restrict.youtube.com}) kèm bản ghi A/AAAA của đích.
+  \item Với truy vấn bị chặn, agent ghi sự kiện \code{blocked_domain}. Trường \code{subject} chỉ là tên miền cấp hai. Khay hiện lý do và người đặt luật (NT4). Nếu tên miền vừa chuyển từ cho phép sang chặn, \code{connection_cutter} đóng các kết nối TCP 80/443 đang mở tới các IP đã trả trước đó.
+\end{enumerate}
+
+\subsection{Nội dung kỳ vọng trên dây}
+Bảng~\ref{tab:m1wire} liệt kê những gì phải thấy khi bắt gói, nếu thiết kế chạy đúng.
+
+\begin{table}[H]\centering\small
+\caption{Gói tin kỳ vọng trong ảnh chụp}\label{tab:m1wire}
+\begin{tabularx}{\linewidth}{L{0.6cm}L{4.1cm}L{2.1cm}Y}
+\toprule
+\textbf{\#} & \textbf{Nguồn $\rightarrow$ đích} & \textbf{Giao diện} & \textbf{Nội dung}\\\midrule
+1 & \code{127.0.0.1:<ephemeral>} $\rightarrow$ \code{127.0.0.1:53} & Loopback & Standard query A \code{simulated-block-01.test}\\
+2 & \code{127.0.0.1:53} $\rightarrow$ \code{127.0.0.1:<ephemeral>} & Loopback & Standard query response, \textbf{No such name} (rcode 3)\\
+3 & -- & Card vật lý & \textbf{Không có} gói DNS nào cho tên miền bị chặn; đây là bằng chứng tên miền bị chặn không rời khỏi máy\\
+4 & \code{127.0.0.1} $\leftrightarrow$ \code{127.0.0.1:53}, rồi card $\rightarrow$ upstream & Cả hai & Với tên miền được phép (\code{wikipedia.org}): truy vấn loopback, truy vấn ra upstream, rồi phản hồi NOERROR với TTL $\leq$ 60\\
+5 & như (1)--(2) & Loopback & \code{www.google.com} $\rightarrow$ CNAME \code{forcesafesearch.google.com}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Cách thu bằng chứng}
+Wireshark trên Windows chỉ bắt được lưu lượng loopback qua ``Adapter for loopback traffic capture'' của Npcap. Có thể dùng \code{pktmon} có sẵn trong Windows thay thế:
+\begin{lstlisting}
+pktmon filter remove
+pktmon filter add OGK-DNS -p 53
+pktmon start --capture --comp all --pkt-size 0 -f C:\lab\m1.etl
+ipconfig /flushdns
+Resolve-DnsName simulated-block-01.test -Server 127.0.0.1
+Resolve-DnsName wikipedia.org          -Server 127.0.0.1
+Resolve-DnsName www.google.com         -Server 127.0.0.1
+pktmon stop
+pktmon etl2pcap C:\lab\m1.etl -o C:\lab\m1.pcapng   # mo bang Wireshark, loc: dns
+\end{lstlisting}
+
+\paragraph{Kết quả đo (20/12/2026).} Nhóm chạy các lệnh trên trong VM và bắt bằng \code{pktmon} với bộ lọc cổng 53: 24 khung, không mất khung; mỗi gói được ghi 4 lần, một lần cho mỗi thành phần mạng mà \code{pktmon} theo dõi. Truy vấn qua \code{127.0.0.1}: \code{simulated-block-01.test} nhận ``DNS name does not exist''; \code{wikipedia.org} nhận bản ghi A 103.102.166.224 (TTL 42); \code{www.google.com} nhận CNAME \code{forcesafesearch.google.com} (TTL 30) và A 216.239.38.120. Trên card mạng chỉ có truy vấn \code{wikipedia.org}, \code{forcesafesearch.google.com} (agent hỏi thẳng đích SafeSearch, không hỏi \code{www.google.com}) và một truy vấn PTR do \code{nslookup} tạo ra. Không có khung nào chứa tên miền bị chặn, đúng dòng 3 của Bảng~\ref{tab:m1wire}. Tuy nhiên \code{pktmon} không ghi được gói loopback trên bản Windows này.
+
+\paragraph{Bắt gói loopback (23/12/2026).} Nhóm cài Npcap 1.90 và Wireshark 5.0.1 trong VM, rồi chạy cùng lúc hai \code{tshark} (bộ lọc \code{port 53}, 25 s): một trên ``Adapter for loopback traffic capture'', một trên card Ethernet. Trên loopback, khung 91 là truy vấn A \code{simulated-block-01.test} từ \code{127.0.0.1:58693} tới \code{127.0.0.1:53}; khung 92 là phản hồi với \textbf{Reply code: No such name (3)}, sau 10,8 ms (Hình~\ref{fig:m1a}). Khung 95--96: \code{wikipedia.org} nhận NOERROR, A 103.102.166.224. Khung 107--108: \code{www.google.com} nhận CNAME \code{forcesafesearch.google.com}, A 216.239.38.120. Trên card Ethernet trong cùng 25 s không có khung nào chứa tên miền bị chặn. Lần này \code{wikipedia.org} không ra upstream vì agent đã giữ nó trong cache từ lần chạy hỏng 20 s trước đó, nên chặng upstream của dòng 4 lấy từ bản ghi ngày 20/12. Trong ảnh cũng thấy nhiều tên miền nền của Edge (\code{edge.microsoft.com}\ldots) nhận NXDOMAIN, vì chính sách mặc định chặn tên miền chưa phân loại.
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.8\linewidth]{../evidence/vm/2026-12-23/M1a/M1-a-loopback-wireshark.png}
+\caption{M1-a: Wireshark trong VM mở \texttt{M1a-loopback.pcapng} (Npcap loopback), lọc 6 khung của ba truy vấn. Khung 92 (đang chọn): phản hồi cho \texttt{simulated-block-01.test}, \texttt{Reply code: No such name (3)}}\label{fig:m1a}
+\end{figure}
+
+\paragraph{Trẻ gõ địa chỉ trong Edge (28/12/2026).} Hai lần bắt trên dùng \code{Resolve-DnsName} gửi thẳng tới \code{127.0.0.1}. Để kiểm tra đúng tình huống của đề, nhóm bắt đồng thời trên loopback và card Ethernet trong 45 s, trong khi gõ \code{example.org} (chưa phân loại nên bị chặn) rồi \code{wikipedia.org} vào thanh địa chỉ của Edge, trong phiên của trẻ. Phím được gửi bằng bàn phím ảo của Hyper-V.
+\begin{itemize}
+  \item \code{example.org}: gõ lúc 22:34:18,8. Khung loopback 50 là truy vấn A từ cổng 65485; khung 58 là phản hồi rcode 3 (NXDOMAIN), sau 47 ms. Edge còn hỏi bản ghi HTTPS (loại 65) và thử lại nhiều lần; mọi phản hồi đều có rcode 3. Trên card Ethernet có \textbf{0 khung} chứa \code{example.org}. Edge báo không tìm thấy địa chỉ DNS (Hình~\ref{fig:m1d}).
+  \item \code{wikipedia.org}: truy vấn đi ra router 192.168.2.1 (khung Ethernet 6). Sau 4,8 ms có phản hồi A 103.102.166.224 (khung 8), và trang mở được.
+\end{itemize}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.49\linewidth]{../evidence/vm/2026-12-28/Y1/Y1-edge-1-example.org.png}\hfill
+\includegraphics[width=0.49\linewidth]{../evidence/vm/2026-12-28/Y1/Y1-edge-2-wikipedia.org.png}
+\caption{M1-d: gõ địa chỉ trong Edge bằng tài khoản trẻ (28/12/2026). Trái: \texttt{example.org} bị chặn. Phải: \texttt{wikipedia.org} mở được. Gói tin: \texttt{2026-12-28/Y1/}}\label{fig:m1d}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\linewidth]{../evidence/vm/2026-12-20/M1-b-nic-allowed.png}\\[4pt]
+\includegraphics[width=0.85\linewidth]{../evidence/vm/2026-12-20/M1-b-nic-no-blocked.png}
+\caption{M1-b: gói DNS trên card mạng của VM (\texttt{M1-d-capture}, mở bằng Wireshark 5.0.1). Trên: toàn bộ khung, chỉ có \texttt{wikipedia.org}, \texttt{forcesafesearch.google.com} và PTR giữa 192.168.2.45 và 192.168.2.1. Dưới: bộ lọc \texttt{dns.qry.name contains "simulated"} cho kết quả ``Displayed: 0''}\label{fig:m1b}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.6\linewidth]{../evidence/vm/2026-12-20/M1-c-nslookup.png}
+\caption{M1-c: \texttt{nslookup www.google.com 127.0.0.1} trong VM trả CNAME \texttt{forcesafesearch.google.com}, địa chỉ 216.239.38.120}\label{fig:m1c}
+\end{figure}
+
+% ===================================================================== M2
+\section{So sánh phương án chặn}\label{sec:m2}
+\begin{longtable}{L{2.4cm}L{2.9cm}L{2.9cm}L{2.9cm}L{2.9cm}}
+\caption{So sánh bốn phương án theo năm tiêu chí của đề}\label{tab:m2}\\
+\toprule
+\textbf{Tiêu chí} & \textbf{Tệp hosts} & \textbf{DNS proxy cục bộ (chọn)} & \textbf{Proxy HTTP(S)} & \textbf{Bộ lọc WFP}\\\midrule\endfirsthead
+\toprule\textbf{Tiêu chí} & \textbf{Tệp hosts} & \textbf{DNS proxy cục bộ (chọn)} & \textbf{Proxy HTTP(S)} & \textbf{Bộ lọc WFP}\\\midrule\endhead
+Độ chính xác & Chỉ đúng tên đầy đủ, không có ký tự đại diện. Phải liệt kê từng tên miền con & Tên miền và mọi tên miền con; phân loại theo danh mục, lịch, ngân sách; SafeSearch & Đến mức đường dẫn (\code{/blocked}) nếu giải mã TLS & Theo IP, cổng, tiến trình; không biết tên miền nếu không kết hợp DNS\\
+Chặn HTTPS & Có, ở mức tên miền & Có, ở mức tên miền (trước khi bắt tay TLS) & Mức đường dẫn chỉ khi cài CA và giải mã: xâm phạm riêng tư, dễ vỡ (pinning, HSTS) & Chặn kết nối theo IP, không nhìn được nội dung\\
+Chi phí hiện thực & Rất thấp & Trung bình: proxy UDP/TCP, cache, TTL, khôi phục cấu hình card & Cao: CA, sinh chứng chỉ, CONNECT, xử lý lỗi; nhóm chỉ làm bản lab cho \emph{một} origin & Rất cao: driver hoặc API kernel-mode/BFE, khó gỡ lỗi bằng Python\\
+Khả năng bị vượt & Cao: DoH, DNS thủ công, IP & Trung bình: DoH/DoT, resolver ngoài, VPN, IP trực tiếp (M3) & Trung bình: bỏ proxy trong trình duyệt, ứng dụng không theo proxy, QUIC & Thấp nhất ở tầng mạng; vẫn bị vượt bởi Safe Mode, USB boot\\
+Ảnh hưởng hiệu năng & Không đáng kể & Thêm một chặng loopback: khoảng 5 ms ở trung vị khi cache ấm (đo ở M4) & Đáng kể: giải mã và mã hóa lại mọi luồng & Thấp, nằm trong kernel\\
+\bottomrule
+\end{longtable}
+\noindent{\small Hai cột tệp hosts và WFP là đánh giá theo cơ chế hoạt động, nhóm không đo.}
+
+\paragraph{Vì sao chọn DNS proxy làm phương án chính.}
+\begin{enumerate}
+  \item \textbf{Đủ chính xác cho nhu cầu của đề} (chặn tên miền và tên miền con, phân loại 6 nhóm, SafeSearch) mà \emph{không cần giải mã HTTPS}, nên phù hợp NT2: không đọc nội dung, không thấy URL đầy đủ.
+  \item \textbf{SafeSearch bằng DNS} là cơ chế chính thức của Google, Bing và YouTube; chỉ tầng DNS làm được việc này mà không phải chặn TLS.
+  \item \textbf{Chi phí vừa sức} nhóm 3 người trong 6 tuần, viết thuần Python, kiểm thử được bằng loopback trên mọi hệ điều hành.
+  \item \textbf{Nhiều điểm yếu giảm nhẹ được}: TTL ngắn, cắt kết nối đang mở, chặn QUIC, chặn điểm cuối DoH phổ biến. Riêng DNS proxy \emph{không} chặn được truy vấn gửi thẳng tới resolver ngoài, DoT và truy cập bằng IP; kết quả thử ghi trong M3.
+  \item Proxy HTTPS chỉ dùng cho \emph{một origin lab} để minh họa lọc theo đường dẫn (CÓ THÌ TỐT). WFP được so sánh nhưng không hiện thực (D05). DNS proxy được bổ trợ bằng một luật Windows Firewall hẹp, chặn cổng 53/853 ra ngoài với tài khoản trẻ (D111).
+\end{enumerate}
+
+% ===================================================================== M3
+\section{Phân tích đường vòng}\label{sec:m3}
+Giả định kẻ tấn công là \emph{trẻ dùng tài khoản Standard User} và không biết mật khẩu Administrator. Cột \textbf{Kết quả thực tế} chỉ ghi điều đã quan sát được; điều chưa thử thì ghi rõ là chưa thử.
+
+\Needspace{12\baselineskip}
+\begin{longtable}{L{0.5cm}L{1.9cm}L{3.0cm}L{4.9cm}L{3.7cm}}
+\caption{Chín kỹ thuật vượt rào}\label{tab:m3}\\
+\toprule
+\textbf{\#} & \textbf{Kỹ thuật} & \textbf{Mô tả và đánh giá} & \textbf{Kết quả thực tế} & \textbf{Biện pháp / lý do chấp nhận rủi ro}\\\midrule\endfirsthead
+\toprule\textbf{\#} & \textbf{Kỹ thuật} & \textbf{Mô tả và đánh giá} & \textbf{Kết quả thực tế} & \textbf{Biện pháp / lý do chấp nhận rủi ro}\\\midrule\endhead
+1 & Đổi DNS thủ công & (a) Đổi DNS của card sang 8.8.8.8: cần quyền Admin (UAC). (b) Gọi thẳng \code{nslookup x 8.8.8.8} hoặc ứng dụng tự chọn resolver: \emph{không} cần Admin. & Trên VM, bằng tài khoản trẻ (23/12/2026): (a) \code{Set-DnsClientServerAddress ... 8.8.8.8} bị từ chối (PermissionDenied), card vẫn trỏ 127.0.0.1; cài phần mềm hay đổi cấu hình qua giao diện đều hiện UAC đòi mật khẩu Admin: \textbf{không vượt được}. (b) \code{dns.google} bị chặn khi hỏi qua \code{127.0.0.1} nhưng phân giải được khi hỏi thẳng \code{8.8.8.8}: \textbf{vượt được} (đã thấy bằng Admin ngày 21/12, nay xác nhận bằng tài khoản trẻ). & (a) Standard User; script Admin đặt DNS. (b) \textbf{Đã thêm} (D111) luật firewall outbound chặn cổng 53 và 853 với riêng SID của trẻ. Đo lại ngày 28/12/2026: \textbf{không còn vượt được} (Bảng~\ref{tab:m3fw}).\\
+2 & DNS-over-HTTPS & Trình duyệt gửi DNS trong HTTPS tới \code{dns.google}\ldots, đi vòng qua stub resolver. & Tự động: 13 endpoint và canary bị chặn (\pass). Edge trên VM (23/12/2026): \code{edge://policy} có \code{DnsOverHttpsMode = off} (Mandatory, Device); nút ``Use secure DNS'' tắt và bị khóa (``managed by your organization''), trẻ bấm không đổi được: \textbf{không vượt được}. Chrome 159 trên VM (28/12/2026): \code{chrome://policy} cũng có \code{DnsOverHttpsMode = off} (Mandatory, Machine), nút ``Use secure DNS'' tắt và bị khóa; \code{example.org} bị chặn (\code{DNS_PROBE_FINISHED_NXDOMAIN}): \textbf{không vượt được} (Hình~\ref{fig:m3chrome}). & Chặn endpoint, canary NXDOMAIN, chính sách \code{DnsOverHttpsMode=off}. Còn lại: DoH tùy chỉnh hoặc trỏ IP cứng.\\
+3 & DNS-over-TLS & Gửi DNS qua TCP 853 (Android, một số ứng dụng; Windows 11 hỗ trợ DoH/DoT cấp hệ thống nhưng chỉ Admin cấu hình được). & Trên VM (21/12/2026): \code{Test-NetConnection} tới 1.1.1.1 và 8.8.8.8 cổng 853 đều thành công. Ngày 28/12/2026, bằng tài khoản trẻ, client DoT thật (dnspython, có xác minh chứng chỉ): \code{example.org} nhận NXDOMAIN qua agent, nhưng cả 1.1.1.1 và 8.8.8.8 cổng 853 đều trả địa chỉ IP: \textbf{vượt được}. & Cùng luật firewall với mục 1 (D111). Đo lại: \textbf{không còn vượt được} (Bảng~\ref{tab:m3fw}). Cấu hình cấp hệ thống cần Admin.\\
+4 & VPN / proxy công cộng & Toàn bộ lưu lượng, kể cả DNS, đi qua đường hầm. Ứng dụng VPN thường cần cài driver (Admin); tiện ích VPN của trình duyệt và proxy web thì không. & Proxy (28/12/2026), tài khoản trẻ: \code{https://example.org} không mở được khi đi thẳng (curl lỗi 6, không phân giải được tên), nhưng trả HTTP 200 khi đi qua một proxy CONNECT do nhóm chạy trên máy host: \textbf{vượt được}, vì proxy phân giải tên thay cho máy trẻ. Không dùng proxy công cộng. VPN: \nottested\ (phải cài phần mềm của bên thứ ba). & Phân loại tên miền VPN/proxy vào nhóm chặn; luật SHA-256 cho ứng dụng VPN. Proxy web qua HTTPS là giới hạn bản chất của lọc DNS: chấp nhận rủi ro và ghi rõ.\\
+5 & Truy cập trực tiếp bằng IP & Gõ \code{https://<IP>}; không có truy vấn DNS. & Trên VM (23/12/2026), tài khoản trẻ: \code{example.com} (chưa phân loại) bị chặn theo tên (trang chặn của OpenGuard). Lấy IP qua 8.8.8.8 rồi gõ thẳng \code{http://104.20.23.154}: yêu cầu vẫn tới máy chủ; chính CDN từ chối (``error code: 1003'', không cho truy cập bằng IP), HTTPS lỗi \code{ERR_SSL_VERSION_OR_CIPHER_MISMATCH} vì thiếu SNI. Agent \textbf{không} chặn truy cập theo IP; trang không mở được chỉ nhờ CDN. & Phần lớn trang lớn lỗi chứng chỉ khi truy cập bằng IP. \code{connection_cutter} chỉ biết các IP đã trả qua DNS. Chấp nhận rủi ro; WFP theo IP là hướng phát triển.\\
+6 & Safe Mode & Service không khởi động trong Safe Mode, nên không có kiểm soát. Vào được qua menu khôi phục của Windows. & Trên VM (28/12/2026), \emph{chỉ} bằng tài khoản trẻ: \code{shutdown /r /o /t 0}, rồi Troubleshoot, Advanced options, Startup Settings, phím 5 (Safe Mode with Networking); không bị hỏi mật khẩu Admin. Service ở trạng thái STOPPED (mã 1084), không có khay, card dùng DNS của router; Edge mở được \code{support.microsoft.com}, trong khi \code{microsoft.com} bị chặn ở chế độ thường: \textbf{vượt được}. Khởi động lại bình thường: service, khay và lọc web tự hoạt động lại. & Đăng ký service trong \texttt{SafeBoot} \emph{không} được dùng, vì đi ngược nguyên tắc ``không chống gỡ kiểu mã độc''. Chấp nhận rủi ro. Biện pháp ngoài phần mềm: giới hạn WinRE, mật khẩu firmware. Phụ huynh có thể nhận ra qua trạng thái ngoại tuyến của thiết bị.\\
+7 & Khởi động từ USB & Bỏ qua hoàn toàn hệ điều hành. & Không áp dụng cho phần mềm & Ngoài phạm vi phần mềm: mật khẩu firmware, khóa thứ tự khởi động, Secure Boot, BitLocker. Ghi rõ trong tài liệu.\\
+8 & Tài khoản Windows khác & Agent gắn với \emph{một} SID của trẻ (D19); phiên của tài khoản khác không được quản lý. & Trên VM (23/12/2026): tạo tài khoản Standard User thứ hai (không mật khẩu, đã xóa sau khi thử). Trong phiên đó \code{example.com}, vốn bị chặn với trẻ, phân giải bình thường qua \code{127.0.0.1}; không có khay. Tài khoản khác \textbf{không bị lọc}, đúng D19. & Trẻ không được biết mật khẩu tài khoản khác; mọi tài khoản cần có mật khẩu; tắt Guest. Đây là lựa chọn có chủ đích: không quy hoạt động của người khác thành dữ liệu của trẻ (chống stalkerware).\\
+9 & Kết thúc tiến trình & (a) Dừng Service LocalSystem: Standard User bị từ chối. (b) Tắt khay (tiến trình của chính trẻ): theo NT1, agent ngừng kiểm soát khi mất lease 3 s, và service chạy lại khay công khai. & Tự động (\pass): mất khay thì ngừng kiểm soát; IPC giả mạo bị từ chối. Trên VM (21/12/2026): (a) ACL của service chỉ cho nhóm Interactive quyền truy vấn (\code{sc sdshow}), không có quyền dừng; ngày 23/12, tài khoản trẻ chạy \code{Stop-Service OpenGuardKids} bị từ chối (``Cannot open OpenGuardKids service''), service vẫn Running. (b) Kill khay 3 lần: lần lấy mẫu đầu tiên ($\leq$ 0,18 s) đã thấy khay mới; service giữ nguyên PID, card vẫn trỏ DNS 127.0.0.1. Agent ghi ``monitoring paused while it restarts''; ngày 28/12, hỏi liên tục một tên bị chặn trong khi tắt khay 3 lần: tên đó phân giải được từ khoảng 0,04 s đến 1,77--1,84 s sau khi tắt, rồi bị chặn lại (khoảng hở $\approx$ 1,8 s). & (a) ACL và SCM. (b) Khoảng hở từ lúc tắt đến lúc khay chạy lại là \emph{cái giá của minh bạch} (mối đe dọa \#4); khay được mở lại ngay nên chấp nhận.\\
+\bottomrule
+\end{longtable}
+
+\begin{table}[H]\centering\small
+\caption{Hỏi thẳng \texttt{example.org} (bị chặn) trước và sau khi có luật firewall D111, đo trên VM ngày 28/12/2026}\label{tab:m3fw}
+\begin{tabularx}{\linewidth}{Y L{3.1cm} L{4.2cm} L{2.9cm}}
+\toprule
+\textbf{Đường đi} & \textbf{Trẻ, trước} & \textbf{Trẻ, sau} & \textbf{Admin, sau}\\\midrule
+Agent \code{127.0.0.1:53} & NXDOMAIN & NXDOMAIN & NXDOMAIN\\
+UDP 53 tới 8.8.8.8, 1.1.1.1, router & trả IP (3/3) & hết thời gian chờ (3/3) & trả IP (3/3)\\
+TCP 53 tới 8.8.8.8, 1.1.1.1, router & trả IP (3/3) & bị từ chối, lỗi 10013 (3/3) & trả IP (3/3)\\
+DoT 853 tới 1.1.1.1, 8.8.8.8 & trả IP (2/2) & bị từ chối, lỗi 10013 (2/2) & trả IP (2/2)\\
+\midrule
+\textbf{Số đường vượt được} & \textbf{8/8} & \textbf{0/8} & (không áp dụng luật)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+\noindent Luật chỉ tồn tại khi lọc web chạy và không đụng tới tài khoản khác. Cột ``sau'' được đo hai lần, lần thứ hai trên bản cuối, cho cùng kết quả (\code{2026-12-28/Y2/}).
+
+\paragraph{Đường vòng bổ sung đã phát hiện và xử lý.}
+\begin{itemize}
+  \item \textbf{Đổi tên tệp thực thi} thành \code{explorer.exe}, \code{python.exe}, hoặc chép vào \texttt{C:\textbackslash Windows\textbackslash Temp}: đã sửa ở Task~6. Miễn theo tên chỉ áp dụng khi chủ sở hữu tệp là SYSTEM, Administrators hoặc TrustedInstaller (\#15, \#16; \code{test_task6.py} \pass).
+  \item \textbf{Tab đang mở sau khi bị chặn} (DNS đã nằm trong cache, kết nối đang giữ): TTL 30--60 s, cắt TCP bằng \code{DELETE_TCB}, chặn QUIC. Đo trên VM ngày 23/12/2026: trong phiên của trẻ, một tab Edge mở bài Wikipedia và một tiến trình giữ kết nối HTTPS tới Wikipedia, gửi yêu cầu mỗi 0,5 s. Phụ huynh đổi luật \code{wikipedia.org} sang chặn lúc 23:29:09,0; agent ghi ``Closing open connections'' lúc 23:29:09,9; yêu cầu đầu tiên thất bại lúc 23:29:11,1 (khoảng 2,1 s, sai số đồng hồ $\pm$1--2 s). Ở ảnh chụp đầu tiên (+3 s), tab đang mở đã được thay bằng trang chặn ``Trang đang mở đã được đóng lại theo quy tắc mới''. Hai điều cần ghi: tiến trình tự giữ cache DNS (ở đây là .NET) có thể nối lại trong chốc lát rồi bị cắt lại sau 1--5 s; và sau khi phụ huynh cho phép lại, các kết nối tới cùng IP vẫn bị cắt cho tới hết cửa sổ 90 s của \code{connection_cutter}.
+  \item \textbf{Lùi đồng hồ} và \textbf{rút mạng rồi khởi động lại}: xem M6.
+  \item \textbf{Bật máy khi rút mạng rồi cắm lại} (phát hiện ngày 28/12/2026 trên bản \code{97d8878}): khi khởi động không có mạng, agent không trỏ được DNS của card về 127.0.0.1 (``Could not point Ethernet DNS at the agent''). Agent chỉ thử một lần lúc service khởi động (\code{enable_auto_dns} trong \code{agent/windows_service.py}). Cắm mạng lại lúc 18:11:47, đến 18:17:24 card vẫn trỏ về router 192.168.2.1, nên lọc web \textbf{không có tác dụng} trong ít nhất 5,5 phút; khởi động lại service thì lọc bật lại. Khóa máy không bị ảnh hưởng. \textbf{Đã sửa trong mã} (D110): agent theo dõi trạng thái card và bật lọc ngay khi có mạng, lỗi thì thử lại; có kiểm thử tự động. Đo lại trên VM với bản cuối, 3 lần khởi động khi rút mạng: tính từ lúc cắm mạng, agent bắt đầu chặn sau 3,2 / 3,4 / 4,5 s. Bản dựng ngay trước đó, khác ở thứ tự tạo luật firewall, cho 15,9 / 0,4 / 2,4 s. Trong khoảng này tên bị chặn vẫn phân giải được, vì agent phải liên lạc được với máy chủ để có mốc thời gian tin cậy; agent giãn nhịp thử lại tối đa 20 s. Nếu máy khởi động lại mà không liên lạc được với máy chủ thì lọc web vẫn fail-open theo thiết kế (D16).
+  \item \textbf{Tailscale DNS trên Máy Con}: nếu bật ``Use Tailscale DNS settings'', Tailscale có thể giành quyền DNS. Hướng dẫn yêu cầu tắt tùy chọn này; chưa kiểm chứng.
+\end{itemize}
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.7\linewidth]{../evidence/vm/2026-12-28/B6/B6-9-safemode-service-dns.png}
+\caption{Safe Mode with Networking bằng tài khoản trẻ (28/12/2026): service \texttt{OpenGuardKids} STOPPED, DNS của card là router 192.168.2.1. Địa chỉ 192.168.1.1 của \texttt{example.com} là câu trả lời sai của router này, không phải của agent: ngày 28/12/2026, hỏi lại từ máy host vẫn nhận 192.168.1.1 từ router, còn 1.1.1.1 và 8.8.8.8 trả địa chỉ công cộng. Điều hình chứng minh là truy vấn đã đi tới router thay vì agent}\label{fig:m3safemode}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=0.49\linewidth]{../evidence/vm/2026-12-28/X6/X6-1-policy.png}\hfill
+\includegraphics[width=0.49\linewidth]{../evidence/vm/2026-12-28/X6/X6-5-security-end.png}
+\caption{Chrome trong phiên của trẻ (28/12/2026): chính sách \texttt{DnsOverHttpsMode = off} (trái); nút ``Use secure DNS'' tắt và bị khóa (phải)}\label{fig:m3chrome}
+\end{figure}
+
+\paragraph{Đánh giá chung.} Với tài khoản Standard User, trẻ \emph{không} đổi được DNS của card, không bật được DoH trong Edge và Chrome, và không dừng được service. Hai lỗ hổng dễ dùng nhất đã được sửa và đo lại: hỏi thẳng cổng 53/853 (từ 8/8 đường vượt được xuống 0/8, D111) và bật máy lúc rút mạng (lọc web hoạt động lại sau vài giây, D110). Trẻ vẫn \emph{vượt được} bằng Safe Mode và bằng proxy. Safe Mode và USB phải xử lý bằng cấu hình máy và bằng thỏa thuận với trẻ.
+
+\begin{notebox}[title={Giới hạn còn lại}]
+Chưa thử: VPN và proxy công cộng (4). Phép thử proxy dùng curl với một proxy riêng; chưa thử đổi proxy trong trình duyệt. Khoảng hở khi tắt khay (9b) mới đo 3 lần.
+\end{notebox}
+
+% ===================================================================== M4
+\section{Đo hiệu năng}\label{sec:m4}
+\subsection{Phương pháp}
+Mọi phép đo dùng \code{scripts/benchmark_m4.py}. Công cụ ghi \emph{từng mẫu thô} ra CSV và tính phân vị theo phương pháp nearest-rank, nên mọi giá trị báo cáo đều là một mẫu đã quan sát được. Công cụ từ chối chạy với ít hơn 30 mẫu (\code{MIN_SAMPLES = 30}).
+
+\begin{table}[H]\centering\small
+\caption{Thiết kế các phép đo M4}\label{tab:m4method}
+\begin{tabularx}{\linewidth}{L{2.7cm}Y L{3.6cm}}
+\toprule
+\textbf{Phép đo} & \textbf{Cách đo} & \textbf{Lệnh}\\\midrule
+CPU, RAM agent & Lấy mẫu tiến trình service mỗi 1 s bằng psutil. \emph{Rảnh}: trẻ đăng nhập, không thao tác. \emph{Cao điểm}: mở 10 tab, cuộn trang, chạy bộ 60 tên miền & \code{process --service OpenGuardKids --samples 60 --interval 1}\\
+DNS có agent & Phân giải danh sách tên qua \code{127.0.0.1}, đo bằng \code{perf_counter}; tách lần đầu (cache trống) và lần sau (cache ấm) & \code{dns --server 127.0.0.1 --names names.txt --samples 30}\\
+DNS không agent & Cùng danh sách, gửi thẳng resolver upstream & \code{dns --server <upstream>}\\
+Độ trễ chính sách & Bật/tắt luật cho tên miền dành riêng \code{ogk-benchmark.invalid} (không bao giờ phân giải được, nên không ảnh hưởng trẻ); đo từ lúc \code{PUT} tới lúc agent ACK đúng phiên bản & \code{policy --origin ... --samples 30}\\
+Độ trễ lệnh khẩn & Gửi \code{unlock}/\code{add_15_minutes}/\code{lock_now}; đo tới ACK; \code{lock_now} đối chiếu thêm với thời điểm khóa WTS & \code{command --kind unlock --samples 30}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Kết quả}
+\begin{center}\small\begin{minipage}{\linewidth}\centering
+\captionof{table}{Kết quả M4 (mẫu thô lưu trong \code{docs/evidence/vm/})}\label{tab:m4res}
+\begin{tabularx}{\linewidth}{L{4.6cm}rrrrY}
+\toprule
+\textbf{Chỉ số} & \textbf{n} & \textbf{p50} & \textbf{p95} & \textbf{max} & \textbf{Tiêu chí}\\\midrule
+CPU agent rảnh (\%) & 60 & 3,1 & 6,2 & 10,9 & --\\
+CPU agent cao điểm (\%) & 60 & 3,1 & 10,9 & 20,3 & --\\
+RAM agent rảnh (MiB) & 60 & 90,641 & 90,699 & 90,723 & --\\
+RAM agent cao điểm (MiB) & 60 & 92,305 & 92,367 & 92,367 & --\\
+DNS qua agent, cache trống (ms) & 44 & 35,978 & 890,918 & 1572,71 & --\\
+DNS qua agent, cache ấm (ms) & 90 & 6,610 & 11,632 & 20,135 & --\\
+DNS trực tiếp upstream, cache router trống (ms) & 43 & 29,216 & 787,447 & 1534,569 & --\\
+DNS trực tiếp upstream, cache router ấm (ms) & 90 & 1,408 & 3,785 & 5,175 & --\\
+Chính sách $\rightarrow$ ACK, client, 28/12 (ms) & 30 & 653,0 & 2251,4 & 4189,0 & p95 $\leq$ 60 s: đạt\\
+Chính sách $\rightarrow$ ACK, mốc máy chủ (s) & 30 & 0 & 1 & 1 & p95 $\leq$ 60 s: đạt\\
+\code{unlock} $\rightarrow$ ACK, client, 28/12 (ms) & 30 & 651,0 & 4415,1 & 13239,1 & $<$ 5 s: đạt ở p95\\
+\code{add_15_minutes} $\rightarrow$ ACK, client, 28/12 (ms) & 30 & 662,1 & 4411,1 & 7723,6 & $<$ 5 s: đạt ở p95\\
+\code{unlock}, mốc máy chủ (s) & 30 & 1 & 2 & 2 & $<$ 5 s: đạt\\
+\code{add_15_minutes}, mốc máy chủ (s) & 30 & 1 & 2 & 2 & $<$ 5 s: đạt\\
+\code{lock_now} $\rightarrow$ Windows khóa, 28/12 (ms) & 30 & 1265,6 & 1518,2 & 1528,3 & $<$ 5 s: đạt\\
+Trẻ đăng nhập khi còn khóa $\rightarrow$ khóa lại, 28/12 (ms) & 30 & 423,7 & 565,8 & 568,5 & --\\
+\bottomrule
+\end{tabularx}
+\end{minipage}\end{center}
+
+\begin{notebox}[title={Số liệu bổ sung (dưới 30 mẫu, không dùng để kết luận)}]
+\begin{itemize}
+  \item \textbf{Độ trễ chính sách qua Tailscale:} 6/6 lần đổi luật trên dashboard được Máy Con (VM Hyper-V) áp dụng \emph{trong vòng 1 giây}; điện thoại Android mở dashboard qua Wi-Fi và 4G. Mô phỏng Máy Mẹ dùng điểm phát Wi-Fi của điện thoại, đường relay 100--300 ms, nhịp tim liên tục 15 phút (\code{docs/PROGRESS.md}).
+  \item \textbf{Thời điểm phát lệnh khóa của bộ đếm} (đo trên host, đồng hồ QPC, quota 180 s): lệnh phát ở 180,020 s; cảnh báo 1 phút ở 120,037 s (\code{docs/evidence/f1-realtime-180-v2.json}). Phép đo này không gọi khóa Windows thật; độ trễ khóa thật nằm ở dòng \code{lock_now} của Bảng~\ref{tab:m4res}.
+\end{itemize}
+\end{notebox}
+
+\begin{notebox}[breakable,title={Cách đọc Bảng~\ref{tab:m4res} (đo ngày 28/12/2026; các dòng ``mốc máy chủ'' ngày 21/12/2026)}]
+\begin{itemize}
+  \item \textbf{CPU} tính bằng psutil, theo \% của \emph{một} CPU logic (VM có 4). \textbf{RAM} là RSS, đơn vị MiB, trình bày 3 chữ số thập phân; giá trị đầy đủ nằm trong CSV.
+  \item \textbf{Cao điểm} khác thiết kế ở Bảng~\ref{tab:m4method}: mở 10 tab Edge (bài Wikipedia, tên miền được phép) bằng bàn phím ảo của Hyper-V trong phiên của trẻ, cuộn trang 20 s, và phân giải 60 lượt (30 tên được phép, hỏi 2 lần) thay vì 60 tên khác nhau, để không hỏi các tên thuộc nhóm bị chặn. RSS lúc cao điểm cao hơn lúc rảnh khoảng 1,7 MiB; giữa hai phép đo service đã khởi động lại một lần (xem ``Service sập'' bên dưới). Bản \code{9ae8642} (21/12) cho kết quả gần tương đương: CPU p95 7,8\% và 10,9\%, RAM 87,5--89,9 MiB.
+  \item \textbf{DNS cache trống}: đo lại ngày 28/12/2026 với 45 tên miền giáo dục khác nhau, ngay sau khi khởi động lại service nên bộ nhớ đệm của agent trống. 44 mẫu NOERROR được tính; 1 mẫu NXDOMAIN (\code{library.vnu.edu.vn}) bị loại; không có SERVFAIL. Bản agent là commit \code{97d8878}. Dòng ``trực tiếp, cache router trống'' là lượt hỏi thẳng router đầu tiên với cùng 45 tên (cùng ngày, muộn hơn); loại 1 NXDOMAIN và 1 lần quá thời gian chờ 3 s, nên đuôi phân bố thật còn dài hơn. Ba lần đo ngày 21/12 (30 tên) chỉ có $n = 26$, 26 và 28 vì 10/90 lượt trả SERVFAIL ở mốc timeout 2 s tới upstream, với p95 từ 1546,99 đến 1596,946 ms. Hai đợt dùng danh sách tên khác nhau nên không so sánh trực tiếp được.
+  \item \textbf{DNS cache ấm} và \textbf{DNS trực tiếp}: 30 tên được phép, chạy một lượt làm ấm (không tính) rồi 3 lượt xen kẽ qua agent và thẳng tới router, gộp thành 90 mẫu mỗi loại. Cache của router cũng đã ấm, nên DNS trực tiếp là cận dưới. Lần đo ngày 21/12 cho p50 7,023 và 1,51 ms; mẫu lớn nhất khi đó là 1544,647 ms (\code{lego.com}).
+  \item \textbf{Danh sách 45 tên giáo dục}: cùng cách đo, 3 lượt (132 mẫu NOERROR) cho p50 15,800 ms, p95 23,504 ms, max 51,831 ms qua agent, và p50 1,368 ms khi đi thẳng. Chi phí của agent phụ thuộc vào danh sách tên; chưa tìm được nguyên nhân. Lượt làm ấm trước đó có 4 tên mất 0,8--1,0 s.
+  \item \textbf{Chính sách và lệnh, đo ở client:} đo lại ngày 28/12/2026, hỏi trạng thái mỗi 0,3 s và giãn các mẫu để không chạm giới hạn 120 lượt GET/phút của máy chủ (\code{browser_rate}). Cả 90 mẫu đều được áp dụng. Mỗi loạt có một cụm 3--4 mẫu tăng dần (ví dụ 1,3; 2,3; 4,4; 13,2 s) và một dòng \code{HTTPError} trong nhật ký agent, phù hợp với cách agent giãn thời gian thử lại sau lỗi. Mã lỗi không được ghi lại; \emph{giả thuyết} là agent chạm giới hạn 45 lượt điều khiển/phút/thiết bị của máy chủ, do phép đo gửi 30 thay đổi trong 70--103 s. Lần đo ngày 21/12 hỏi mỗi 0,1 s nên bị giới hạn 429 và cho giá trị sai tới 49 s; không dùng nữa. Các dòng ``mốc máy chủ'' là số liệu ngày 21/12.
+  \item \textbf{\code{lock_now}} (28/12/2026): tính từ lúc gửi lệnh trên máy host tới lúc Windows trong VM báo phiên bị khóa (\code{WTSSessionInfoEx}, lấy mẫu mỗi 10 ms; độ lệch đồng hồ host--VM trong khoảng $-6$ đến $+1$ ms). Mỗi chu kỳ: khóa 15 phút, trẻ đăng nhập lại và bị khóa lại, phụ huynh gỡ khóa, trẻ đăng nhập và dùng được máy. 30/30 chu kỳ đúng. Trẻ thấy màn hình nền 0,39--0,57 s trước khi bị khóa lại.
+  \item \textbf{Các ca khóa khác} (28/12/2026, mỗi ca một lần): hết giờ khóa thì đăng nhập bình thường; rút mạng 20 s và 60 s, trẻ đăng nhập vẫn bị khóa lại; khởi động lại khi không có mạng, trẻ dùng được khoảng 5 s ở lần đăng nhập đầu rồi bị khóa, lần sau bị khóa lại sau 0,4 s; có mạng lại và gỡ khóa thì dùng bình thường.
+  \item \textbf{Phát hiện khi đo:} trong lúc đổi chính sách 30 lần trong khoảng 66 s, agent khóa Windows của trẻ lúc 03:44:28 dù quỹ chung còn 7165 s. Lease chỉ hợp lệ với đúng phiên bản chính sách (\code{usable} trong \code{agent/quota.py}), nên mỗi phiên bản mới làm lease cũ mất hiệu lực trước khi kịp nhận lease mới. Trẻ đăng nhập lại thì agent nhận lease mới và không khóa nữa. Đã sửa (D103); đo lại ngày 28/12/2026 với 30 lần lưu trong 70 s: \emph{không} có lần khóa nào.
+  \item \textbf{Service sập (phát hiện ngày 28/12/2026 trên bản \code{97d8878}):} lúc 20:42:36, trong khi cài Chrome vào VM, service dừng vì lỗi \code{sqlite3.OperationalError: database is locked} trong \code{agent/storage.py}. SCM bật lại sau 5 s; lọc web hoạt động lại lúc 20:42:47, tức khoảng 11 s sau. Nhật ký Windows cho thấy cùng lỗi này lúc 16:26:35 ngay sau khi cài agent. \emph{Giả thuyết}: ổ đĩa bận làm giao dịch chờ quá \code{busy_timeout} 3 s. \textbf{Đã sửa trong mã} (D109): agent coi đây là lỗi tạm thời và thử lại, service không dừng; đo lại trên VM bằng cách giữ khóa ghi cơ sở dữ liệu của agent 10,7 / 17,9 / 17,9 s: service giữ nguyên PID 3/3 lần, không có sự kiện 7031, và trong lúc bị khóa \code{example.org} vẫn bị chặn. Cái giá là mỗi truy vấn DNS lúc đó mất 3,4--6,8 s, bộ đếm giờ tạm dừng, và một số sự kiện không được ghi (có cảnh báo trong nhật ký). Phép thử chủ động giữ khóa nên không xác nhận nguyên nhân ban đầu của lỗi.
+  \item Phép đo lệnh đã cộng thật 30 × 15 phút thưởng và 30 lần mở giới hạn 15 phút cho hồ sơ thử nghiệm.
+\end{itemize}
+\end{notebox}
+
+\begin{figure}[h]\centering
+\begin{tikzpicture}
+\begin{axis}[boxplot/draw direction=y, ymode=log, ylabel={Độ trễ (ms, thang log)}, width=0.85\linewidth, height=6.5cm,
+  xtick={1,2,3,4}, xticklabels={{Qua agent, cache trống ($n=44$)}, {Thẳng upstream, cache trống ($n=43$)}, {Qua agent, cache ấm ($n=90$)}, {Thẳng upstream, cache ấm ($n=90$)}},
+  x tick label style={font=\scriptsize, align=center, text width=2.5cm}, ymajorgrids]
+\addplot+[boxplot, black, mark=x] table[y=latency_ms] {../evidence/vm/2026-12-28/P5/P5-cold45.dat};
+\addplot+[boxplot, black, mark=x] table[y=latency_ms] {../evidence/vm/2026-12-28/X1/X1-1-direct-first.dat};
+\addplot+[boxplot, black, mark=x] table[y=latency_ms] {../evidence/vm/2026-12-28/X1/X1c-warm-pooled.dat};
+\addplot+[boxplot, black, mark=x] table[y=latency_ms] {../evidence/vm/2026-12-28/X1/X1c-direct-pooled.dat};
+\end{axis}
+\end{tikzpicture}
+\caption{Biểu đồ hộp độ trễ DNS (chỉ mẫu NOERROR; đo ngày 28/12/2026; hai cột cache trống với 45 tên, hai cột cache ấm với 30 tên $\times$ 3 lượt). Hộp và râu do pgfplots tính từ mẫu thô, phương pháp phân vị có thể khác nearest-rank của Bảng~\ref{tab:m4res}}\label{fig:m4box}
+\end{figure}
+
+\Needspace{8\baselineskip}
+\paragraph{Nhận xét.}
+\begin{itemize}
+  \item \textbf{Tài nguyên:} p95 CPU lúc cao điểm là 10,9\% của một CPU logic, tức khoảng 2,7\% tổng năng lực của VM 4 vCPU. RAM ổn định quanh 90--92 MiB; mở 10 tab gần như không làm RAM tăng, vì trang web chạy trong tiến trình của trình duyệt.
+  \item \textbf{Có và không có agent:} hai phép đo cache ấm và DNS trực tiếp dùng cùng 30 tên, chạy xen kẽ, nên so sánh được từng cặp. Đi qua agent luôn chậm hơn (90/90 cặp); trung vị của chênh lệch là 5,1 ms, lớn nhất 18,8 ms. Với danh sách 45 tên giáo dục, trung vị chênh lệch là 14,4 ms (132 cặp). Cả hai đều nhỏ so với thời gian tải một trang web.
+  \item \textbf{Cache trống:} số liệu gồm cả thời gian router hỏi ra Internet, nên p95 890,9 ms không phải là chi phí riêng của agent. Khi hỏi thẳng router với cùng 45 tên mà router chưa có sẵn trong cache, p95 cũng tới 787,4 ms ($n=43$; loại 1 NXDOMAIN và 1 lần quá thời gian chờ 3 s). Nhiều khả năng phần lớn độ trễ đến từ mạng ngoài.
+  \item \textbf{Chính sách và lệnh:} chính sách đạt mốc 60 s ở mọi mẫu. \code{lock_now} đạt mốc 5 s ở mọi mẫu. \code{unlock} và \code{add_15_minutes} đạt ở p95 nhưng mỗi lệnh có một mẫu vượt 5 s (1/30).
+\end{itemize}
+
+\begin{notebox}[title={Giới hạn còn lại}]
+CPU/RAM chỉ đo 60 s cho mỗi trạng thái. Máy Mẹ và Máy Con ở trên cùng một máy vật lý, nên độ trễ chính sách trên hai máy thật có thể cao hơn.
+\end{notebox}
+
+% ===================================================================== M5
+\clearpage
+\section{Khả năng chịu lỗi}\label{sec:m5}
+Mỗi kịch bản được thử 3 lần trên VM ngày 28/12/2026 với bản có D103--D111. Các mốc thời gian phục hồi viết theo thứ tự lần 1 / lần 2 / lần 3. Bản cũ \code{9ae8642} (21/12/2026) đã đo cùng cách; số cũ ghi trong ngoặc để so sánh. Kịch bản 1 và 2 đo trên bản dựng ngay trước bản cuối; hai bản chỉ khác ở thứ tự tạo luật firewall khi service khởi động.
+
+\begin{longtable}{L{2.2cm}L{5.4cm}L{3.2cm}L{3.2cm}}
+\caption{Ba kịch bản lỗi}\label{tab:m5}\\
+\toprule
+\textbf{Kịch bản} & \textbf{Hành vi mong đợi (theo thiết kế)} & \textbf{Hành vi thực tế} & \textbf{Thời gian phục hồi}\\\midrule\endfirsthead
+\toprule\textbf{Kịch bản} & \textbf{Hành vi mong đợi (theo thiết kế)} & \textbf{Hành vi thực tế} & \textbf{Thời gian phục hồi}\\\midrule\endhead
+Mất mạng (ngắt card của Máy Con) &
+Agent tiếp tục áp chính sách đã ký trong bộ đệm và đệm sự kiện vào SQLite. Theo D94, mất liên lạc với Máy Mẹ \emph{không} khóa máy: nếu chưa có ngân sách offline của ngày đó, agent tính giờ trên máy (sự kiện \code{app_start}/\code{app_stop}, cảnh báo 10/5/1 phút) và trừ dần vào số dư còn lại đã biết từ máy chủ. Agent chỉ khóa khi số dư này về 0, khi máy chủ đã báo hết quỹ chung, khi ra ngoài khung giờ, hoặc khi ngân sách offline phụ huynh cấp đã dùng hết. Chưa biết số dư (chưa đồng bộ lần nào trong ngày) thì fail-open. Agent không tạo thêm thời gian; phần dùng lúc mất mạng khi chưa có ngân sách offline không bị trừ vào ledger máy chủ. Lỗi HTTP (kể cả 429) cũng được coi là mất kết nối. Khi có mạng lại: gửi lô sự kiện có receipt, không đếm trùng. Sau 72 giờ không có phản hồi xác thực: fail-open có thông báo. &
+3/3 lần (ngắt card 90 s, 28/12/2026): \textbf{không khóa}; service và khay vẫn chạy, \code{example.org} vẫn bị chặn khi mất mạng. Lần đo 21/12 cũng không khóa, và kiểm tra thêm: Không có màn hình khóa trong phiên của trẻ, không có sự kiện \code{locked}. Bảng của trẻ báo ``Chưa kết nối được máy chủ'' và vẫn đếm giờ; không có lease nào trong lúc mất mạng. Phần dùng lúc mất mạng không bị trừ vào ledger máy chủ. Đúng với hành vi mong đợi. &
+Nhịp tim và lease đầu tiên sau khi cắm lại: 1,2 / 1,8 / 4,7 s (mốc máy chủ, độ phân giải 1 s). Bản cũ: 1,7--5,9 s\\
+Máy chủ ngừng hoạt động (dừng Uvicorn) &
+Từ phía agent giống mất mạng. WS đứt nên agent chuyển sang hỏi lệnh mỗi 2 s. Dashboard không truy cập được. Khi máy chủ chạy lại, outbox phát lại thông báo chưa gửi, và agent đồng bộ chính sách nếu \code{policy_version} lệch. &
+3/3 lần (dừng máy chủ 60 s): service, khay và DNS lọc qua agent vẫn chạy, card vẫn trỏ 127.0.0.1, \textbf{không khóa}; bảng của trẻ báo chưa kết nối. HTTPS ngừng 1,57--1,67 s sau khi kill và sẵn sàng lại 2,77--3,37 s sau lệnh khởi động. &
+Nhịp tim và lease đầu tiên: 4,2 / 4,5 / 3,8 s sau lệnh khởi động, tức 0,4--1,7 s sau khi máy chủ sẵn sàng (mốc máy chủ, độ phân giải 1 s). Bản cũ: 2,2--3,4 s sau lệnh khởi động\\
+Agent bị kết thúc (\code{Stop-Process -Force}, cần Admin) &
+SCM Recovery: khởi động lại sau 5 s (lần 1), 30 s (lần 2); bộ đếm lỗi reset sau 86.400 s; bật \code{failureflag}. \emph{Trong khoảng service chết, card mạng vẫn trỏ DNS về 127.0.0.1 mà không có listener, nên web tạm không phân giải được (fail-closed cho web).} Khi khởi động lại, service khôi phục bản sao DNS còn sót, chờ khay, rồi bật lọc lại. Ví hạn mức cục bộ ghi lại \code{app_stop} của đoạn đang mở, mất tối đa khoảng 1 s (W-T6-03). &
+3/3 lần: SCM tự khởi động lại (sự kiện 7031 ghi chờ 5 s, 30 s, 30 s). DNS qua \code{127.0.0.1} lỗi ngay từ +0,13--0,15 s trong khi card vẫn trỏ 127.0.0.1 (fail-closed). Khi service vắng 30 s, khay cũ tự thoát sau 8,1--8,2 s. Sau khi service chạy lại, card trỏ tạm về upstream 192.168.2.1 (từ +8,0 / +32,3 / +31,9 s) cho tới khi agent ghi ``Website filtering active'' (+12,8 / +35,9 / +35,8 s). &
+Service chạy lại: 6,4 / 31,1 / 31,1 s. Khay mới: 8,4 / 32,7 / 32,3 s. DNS phân giải lại: 11,3 / 34,3 / 34,3 s. \textbf{Lọc web hoạt động lại: 12,8 / 35,9 / 35,8 s} sau lúc kill. Bản cũ: service 7,6 / 30,9 / 30,9 s, lọc web 16,1 / 34,9 / 34,9 s\\
+\bottomrule
+\end{longtable}
+
+Kiểm thử tự động đã mô phỏng các nhánh: mất ACK, crash giữa commit và ACK, khởi động lại, hai ví offline (\code{test_f1.py}, \code{test_sync_fixes.py}), và giữ chỗ hàng đợi (\code{test_task6.py}). Chúng chứng minh \emph{logic} đúng nhưng không thay được thời gian phục hồi đo trên Windows thật.
+
+\paragraph{Đánh giá khoảng hở lọc web.} Ở kịch bản 3, card trỏ thẳng về upstream trong khoảng 4,8 / 3,6 / 3,9 s trước khi lọc bật lại (bản cũ: 5,2 / 2,8 / 3,1 s); trong lúc đó tên miền bị chặn có thể phân giải được. Nhóm chấp nhận khoảng hở này vì chỉ Admin mới kết thúc được service (M3, mục 9a). Khi service chưa chạy lại, web không phân giải được.
+
+\paragraph{Trường hợp đã sửa.} Ở kịch bản 1, mạng bị ngắt khi agent \emph{đang chạy} nên lọc web vẫn giữ nguyên. Nếu máy \emph{khởi động} lúc không có mạng, lọc web của bản \code{97d8878} không tự bật lại khi có mạng. Bản cuối (D110) bắt đầu chặn lại sau 3,2--4,5 s kể từ khi có mạng, xem mục~\ref{sec:m3}.
+
+% ===================================================================== M6
+\Needspace{14\baselineskip}
+\section{Đồng bộ thời gian và chống chỉnh đồng hồ}\label{sec:m6}
+\subsection{Hai câu hỏi khác nhau, hai nguồn thời gian khác nhau}
+\begin{enumerate}
+  \item \textbf{``Đã dùng bao lâu?''}: dùng \textbf{đồng hồ đơn điệu}. Agent dùng \texttt{QueryUnbiased\-Interrupt\-Time\-Precise} (không tính thời gian máy ngủ hoặc ngủ đông) cho thời lượng hoạt động, và \code{time.monotonic()} cho lease, nhịp kiểm tra và deadline. Hai đồng hồ này không đổi khi người dùng chỉnh giờ hệ thống. Bộ đếm chạy 10 lần/giây; nếu hai lần đếm cách nhau hơn 2 s, khoảng đó không bị tính cho trẻ.
+  \item \textbf{``Hôm nay là ngày nào?''} (để reset hạn mức, chọn ngày thường/cuối tuần, chọn ô lịch 7×48): dùng \textbf{mốc thời gian tin cậy từ máy chủ}. Mỗi phản hồi nhịp tim đã xác thực trả \code{server_time}; agent lưu cặp \code{(server_time, monotonic)} và tính
+  \[ t_{\text{tin cậy}} = \mathit{server\_time} + (\mathit{monotonic}_{\text{now}} - \mathit{monotonic}_{\text{anchor}}), \]
+  chỉ hợp lệ khi $0 \leq \Delta < 259.200$ s (\code{runtime.now()}, \code{FRESH_SECONDS}). Ngày được tính theo múi giờ của hồ sơ (mặc định \code{Asia/Ho_Chi_Minh}), không theo múi giờ của máy.
+\end{enumerate}
+
+\subsection{Phát hiện và xử lý chỉnh đồng hồ}
+\begin{itemize}
+  \item \textbf{Đối chiếu mỗi nhịp tim:} nhịp tim 60 s một lần cập nhật mốc tin cậy. Giữa hai nhịp tim, bộ đếm so giờ Windows với mốc này ở mỗi bước, nên chỉnh giờ bị phát hiện sau khoảng 1 s (Bảng~\ref{tab:m6}), không phải chờ nhịp tim kế tiếp.
+  \item \textbf{Ngưỡng:} nếu $|t_{\text{RTC}} - t_{\text{tin cậy}}| > 120$ s, agent ghi tín hiệu bảo mật \code{agent.clock_tamper} vào audit (\code{agent/quota.py}). Tín hiệu này bị giới hạn 20 lần/phút/thiết bị để chống spam (\#21). Ngưỡng 120 s bằng hai chu kỳ nhịp tim, đủ rộng để bỏ qua sai lệch nhỏ của đồng hồ máy. Tín hiệu \emph{không} đưa vào bảng \code{events}, vì lược đồ sự kiện chỉ có 7 trường (D07).
+  \item \textbf{Lùi đồng hồ 3 giờ:} thời lượng vẫn tính bằng đồng hồ đơn điệu; ngày vẫn lấy từ mốc máy chủ. Vì vậy quota \emph{không tăng}, và có audit ghi nhận.
+  \item \textbf{Tiến đồng hồ sang ngày mai:} không tạo được hạn mức mới, vì hạn mức chỉ do máy chủ cấp qua lease hoặc ngân sách offline gắn với ngày tin cậy (D14).
+  \item \textbf{Khởi động lại khi offline:} đồng hồ đơn điệu reset về 0, nên mốc tin cậy mất. Agent \emph{không} lấy RTC để tạo quota. Không có ngày tin cậy thì agent chuyển fail-open sớm, có thông báo (D16, rủi ro còn lại \#25, xem Báo cáo chính mục 5.5).
+  \item \textbf{Ngủ, ngủ đông:} không tính vào thời gian dùng; idle quá 300 s thì dừng đếm phần vượt.
+\end{itemize}
+
+\Needspace{12\baselineskip}
+\subsection{Bằng chứng}
+{\small
+\begin{longtable}{L{3.9cm}L{7.9cm}L{2.2cm}}
+\caption{Bằng chứng M6}\label{tab:m6}\\
+\toprule
+\textbf{Ca} & \textbf{Bằng chứng} & \textbf{Trạng thái}\\\midrule\endfirsthead
+\toprule \textbf{Ca} & \textbf{Bằng chứng} & \textbf{Trạng thái}\\\midrule\endhead
+Lùi RTC, khởi động lại không hoàn tiền, ngủ thì fail-open & \code{test_f1.py::test_reboot_no_refund_rollback_and_sleep_fail_open} & \pass\ (giả lập)\\
+Đúng 72 giờ và khởi động lại & \code{test_f1.py::test_policy_freshness_exact_72_hours_and_reboot} & \pass\ (giả lập)\\
+Qua nửa đêm, ngày thường/cuối tuần & \code{test_f1.py::test_midnight_weekday_weekend_and_offline_grants} & \pass\ (giả lập)\\
+Mô phỏng một giờ: 14.401 điểm cho 14.400 khoảng & \code{test_f1.py} & \pass\ (giả lập)\\
+Lùi RTC 3 giờ trên VM, quan sát audit và quota & W-F1-05; \code{docs/evidence/vm/2026-12-21/T1/}: audit \code{agent.clock_tamper} sau khoảng 1 s; số dư máy chủ giảm đều trong 5 phút; không có ngày quota mới. Dashboard (23/12/2026) hiện ``Cảnh báo chỉnh đồng hồ -- 04:31:11 21/12/2026 -- Người thực hiện $\cdot$ Agent'' (Hình~\ref{fig:m6audit}) & \pass\\
+Tiến RTC 1 ngày trên VM (bản \code{9ae8642}) & \code{docs/evidence/vm/2026-12-21/T2/}: không có ledger ngày 22/12; bảng của trẻ vẫn ghi 21/12. \emph{Không} có audit mới vì alert trùng mã liên tiếp bị gộp. W32Time tự chỉnh giờ lại sau khoảng 63 s & \partly\ (đã sửa, xem dòng sau)\\
+Hai lần tiến RTC 1 ngày liên tiếp, sau bản sửa D104 (28/12/2026) & \code{docs/evidence/vm/2026-12-28/T2c/}: đúng hai audit \code{agent.clock_tamper}, mỗi lần chỉnh một dòng, sau khoảng 1 s; không có ledger ngày 29/12 và quota ngày 28/12 vẫn trừ đều. Lần thử đầu không hợp lệ vì lệnh mở giới hạn còn hiệu lực: lúc đó agent không đếm giờ và cũng không xét đồng hồ. Ghi nhận thêm: khay phải khởi động lại 4--5 s sau mỗi lần trả giờ về đúng, chưa rõ nguyên nhân & \pass\\
+Tiến RTC 1 ngày, tắt W32Time (lần 2) & \code{docs/evidence/vm/2026-12-23/T2b/}: giờ khách giữ ngày 24/12 đủ 5 phút; audit \code{agent.clock_tamper} sau khoảng 1 s (lần này được ghi vì tín hiệu trước đó là \code{elapsed_gap}); số dư ngày 23/12 giảm đều, không có ledger ngày 24/12 & \pass\\
+Sai số một giờ dùng thật $\leq \pm 30$ s & W-F1-02 trên VM, mốc là đồng hồ host: dùng 15 phút, để yên 10 phút, khóa Windows 10 phút, dùng tiếp 25 phút. \textbf{Bản cũ} \code{9ae8642} (23--24/12/2026): 2751 s trên 2810 s, $-59$ s ($-2{,}1$\%), không đạt; do lấy số nhỏ hơn giữa hai đồng hồ, trong đó \code{time.monotonic()} của Python 3.12 nhảy từng 15,6 ms. \textbf{Sau khi sửa} (D105, 28/12/2026, \code{docs/evidence/vm/2026-12-28/WF102-full/}): 2887 s trên 2896,5 s, \textbf{$-9{,}5$ s ($-0{,}33$\%)}. Phần hụt nằm ở một khoảng 35 s chỉ đếm 25 s, khi vòng đếm ngắt quãng hơn 2 s và agent bỏ qua khoảng đó theo thiết kế (chưa rõ vì sao bị ngắt). Các phút dùng máy khác đều đếm đủ 60 s ($\pm 1$ s). Để yên quá 300 s và khi khóa thì không đếm & \pass\\
+Khởi động lại khi không có mạng & \code{docs/evidence/vm/2026-12-28/LOCK/}: không khóa, bảng của trẻ ghi ``Chưa xác minh được kết nối. Ứng dụng đang tạm ngừng kiểm soát.'' (Hình~\ref{fig:m6offline}). Lọc web của bản này không tự bật lại khi có mạng, đã sửa ở D110: xem mục~\ref{sec:m3} & \pass\ (fail-open có thông báo)\\
+\bottomrule
+\end{longtable}}
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.75\linewidth]{../evidence/vm/2026-12-23/T1-dashboard/T1-dashboard-audit-clock-tamper-row.png}
+\caption{Nhật ký thay đổi trên dashboard của phụ huynh: dòng ``Cảnh báo chỉnh đồng hồ'' do agent gửi khi lùi đồng hồ 3 giờ (T1, 21/12/2026)}\label{fig:m6audit}
+\end{figure}
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.45\linewidth]{../evidence/vm/2026-12-28/LOCK/T4-offline-desktop.png}
+\caption{Khởi động lại khi không có mạng (28/12/2026): bảng của trẻ báo chưa kết nối và đang tạm ngừng kiểm soát}\label{fig:m6offline}
+\end{figure}
+
+\begin{notebox}[title={Giới hạn còn lại}]
+Chưa thử ngủ/đánh thức trên máy thật (VM thế hệ 2 không hỗ trợ). Khi lệnh mở giới hạn còn hiệu lực, agent không xét đồng hồ, nên việc chỉnh giờ trong lúc đó không được ghi audit. Sai số một giờ mới đo một lần trên bản đã sửa.
+\end{notebox}
+
+% ===================================================================== KẾT LUẬN
+\Needspace{12\baselineskip}
+\section*{Kết luận}
+\addcontentsline{toc}{section}{Kết luận}
+\markboth{Kết luận}{}
+Phụ lục trả lời đủ sáu mục M1--M6. Tên miền bị chặn nhận NXDOMAIN ngay tại máy và không ra mạng (M1). DNS proxy được chọn vì lọc được theo tên miền mà không phải giải mã HTTPS (M2). Agent dùng khoảng 90--92 MiB RAM và thêm khoảng 5--14 ms cho một truy vấn khi cache ấm (M4). Mất mạng hay mất máy chủ không làm khóa nhầm máy; agent bị kết thúc thì service tự chạy lại sau 6--31 s, còn lọc web hoạt động lại sau 13--36 s (M5). Ba lỗi phát hiện khi đo đã được sửa và đo lại trên VM: lọc web không bật lại sau khi khởi động không mạng (D110), service sập khi cơ sở dữ liệu bị khóa (D109), và cổng 53/853 để ngỏ (D111). Bộ đếm lệch $-9{,}5$ s trong một giờ, và chỉnh đồng hồ không tạo thêm thời gian (M6).
+
+Các rủi ro còn lại, theo thứ tự nên xử lý:
+\begin{enumerate}
+  \item Vài giây sau khi khởi động lại không mạng, và khi không liên lạc được với máy chủ sau khi khởi động lại, lọc web fail-open. Hướng xử lý: áp dụng chính sách đã ký gần nhất ngay cả khi chưa có mốc thời gian tin cậy.
+  \item Safe Mode, USB, VPN, proxy và truy cập bằng IP nằm ngoài khả năng của lọc DNS. Nhóm chấp nhận và nêu rõ với phụ huynh.
+\end{enumerate}
+
+\section*{Tài liệu tham khảo}
+\addcontentsline{toc}{section}{Tài liệu tham khảo}
+\begin{enumerate}
+  \item P. Mockapetris, \emph{Domain Names -- Implementation and Specification}, RFC 1035, 1987.
+  \item Z. Hu và cộng sự, \emph{Specification for DNS over Transport Layer Security (TLS)}, RFC 7858, 2016.
+  \item P. Hoffman, P. McManus, \emph{DNS Queries over HTTPS (DoH)}, RFC 8484, 2018.
+  \item S. Cheshire, M. Krochmal, \emph{Special-Use Domain Names}, RFC 6761, 2013 (tên miền \code{.test}, \code{.invalid}).
+  \item Microsoft Learn: \emph{Windows Filtering Platform}; \emph{QueryUnbiased\-Interrupt\-Time\-Precise}; \emph{Packet Monitor (Pktmon)}.
+  \item Tài liệu Npcap và Wireshark: bắt gói trên giao diện loopback của Windows.
+\end{enumerate}
+
+\end{document}

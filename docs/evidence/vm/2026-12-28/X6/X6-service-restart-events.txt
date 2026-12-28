@@ -1,0 +1,39 @@
+﻿20:41:44.435 MsiInstaller 1040 Beginning a Windows Installer transaction: C:\lab\installers\chrome.msi. Client Process Id: 3040.
+20:41:48.263 Microsoft-Windows-RestartManager 10000 Starting session 0 - ‎2026‎-‎12‎-‎28T13:41:48.262537200Z.
+20:42:35.882 Microsoft-Windows-Configuration-Change-Monitor 1 
+20:42:35.928 Microsoft-Windows-Configuration-Change-Monitor 1 
+20:42:36.278 Microsoft-Windows-Configuration-Change-Monitor 1 
+20:42:36.692 Service Control Manager 7031 The OpenGuard Kids service terminated unexpectedly. It has done this 1 time(s). The following corrective action will be taken in 5000 milliseconds: Restart the service.
+20:42:36.692 Service Control Manager 7024 The OpenGuard Kids service terminated with the following service-specific error: %%536870913
+20:42:36.697 OpenGuardKids 3 The instance's SvcRun() method failed Traceback (most recent call last): File "C:\Program Files\OpenGuardKids\.venv\Lib\site-packages\win32\lib\win32serviceutil.py", line 1062, in SvcRun self.SvcDoRun() File "C:\Program Files\Open
+20:42:45.767 Microsoft-Windows-Configuration-Change-Monitor 1 
+20:42:45.821 Microsoft-Windows-Configuration-Change-Monitor 1 
+20:42:47.036 Microsoft-Windows-Configuration-Change-Monitor 1 
+20:42:47.082 Microsoft-Windows-Configuration-Change-Monitor 1 
+20:42:55.272 Service Control Manager 7045 A service was installed in the system. Service Name: Google Updater Internal Service (GoogleUpdaterInternalService160.0.8193.0) Service File Name: "C:\Program Files (x86)\Google\GoogleUpdater\160.0.8193.0\updater.exe" --system --w
+20:42:55.434 Service Control Manager 7045 A service was installed in the system. Service Name: Google Updater Service (GoogleUpdaterService160.0.8193.0) Service File Name: "C:\Program Files (x86)\Google\GoogleUpdater\160.0.8193.0\updater.exe" --system --windows-service --
+---
+2026-12-28 20:37:00,536 INFO Service started under LocalSystem.
+2026-12-28 20:38:52,918 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-28 20:39:17,938 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-28 20:39:43,013 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-28 20:42:47,347 INFO Website filtering active on Ethernet.
+2026-12-28 20:42:47,347 INFO Service started under LocalSystem.
+2026-12-28 20:47:25,459 INFO Backend operation unavailable: SSLEOFError
+
+ProcessId CreationDate         
+--------- ------------         
+    10804 12/28/2026 8:42:41 PM
+    11220 12/28/2026 8:42:42 PM
+
+
+
+Name                                      LastWriteTime         
+----                                      -------------         
+chrome.msi                                12/28/2026 8:41:43 PM 
+npcap-1.90.exe                            12/21/2026 10:29:31 PM
+vc_redist.x64.exe                         12/21/2026 10:29:37 PM
+Wireshark_5.0.1_Machine_X64_wix_en-US.msi 12/21/2026 10:29:32 PM
+
+
+

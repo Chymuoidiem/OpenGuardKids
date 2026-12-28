@@ -1,0 +1,14 @@
+﻿2026-12-28 20:38:52,918 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-28 20:39:17,938 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-28 20:39:43,013 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-28 20:42:47,347 INFO Website filtering active on Ethernet.
+2026-12-28 20:42:47,347 INFO Service started under LocalSystem.
+2026-12-28 20:47:25,459 INFO Backend operation unavailable: SSLEOFError
+
+Status  PSComputerName RunspaceId                          
+------  -------------- ----------                          
+Running OGK-Child-A    1c6f9a57-a895-4bc0-9dd1-1ae25534a2be
+DNS 127.0.0.1
+
+
+

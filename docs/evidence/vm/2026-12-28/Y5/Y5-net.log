@@ -1,0 +1,43 @@
+[2026-12-28T22:47:13.568] steady: heartbeat age 23 s, state active
+[2026-12-28T22:47:13.696] run 1: NIC OFF
+[2026-12-28T22:48:16.466] run 1 probe at +60 s:
+LogonUI sessions: 
+Tray: 1
+Service: Running pid 6592
+Adapter DNS: 127.0.0.1
+example.org via agent: example.org : DNS name does not exist
+wikipedia.org via agent: wikipedia.org : DNS server failure
+2026-12-28 22:46:50,381 INFO Service started under LocalSystem.
+2026-12-28 22:46:53,170 INFO Website filtering active on Ethernet.
+2026-12-28 22:47:13,946 INFO Backend operation unavailable: OSError
+[2026-12-28T22:48:43.837] run 1: NIC ON after 90.3 s
+[2026-12-28T22:48:46.005] run 1 after reconnect: first heartbeat +1.2 s state active; first lease +1.2 s (server time, 1 s resolution)
+[2026-12-28T22:48:56.027] steady: heartbeat age 11 s, state active
+[2026-12-28T22:48:56.131] run 2: NIC OFF
+[2026-12-28T22:49:58.527] run 2 probe at +60 s:
+LogonUI sessions: 
+Tray: 1
+Service: Running pid 6592
+Adapter DNS: 127.0.0.1
+example.org via agent: example.org : DNS name does not exist
+wikipedia.org via agent: wikipedia.org : DNS server failure
+2026-12-28 22:46:53,170 INFO Website filtering active on Ethernet.
+2026-12-28 22:47:13,946 INFO Backend operation unavailable: OSError
+2026-12-28 22:48:56,759 INFO Backend operation unavailable: OSError
+[2026-12-28T22:50:26.235] run 2: NIC ON after 90.2 s
+[2026-12-28T22:50:29.024] run 2 after reconnect: first heartbeat +1.8 s state active; first lease +1.8 s (server time, 1 s resolution)
+[2026-12-28T22:50:39.049] steady: heartbeat age 11 s, state active
+[2026-12-28T22:50:39.189] run 3: NIC OFF
+[2026-12-28T22:51:41.477] run 3 probe at +60 s:
+LogonUI sessions: 
+Tray: 1
+Service: Running pid 6592
+Adapter DNS: 127.0.0.1
+example.org via agent: example.org : DNS name does not exist
+wikipedia.org via agent: wikipedia.org : DNS server failure
+2026-12-28 22:47:13,946 INFO Backend operation unavailable: OSError
+2026-12-28 22:48:56,759 INFO Backend operation unavailable: OSError
+2026-12-28 22:50:43,149 INFO Backend operation unavailable: TimeoutError
+[2026-12-28T22:52:09.312] run 3: NIC ON after 90.3 s
+[2026-12-28T22:52:15.184] run 3 after reconnect: first heartbeat +4.7 s state active; first lease +4.7 s (server time, 1 s resolution)
+[2026-12-28T22:52:25.184] done

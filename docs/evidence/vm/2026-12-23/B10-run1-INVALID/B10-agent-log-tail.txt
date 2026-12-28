@@ -1,0 +1,15 @@
+﻿2026-12-21 04:18:05,187 INFO Backend operation unavailable: TimeoutError
+2026-12-21 04:23:00,317 INFO Backend operation unavailable: ConnectionRefusedError
+2026-12-21 04:25:18,383 INFO Backend operation unavailable: RemoteDisconnected
+2026-12-21 04:27:38,130 INFO Backend operation unavailable: RemoteDisconnected
+2026-12-21 01:31:14,866 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-21 04:39:02,285 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-21 05:48:20,913 INFO Backend operation unavailable: ConnectionRefusedError
+2026-12-22 22:16:34,903 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-22 22:16:35,153 WARNING Stopping the service because the tray is unavailable.
+2026-12-23 23:08:39,925 INFO Website filtering active on Ethernet.
+2026-12-23 23:08:39,925 INFO Service started under LocalSystem.
+2026-12-23 23:09:25,759 INFO Backend operation unavailable: HTTPError
+2026-12-23 23:22:19,889 INFO Backend operation unavailable: ConnectionRefusedError
+2026-12-23 23:26:11,210 INFO Closing open connections to a newly blocked site.
+2026-12-23 23:26:11,210 INFO Closing open connections to a newly blocked site.

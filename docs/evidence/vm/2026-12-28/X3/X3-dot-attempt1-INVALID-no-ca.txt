@@ -1,0 +1,4 @@
+2026-12-28T20:40:37.785794 user=ogk.child mode=dot
+example.org via agent 127.0.0.1: NXDOMAIN []
+example.org DoT 1.1.1.1:853: SSLCertVerificationError [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1010)
+example.org DoT 8.8.8.8:853: SSLCertVerificationError [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: unable to get local issuer certificate (_ssl.c:1010)

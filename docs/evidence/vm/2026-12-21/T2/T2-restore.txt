@@ -1,0 +1,4 @@
+﻿guest time before: 2026-12-21T04:43:09.8191561+07:00
+w32time status: Local CMOS Clock
+action: restore -> Set-Date returned 2026-12-21T04:43:09.7680000+07:00
+guest time after: 2026-12-21T04:43:09.7725368+07:00

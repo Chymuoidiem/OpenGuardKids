@@ -1,0 +1,6 @@
+﻿run 1: kill at 2026-12-28T22:44:39.8365427+07:00; first DNS failure +0.12s; service running again +6.4s; new tray +8.35s; DNS resolves again +11.41s; manual Start-Service at +s
+run 2: kill at 2026-12-28T22:45:16.5714138+07:00; first DNS failure +0.12s; service running again +30.84s; new tray +32.37s; DNS resolves again +34.31s; manual Start-Service at +s
+run 3: kill at 2026-12-28T22:46:16.1910787+07:00; first DNS failure +0.11s; service running again +31.03s; new tray +32.57s; DNS resolves again +34.11s; manual Start-Service at +s
+run 1: kill at 2026-12-28T22:56:42.3376312+07:00; first DNS failure +0.11s; service running again +31.07s; new tray +32.6s; DNS resolves again +34.16s; manual Start-Service at +s
+run 2: kill at 2026-12-28T22:57:41.7810521+07:00; first DNS failure +0.12s; service running again +31.08s; new tray +32.21s; DNS resolves again +34.19s; manual Start-Service at +s
+run 3: kill at 2026-12-28T22:58:41.3008495+07:00; first DNS failure +0.12s; service running again +31.59s; new tray +33.13s; DNS resolves again +36.22s; manual Start-Service at +s

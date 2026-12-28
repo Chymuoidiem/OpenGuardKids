@@ -1,0 +1,123 @@
+﻿Collected: 2026-12-20T20:47:00.7215257+07:00 on OGK-CHILD-A by ogkadmin
+
+===== E3 guest Windows =====
+
+
+OsName                      : Microsoft Windows 11 Pro
+OsVersion                   : 10.0.26300
+OsBuildNumber               : 26300
+OSDisplayVersion            : 26H2
+CsNumberOfLogicalProcessors : 4
+CsTotalPhysicalMemory       : 6441291776
+
+
+
+
+===== Service OpenGuardKids =====
+
+
+Name      : OpenGuardKids
+State     : Running
+StartMode : Auto
+StartName : LocalSystem
+ProcessId : 11656
+
+
+
+Service command line: "C:\Program Files\Python312\python.exe" -I -S "C:\Program Files\OpenGuardKids\agent_bootstrap.py" service
+Service session id: 0
+Agent python: C:\Program Files\Python312\python.exe
+python.exe : Traceback (most recent call last):
+At C:\lab\E-guest-preflight.ps1:25 char:10
++         (& $exe -c "import sys, importlib.metadata as m; print(sys.ve ...
++          ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Traceback (most recent call last)::String) [], Remot 
+   eException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  File "C:\Program Files\Python312\Lib\importlib\metadata\__init__.py", line 397, in from_name
+    return next(cls.discover(name=name))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+StopIteration
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "<string>", line 1, in <module>
+  File "C:\Program Files\Python312\Lib\importlib\metadata\__init__.py", line 889, in version
+    return distribution(distribution_name).version
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\Python312\Lib\importlib\metadata\__init__.py", line 862, in distribution
+    return Distribution.from_name(distribution_name)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\Python312\Lib\importlib\metadata\__init__.py", line 399, in from_name
+    raise PackageNotFoundError(name)
+importlib.metadata.PackageNotFoundError: No package metadata was found for dnspython
+3.12.10 (tags/v3.12.10:0cc8128, Apr  8 2025, 12:21:36) [MSC v.1943 64 bit (AMD64)]
+[SC] QueryServiceConfig2 SUCCESS
+
+SERVICE_NAME: OpenGuardKids
+        RESET_PERIOD (in seconds)    : 86400
+        REBOOT_MESSAGE               : 
+        COMMAND_LINE                 : 
+        FAILURE_ACTIONS              : RESTART -- Delay = 5000 milliseconds.
+                                       RESTART -- Delay = 30000 milliseconds.
+
+
+===== Tray processes (any session) =====
+
+
+ProcessId   : 11780
+SessionId   : 2
+CommandLine : "C:\Program Files\Python312\python.exe"  install_child_agent.py
+
+ProcessId   : 11656
+SessionId   : 0
+CommandLine : "C:\Program Files\Python312\python.exe" -I -S "C:\Program 
+              Files\OpenGuardKids\agent_bootstrap.py" service
+
+ProcessId   : 14196
+SessionId   : 3
+CommandLine : "C:\Program Files\Python312\pythonw.exe" -I -S "C:\Program 
+              Files\OpenGuardKids\agent_bootstrap.py" tray 3 
+              8b41d81dda568e522218d51b7798f7d0532f7651edb8dffb085fb5f579a68484
+
+
+
+
+===== Adapter DNS (E6) =====
+
+InterfaceAlias ServerAddresses
+-------------- ---------------
+Ethernet       {127.0.0.1}    
+
+
+
+InterfaceAlias IPAddress    PrefixLength
+-------------- ---------    ------------
+Ethernet       192.168.2.45           24
+
+
+
+===== Agent config (origin, dns_auto, upstream) - secrets not printed =====
+config.json :: origin = "https://192.168.2.216:8443"
+config.json :: dns_auto = {"port":53,"manage_browser_dns":true,"upstream":"192.168.2.1","interface":"Ethernet","allow_additional_adapters":false}
+config.json :: keys = sid, origin, pins, dns_auto, dns
+f2-network-backup.json :: adapters = {"guid":"{8661812e-477a-48a9-bc18-335cf8a61f4a}","ipv4":[],"ipv6":[]}
+f2-network-backup.json :: keys = browsers, adapters, previous_dns
+
+===== Installed agent file hashes (to identify the git commit, E5) =====
+agent\runtime.py  sha256(LF)=c862348bb4bcbdf1ef7223d7948676a74daa359888a6031c23b7c300c20fb447  modified=2026-12-19T00:41:50.0000000+07:00
+agent\quota.py  sha256(LF)=7158da934fa463a9240b560c24cbaccc4ee59250b6dda2c765f8eaf5f142231d  modified=2026-12-19T00:38:20.0000000+07:00
+agent\tray.py  sha256(LF)=7a36d822eefd4e247adade31bfa95da846d7b99cd886029dbc5543d73ed2d487  modified=2026-12-19T00:41:32.0000000+07:00
+agent\child_board.py  sha256(LF)=c7567f837504e2158a8eaa5d1b1d883b879f0dc80aaf10013c58de042cf6aec1  modified=2026-12-19T00:41:38.0000000+07:00
+agent\filter_policy.py  sha256(LF)=b6761b62a8cc81081cd42642b80b7e1a6904115096a6f7611c7a8600697f7024  modified=2026-12-19T00:27:54.0000000+07:00
+agent\dns_proxy.py  sha256(LF)=1c3cb6882ec2854426ca5a9ad24f1d85adc2c155b5b43967a07b7a4612c56e52  modified=2026-12-18T06:53:02.0000000+07:00
+agent\protocol.py  sha256(LF)=b608b83e217a031f317888e5c40575f1a407d7b8e5c0f1f439df3dd03fc917b0  modified=2026-12-19T00:29:36.0000000+07:00
+install_child_agent.py  MISSING
+scripts\benchmark_m4.py  MISSING
+
+===== Test-WindowsAgentVm.ps1 -Stage CheckService =====
+PASS: SCM shows running service under LocalSystem
+PASS: Service is hosted in Session 0
+PASS: ProgramData ACL is restricted to SYSTEM and administrators

@@ -1,0 +1,7 @@
+﻿checkpoint pre-T2b-2026-12-23 at 2026-12-23T23:33:47.6892450+07:00
+time sync IC disabled at 2026-12-23T23:33:47.9304904+07:00
+queued T2b-prepare at 2026-12-23T23:33:47.9395096+07:00
+queued T2b-fwd1d at 2026-12-23T23:33:51.7654412+07:00
+queued T2b-check at 2026-12-23T23:38:54.5328578+07:00
+queued T2b-restore (target host ms 1798043950023) at 2026-12-23T23:39:08.6659555+07:00
+time sync IC enabled: True at 2026-12-23T23:39:11.5776667+07:00

@@ -1,0 +1,86 @@
+﻿[21:00:44.671] Adapter DNS: 127.0.0.1
+Filter added.
+[21:00:44.749] pktmon start
+
+Logger Parameters:
+    Logger name:        PktMon
+    Logging mode:       Circular
+    Log file:           C:\lab\out\M1-d-capture.etl
+    Max file size:      512 MB
+    Memory used:        128 MB
+
+Collected Data:
+    Packet counters, packet capture
+
+Capture Type:
+    All packets
+
+Monitored Components:
+    All
+
+Packet Filters:
+     # Name    Port 
+     - ----    ---- 
+     1 OGK-DNS   53 
+
+Windows IP Configuration
+
+Successfully flushed the DNS Resolver Cache.
+[21:00:46.830] Resolve-DnsName simulated-block-01.test -Server 127.0.0.1 -DnsOnly
+ERROR: simulated-block-01.test : DNS name does not exist
+[21:00:47.889] Resolve-DnsName wikipedia.org -Server 127.0.0.1 -DnsOnly
+
+Name          Type TTL Section IPAddress      
+----          ---- --- ------- ---------      
+wikipedia.org A    42  Answer  103.102.166.224
+
+
+
+[21:00:48.920] Resolve-DnsName www.google.com -Server 127.0.0.1 -DnsOnly
+
+Name           Type  TTL Section NameHost                  
+----           ----  --- ------- --------                  
+www.google.com CNAME 30  Answer  forcesafesearch.google.com
+
+Name       : forcesafesearch.google.com
+QueryType  : A
+TTL        : 60
+Section    : Answer
+IP4Address : 216.239.38.120
+
+
+
+
+[21:00:49.951] nslookup www.google.com 127.0.0.1 (M1-c)
+nslookup : Non-authoritative answer:
+At C:\lab\M1-capture.ps1:30 char:2
++ (nslookup www.google.com 127.0.0.1 2>&1) | Out-File $log -Append -Enc ...
++  ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Non-authoritative answer::String) [], RemoteExceptio 
+   n
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+Server:  localhost.localdomain
+Address:  127.0.0.1
+
+Name:    forcesafesearch.google.com
+Address:  216.239.38.120
+Aliases:  www.google.com
+
+[21:00:52.046] pktmon stop
+Flushing logs...
+Merging metadata...
+Log file: C:\lab\out\M1-d-capture.etl (No events lost)
+Processing...
+
+Packets total:       24
+Packet drop count:   0
+Packets formatted:   24
+Formatted file:      C:\lab\out\M1-d-capture.pcapng
+Processing...
+
+Events formatted:    163
+Formatted file:      C:\lab\out\M1-d-capture.txt
+[21:00:52.884] pktmon filter removed
+[21:00:52.896] Packets mentioning 127.0.0.1: 2; mentioning simulated-block-01: 0; mentioning wikipedia: 4

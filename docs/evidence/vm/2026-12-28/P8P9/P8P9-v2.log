@@ -1,0 +1,5 @@
+[2026-12-28T18:12:39.833] 30 policy saves start; locked=0
+[2026-12-28T18:13:49.582] policy: {'n': 30, 'p50': 653.0, 'p95': 2251.4, 'max': 4189.0, 'unit': 'ms', 'raw': 'C:\\Users\\Admin\\Documents\\Coding\\Project MMT\\OpenGuardKids-report\\docs\\evidence\\vm\\2026-12-28\\P8P9\\P8-policy-v2.csv'} in 70 s
+[2026-12-28T18:14:04.646] Windows lock events during the saves and 15 s after: []
+[2026-12-28T18:15:47.238] unlock: {'n': 30, 'p50': 651.0, 'p95': 4415.1, 'max': 13239.1, 'unit': 'ms', 'raw': 'C:\\Users\\Admin\\Documents\\Coding\\Project MMT\\OpenGuardKids-report\\docs\\evidence\\vm\\2026-12-28\\P8P9\\P9-unlock-v2.csv'}; statuses Counter({'applied': 30})
+[2026-12-28T18:17:09.207] add_15_minutes: {'n': 30, 'p50': 662.1, 'p95': 4411.1, 'max': 7723.6, 'unit': 'ms', 'raw': 'C:\\Users\\Admin\\Documents\\Coding\\Project MMT\\OpenGuardKids-report\\docs\\evidence\\vm\\2026-12-28\\P8P9\\P9-add_15_minutes-v2.csv'}; statuses Counter({'applied': 30})

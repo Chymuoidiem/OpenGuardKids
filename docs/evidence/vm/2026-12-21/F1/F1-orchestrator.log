@@ -1,0 +1,19 @@
+[2026-12-21T04:12:24.318] run 1: waiting for a fresh heartbeat before disconnecting
+[2026-12-21T04:12:24.322] run 1: last heartbeat 1797801101 state active
+[2026-12-21T04:12:24.964] run 1: DISCONNECT 
+[2026-12-21T04:13:34.965] run 1: queued guest probe F1-r1-probe
+[2026-12-21T04:13:55.083] run 1: RECONNECT OGK-LAN (offline 90.0 s)
+[2026-12-21T04:13:57.104] run 1: first heartbeat after reconnect at 1797801236 -> 1.7 s after reconnect (server time, 1 s resolution), state active
+[2026-12-21T04:15:12.105] run 2: waiting for a fresh heartbeat before disconnecting
+[2026-12-21T04:15:12.110] run 2: last heartbeat 1797801296 state active
+[2026-12-21T04:15:12.697] run 2: DISCONNECT 
+[2026-12-21T04:16:22.698] run 2: queued guest probe F1-r2-probe
+[2026-12-21T04:16:42.863] run 2: RECONNECT OGK-LAN (offline 90.0 s)
+[2026-12-21T04:16:48.420] run 2: first heartbeat after reconnect at 1797801408 -> 5.9 s after reconnect (server time, 1 s resolution), state active
+[2026-12-21T04:18:03.420] run 3: waiting for a fresh heartbeat before disconnecting
+[2026-12-21T04:18:03.425] run 3: last heartbeat 1797801468 state active
+[2026-12-21T04:18:03.985] run 3: DISCONNECT 
+[2026-12-21T04:19:13.986] run 3: queued guest probe F1-r3-probe
+[2026-12-21T04:19:34.140] run 3: RECONNECT OGK-LAN (offline 90.0 s)
+[2026-12-21T04:19:39.687] run 3: first heartbeat after reconnect at 1797801579 -> 5.6 s after reconnect (server time, 1 s resolution), state active
+[2026-12-21T04:20:54.688] F1 done

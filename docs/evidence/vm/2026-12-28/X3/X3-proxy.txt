@@ -1,0 +1,4 @@
+2026-12-28T20:47:29.016252 user=ogk.child mode=proxy
+example.org via agent 127.0.0.1: NXDOMAIN []
+curl https://example.org/ no proxy: exit 6 HTTP 000 bytes 0 curl: (6) Could not resolve host: example.org
+curl https://example.org/ lab proxy: exit 0 HTTP 200 bytes 577 

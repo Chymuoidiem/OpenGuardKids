@@ -1,0 +1,4 @@
+"TimeCreated","Id","Message"
+"12/21/2026 4:07:02 AM","7031","The OpenGuard Kids service terminated unexpectedly.  It has done this 3 time(s).  The following corrective action will be taken in 30000 milliseconds: Restart the service."
+"12/21/2026 4:06:03 AM","7031","The OpenGuard Kids service terminated unexpectedly.  It has done this 2 time(s).  The following corrective action will be taken in 30000 milliseconds: Restart the service."
+"12/21/2026 4:05:23 AM","7031","The OpenGuard Kids service terminated unexpectedly.  It has done this 1 time(s).  The following corrective action will be taken in 5000 milliseconds: Restart the service."

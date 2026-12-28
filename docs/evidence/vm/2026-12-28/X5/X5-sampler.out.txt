@@ -1,0 +1,2 @@
+{"n": 60, "p50": 92.3046875, "p95": 92.3671875, "max": 92.3671875, "unit": "MiB", "raw": "C:\\lab\\out\\X5-peak\\X5-process-peak.rss.csv"}
+{"n": 60, "p50": 3.1, "p95": 10.9, "max": 20.3, "unit": "cpu_percent", "raw": "C:\\lab\\out\\X5-peak\\X5-process-peak.csv"}

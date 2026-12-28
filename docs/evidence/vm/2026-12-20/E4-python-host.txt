@@ -1,0 +1,1 @@
+﻿Host .venv python (OpenGuardKids-main): Python 3.14.0 Host system python on PATH: Python 3.14.0 at c:\Users\Admin\Documents\Coding\Project MMT\OpenGuardKids-main\.venv\Scripts\python.exe

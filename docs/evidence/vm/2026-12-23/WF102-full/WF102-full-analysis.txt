@@ -1,0 +1,6 @@
+23/12 active phase, heartbeats 2026-12-23T23:47:05..2026-12-23T23:59:06: elapsed 721 s, agent +702 s, ledger +703 s
+23/12 ledger final consumed = 2320 s; ledger at 2026-12-23T23:47:05 = 1564 -> counted from that heartbeat to midnight = 756 s of 775 s
+24/12 until heartbeat 2026-12-24T00:49:10: agent 1995 s, ledger 1995 s; expected 2035 s = 00:00:00-00:06:16 (active, then 300 s idle grace after last input 00:01:16) + 00:21:31 (unlock) - 00:49:10
+24/12 error: agent -40 s (-1.97 %)
+whole run from 2026-12-23T23:47:05 (ledger): counted 2751 s, expected 2810 s, error -59 s (-2.10 %); expected excludes idle beyond 300 s (00:06:16-00:11:28) and the locked period (00:11:28-00:21:31)
+phase checks: idle cut-off at ~00:06:15 (360 s at 00:06:06, 369 s from 00:07:07); flat 369 s through 00:21:07 (idle beyond 300 s + locked, agent_state 'locked' from 00:12:07); +36 s between unlock 00:21:31 and heartbeat 00:22:08

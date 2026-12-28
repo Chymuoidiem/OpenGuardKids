@@ -1,0 +1,9 @@
+[2026-12-23T23:25:44.311] queued guest probe B10-probe (120 s)
+[2026-12-23T23:26:10.016] PUT wikipedia.org allow -> block: HTTP 200, version 34, at epoch 1798043169.989
+[2026-12-23T23:26:13.601] screenshot +3 s
+[2026-12-23T23:26:20.598] screenshot +10 s
+[2026-12-23T23:26:40.594] screenshot +30 s
+[2026-12-23T23:27:10.045] PUT wikipedia.org block -> allow: HTTP 200, version 35, at epoch 1798043230.012
+[2026-12-23T23:27:15.051] audit policy.applied v34 at server 1798043170 (+0.0 s after the block PUT)
+[2026-12-23T23:27:15.051] audit policy.applied v35 at server 1798043230 (+60.0 s after the block PUT)
+[2026-12-23T23:27:15.052] done

@@ -1,0 +1,66 @@
+﻿powershell : Copy-Item : Cannot find path 'C:\lab\out\M1a-capture\M1a-loopback.pcapng' because it does not 
+    + CategoryInfo          : NotSpecified: (Copy-Item : Can...se it does not :String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+exist.
+At C:\lab\jobs\M1a-capture.job.ps1:27 char:1
++ Copy-Item "$out\M1a-loopback.pcapng" 'C:\Users\Public\M1a-loopback.pc ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (C:\lab\out\M1a-...loopback.pcapng:String) [Copy-It 
+   em], ItemNotFoundException
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.CopyItemCommand
+ 
+Copy-Item : Cannot find path 'C:\lab\out\M1a-capture\M1a-ethernet.pcapng' because it does not 
+exist.
+At C:\lab\jobs\M1a-capture.job.ps1:28 char:1
++ Copy-Item "$out\M1a-ethernet.pcapng" 'C:\Users\Public\M1a-ethernet.pc ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : ObjectNotFound: (C:\lab\out\M1a-...ethernet.pcapng:String) [Copy-It 
+   em], ItemNotFoundException
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.CopyItemCommand
+ 
+1. \Device\NPF_{8661812E-477A-48A9-BC18-335CF8A61F4A} (Ethernet)
+2. \Device\NPF_Loopback (Adapter for loopback traffic capture)
+3. etwdump (Event Tracing for Windows (ETW) reader)
+loopback=\Device\NPF_Loopback ethernet=\Device\NPF_{8661812E-477A-48A9-BC18-335CF8A61F4A}
+[2026-12-23T23:16:16.0099579+07:00] queries start
+simulated-block-01.test : simulated-block-01.test : DNS name does not exist
+
+Name          Type TTL Section IPAddress      
+----          ---- --- ------- ---------      
+wikipedia.org A    60  Answer  103.102.166.224
+
+
+
+
+Name           Type  TTL Section NameHost                  
+----           ----  --- ------- --------                  
+www.google.com CNAME 30  Answer  forcesafesearch.google.com
+
+Name       : forcesafesearch.google.com
+QueryType  : A
+TTL        : 60
+Section    : Answer
+IP4Address : 216.239.38.120
+
+
+
+
+[2026-12-23T23:16:19.5467343+07:00] queries end
+tshark.exe : tshark: The file "C:\lab\out\M1a-capture\M1a-loopback.pcapng" doesn't exist.
+At C:\lab\jobs\M1a-capture.job.ps1:24 char:5
++     & $ts -r "$out\M1a-$f.pcapng" -Y dns -T fields -e frame.number -e ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (tshark: The fil... doesn't exist.:String) [], Remote 
+   Exception
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+tshark.exe : tshark: The file "C:\lab\out\M1a-capture\M1a-ethernet.pcapng" doesn't exist.
+At C:\lab\jobs\M1a-capture.job.ps1:24 char:5
++     & $ts -r "$out\M1a-$f.pcapng" -Y dns -T fields -e frame.number -e ...
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (tshark: The fil... doesn't exist.:String) [], Remote 
+   Exception
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+

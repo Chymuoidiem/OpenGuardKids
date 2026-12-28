@@ -1,0 +1,1 @@
+﻿Report worktree (claude/latex-report-1797599881): 6b08fa88bc0e163aa15c70bff00428deaf2a81e7 Main working tree branch: fix/ghi-chu-kiem-thu-18-12 @ 9ae8642d4cf9a3c802b4fd8c81349ab05c60bce8 origin/main: e31709237e1e6759af5a5776889027382cb25a50 NOTE: the commit of the agent INSTALLED on the VM is not known yet; to be confirmed in the guest (Phase 1 guest step).

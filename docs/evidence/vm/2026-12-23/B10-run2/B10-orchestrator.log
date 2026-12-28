@@ -1,0 +1,9 @@
+[2026-12-23T23:28:48.414] child-session probe already started by C:\Users\Public\b10-start.cmd (150 s)
+[2026-12-23T23:29:09.036] PUT wikipedia.org allow -> block: HTTP 200, version 36, at epoch 1798043349.007
+[2026-12-23T23:29:12.612] screenshot +3 s
+[2026-12-23T23:29:19.619] screenshot +10 s
+[2026-12-23T23:29:39.596] screenshot +30 s
+[2026-12-23T23:30:09.047] PUT wikipedia.org block -> allow: HTTP 200, version 37, at epoch 1798043409.040
+[2026-12-23T23:30:14.054] audit policy.applied v36 at server 1798043349 (-0.0 s after the block PUT)
+[2026-12-23T23:30:14.054] audit policy.applied v37 at server 1798043409 (+60.0 s after the block PUT)
+[2026-12-23T23:30:14.054] done

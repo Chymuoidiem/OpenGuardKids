@@ -1,0 +1,23 @@
+﻿[2026-12-21T03:34:58.4668386+07:00] nslookup dns.google 127.0.0.1
+*** localhost.localdomain can't find dns.google: Non-existent domain
+
+Server:  localhost.localdomain
+Address:  127.0.0.1
+
+[2026-12-21T03:34:58.5538910+07:00] nslookup dns.google 8.8.8.8
+Non-authoritative answer:
+
+Server:  dns.google
+Address:  8.8.8.8
+
+Name:    dns.google
+Addresses:  2001:4860:4860::8888
+	  2001:4860:4860::8844
+	  8.8.8.8
+	  8.8.4.4
+
+[2026-12-21T03:34:58.6734858+07:00] Outbound firewall rules with remote port 53 or 853, or the agent QUIC rule
+Core Networking - DNS (UDP-Out) | enabled=True | action=Allow | UDP remote 53
+Connected User Experiences and Telemetry | enabled=True | action=Allow | TCP remote 443
+Cloud Identity (TCP-Out) | enabled=True | action=Allow | TCP remote 443
+OpenGuard Kids - QUIC (UDP 443) | enabled=True | action=Block | UDP remote 443

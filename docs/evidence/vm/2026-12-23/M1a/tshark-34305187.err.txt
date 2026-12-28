@@ -1,0 +1,2 @@
+Capturing on 'Ethernet'
+2 packets captured

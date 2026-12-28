@@ -1,0 +1,15 @@
+W-F1-02 re-measure, 28/12/2026, agent commit 97d8878 (counter fix D105), Python 3.12.10, device 2b945025 (profile "Mây").
+Window: first recorded heartbeat 16:50:27 (agent 78 s) to last heartbeat 17:53:51 (agent 2965 s).
+Expected (host clock):
+  active + idle grace: 16:50:27 -> last synthetic input 17:05:54 + 300 s = 17:10:54   = 1227 s
+  locked 17:15:59 -> 17:26:01.5 (password typed)                                    =    0 s
+  active again: 17:26:01.5 -> 17:53:51                                              = 1669.5 s
+  total expected 2896.5 s
+Counted: agent 2965 - 78 = 2887 s -> error -9.5 s (-0.33 %) -> within +-30 s/hour: PASS.
+Ledger vs agent from 16:51:27 (ledger and agent in step after the agent restart at 16:49): ledger 2964 - 137 = 2827 s, agent 2965 - 138 = 2827 s.
+Where the error comes from: one interval, 16:53:27 -> 16:54:02 (35 s, counted 25 s). The agent reported "fail_open" at 16:53:55:
+  its 10 Hz loop had a gap of more than 2 s, and by design an unexplained gap is not charged to the child. Cause of the stall not
+  determined (no agent.log line, no host or guest event). Every other full active minute was counted as 60 s (+-1 s rounding).
+  More such "fail_open" heartbeats during idle/locked phases (17:11:27, 17:13:52, 17:20:52, 17:21:42, 17:23:26), without effect on the count.
+Previous result (23-24/12, agent 9ae8642): -59 s of 2810 s (-2.10 %), FAIL.
+Resolution: heartbeat times are whole seconds, sign-in instant known to about 1-2 s.

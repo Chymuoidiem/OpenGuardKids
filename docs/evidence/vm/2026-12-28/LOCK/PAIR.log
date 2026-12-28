@@ -1,0 +1,15 @@
+[2026-12-28T17:54:20.442] Cannot find path 'C:\lab\out\pair.txt' because it does not exist.
+    + CategoryInfo          : ObjectNotFound: (C:\lab\out\pair.txt:String) [Get-Content], ItemNotFoundException
+    + FullyQualifiedErrorId : PathNotFound,Microsoft.PowerShell.Commands.GetContentCommand
+    + PSComputerName        : OGK-Child-A
+ 
+
+PSComputerName RunspaceId                           Value  
+-------------- ----------                           -----  
+OGK-Child-A    1ad1cb06-625a-4179-aa87-f5a0d96b2b6d Running
+[2026-12-28T17:54:41.221] old device: 2b945025-2542-433e-b026-cc4d355cb642
+new device: 55beda71-08b0-43b3-8f4a-0c13c06d40d6
+
+PSComputerName RunspaceId                           Value  
+-------------- ----------                           -----  
+OGK-Child-A    18291100-ac62-4993-ae0f-2b45909da384 Running

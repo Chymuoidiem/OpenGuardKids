@@ -1,0 +1,17 @@
+﻿2026-12-28T20:40:28.4801171+07:00 X1b-1-warm
+{"n": 45, "p50": 16.905, "p95": 801.815, "max": 1010.25, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1b-1-warm.csv"}
+2026-12-28T20:40:33.3612803+07:00 X1b-1-direct
+{"n": 45, "p50": 1.429, "p95": 3.939, "max": 5.831, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1b-1-direct.csv"}
+2026-12-28T20:40:33.5829461+07:00 X1b-2-warm
+{"n": 45, "p50": 15.81, "p95": 21.903, "max": 37.127, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1b-2-warm.csv"}
+2026-12-28T20:40:34.4867026+07:00 X1b-2-direct
+{"n": 45, "p50": 1.363, "p95": 3.797, "max": 4.888, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1b-2-direct.csv"}
+2026-12-28T20:40:34.7091789+07:00 X1b-3-warm
+{"n": 45, "p50": 15.795, "p95": 23.504, "max": 51.831, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1b-3-warm.csv"}
+2026-12-28T20:40:35.6443597+07:00 X1b-3-direct
+{"n": 45, "p50": 1.36, "p95": 4.261, "max": 5.655, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1b-3-direct.csv"}
+2026-12-28T20:40:35.8511375+07:00 X1b-4-warm
+{"n": 45, "p50": 15.906, "p95": 30.142, "max": 48.935, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1b-4-warm.csv"}
+2026-12-28T20:40:36.7719310+07:00 X1b-4-direct
+{"n": 45, "p50": 1.386, "p95": 3.845, "max": 5.501, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1b-4-direct.csv"}
+timer: namespace(implementation='QueryPerformanceCounter()', monotonic=True, adjustable=False, resolution=1e-07)

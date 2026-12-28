@@ -1,0 +1,11 @@
+﻿powershell : At C:\lab\jobs\F1-r2-probe.job.ps1:9 char:181
+    + CategoryInfo          : NotSpecified: (At C:\lab\jobs\....ps1:9 char:181:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
++ ... t: OK" } catch { "DNS via agent: " + $_.Exception.Message } | Out-Fil ...
++                                                                 ~
+An empty pipe element is not allowed.
+    + CategoryInfo          : ParserError: (:) [], ParentContainsErrorRecordException
+    + FullyQualifiedErrorId : EmptyPipeElement
+ 
+

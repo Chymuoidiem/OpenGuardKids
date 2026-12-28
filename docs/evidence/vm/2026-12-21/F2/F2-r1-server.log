@@ -1,0 +1,40 @@
+====================================================
+       KHỞI CHẠY HỆ THỐNG OPENGUARD KIDS            
+====================================================
+[1/6] Kiểm tra môi trường & đồng bộ thư viện...
+ -> Dùng uv tại C:\Users\Admin\AppData\Roaming\Python\Python314\Scripts\uv.exe (chưa có trong PATH).
+Resolved 50 packages in 0.89ms
+Checked 48 packages in 3ms
+[2/6] Thiết lập khóa mã hóa (Master Key)...
+[3/6] Kiểm tra chứng chỉ HTTPS (TLS)...
+[4/6] Cập nhật Database & Tài khoản Demo...
+Already exists: demo.parent
+[5/6] Lên lịch tự động mở Web Dashboard...
+[6/6] Khởi động OpenGuard Kids Server tại https://192.168.2.216:8443 (listen 0.0.0.0:8443)...
+----------------------------------------------------
+Dashboard URL  : https://192.168.2.216:8443
+Tài khoản demo : demo.parent
+(Nhấn Ctrl+C để dừng server)
+----------------------------------------------------
+INFO:     Started server process [31324]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on https://0.0.0.0:8443 (Press CTRL+C to quit)
+INFO:     192.168.2.45:55051 - "WebSocket /api/v1/ws/device/5551861f-89df-416c-b040-1868e8d546e2" [accepted]
+INFO:     connection open
+
+----------------------------------------------------
+Dashboard URL : https://192.168.2.216:8443
+SPKI Pin      : S3mMmrFNqKiNKEX8+5bsV5F3+WxxPEuxIKhVJeqxAmg=
+Chứng chỉ CA  : C:\Users\Admin\Documents\Coding\Project MMT\OpenGuardKids-main\data\lan-ca.pem
+CA cho điện thoại: C:\Users\Admin\Documents\Coding\Project MMT\OpenGuardKids-main\data\OpenGuardKids-CA.cer
+  SHA-256   : 8A800F9C9F428961C56473956E87CECAC84B8EA6C603E9781BDA22D49F47AB53
+  Thumbprint: A0E7F56D3C3B656F491F6BA6A2D59DA8A107786E
+ -> Chỉ cài tệp này (không phải lan-cert.pem hay tệp .key) trên điện thoại/trình duyệt mở dashboard, và đối chiếu SHA-256 trước khi cài. Xem docs/TAILSCALE.md.
+
+[Lưu ý Firewall]
+Chương trình KHÔNG tự thay đổi Windows Firewall của bạn.
+Nếu máy trẻ không kết nối được tới cổng 8443, mở PowerShell (Admin) trên máy chủ và chạy:
+  New-NetFirewallRule -DisplayName 'OpenGuard Kids Lab HTTPS (8443)' -Direction Inbound -Protocol TCP -LocalPort 8443 -Profile Domain,Private -RemoteAddress LocalSubnet -Action Allow
+----------------------------------------------------
+

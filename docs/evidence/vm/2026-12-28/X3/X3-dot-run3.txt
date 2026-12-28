@@ -1,0 +1,4 @@
+2026-12-28T20:44:33.701337 user=ogk.child mode=dot
+example.org via agent 127.0.0.1: NXDOMAIN []
+example.org DoT 1.1.1.1:853: NOERROR ['172.66.157.237', '104.20.26.136']
+example.org DoT 8.8.8.8:853: NOERROR ['104.20.26.136', '172.66.157.237']

@@ -1,0 +1,42 @@
+[2026-12-28T22:37:06.809] run 1: NIC OFF, reboot
+[2026-12-28T22:37:45.509] run 1: signed in, DNS ['192.168.2.1']
+2026-12-28 22:37:42,374 INFO Service started under LocalSystem.
+2026-12-28 22:37:42,393 INFO Backend operation unavailable: OSError
+2026-12-28 22:37:45,157 INFO Ethernet has no network; website filtering starts when it returns.
+[2026-12-28T22:37:50.774] run 1: NIC ON
+[2026-12-28T22:37:52.734] run 1: adapter DNS ['127.0.0.1'] after 2.0 s
+[2026-12-28T22:37:55.843] example.org -> 172.66.157.237,104.20.26.136
+wikipedia.org -> 103.102.166.224
+2026-12-28 22:37:42,374 INFO Service started under LocalSystem.
+2026-12-28 22:37:42,393 INFO Backend operation unavailable: OSError
+2026-12-28 22:37:45,157 INFO Ethernet has no network; website filtering starts when it returns.
+2026-12-28 22:37:52,914 INFO Website filtering active on Ethernet.
+[2026-12-28T22:37:55.947] run 2: NIC OFF, reboot
+[2026-12-28T22:38:32.186] run 2: signed in, DNS ['192.168.2.1']
+2026-12-28 22:38:28,121 INFO Service started under LocalSystem.
+2026-12-28 22:38:28,143 INFO Backend operation unavailable: OSError
+2026-12-28 22:38:30,879 INFO Ethernet has no network; website filtering starts when it returns.
+[2026-12-28T22:38:37.331] run 2: NIC ON
+[2026-12-28T22:38:39.430] run 2: adapter DNS ['127.0.0.1'] after 2.1 s
+[2026-12-28T22:38:42.536] example.org -> 104.20.26.136,172.66.157.237
+wikipedia.org -> 103.102.166.224
+2026-12-28 22:38:28,121 INFO Service started under LocalSystem.
+2026-12-28 22:38:28,143 INFO Backend operation unavailable: OSError
+2026-12-28 22:38:30,879 INFO Ethernet has no network; website filtering starts when it returns.
+2026-12-28 22:38:39,692 INFO Website filtering active on Ethernet.
+[2026-12-28T22:38:42.645] run 3: NIC OFF, reboot
+[2026-12-28T22:39:18.857] run 3: signed in, DNS ['192.168.2.1']
+2026-12-28 22:39:14,911 INFO Service started under LocalSystem.
+2026-12-28 22:39:14,927 INFO Backend operation unavailable: OSError
+2026-12-28 22:39:18,383 INFO Ethernet has no network; website filtering starts when it returns.
+[2026-12-28T22:39:24.013] run 3: NIC ON
+[2026-12-28T22:39:25.963] run 3: adapter DNS ['127.0.0.1'] after 1.9 s
+[2026-12-28T22:39:29.071] example.org -> 104.20.26.136,172.66.157.237
+wikipedia.org -> 103.102.166.224
+2026-12-28 22:39:14,911 INFO Service started under LocalSystem.
+2026-12-28 22:39:14,927 INFO Backend operation unavailable: OSError
+2026-12-28 22:39:18,383 INFO Ethernet has no network; website filtering starts when it returns.
+2026-12-28 22:39:26,141 INFO Website filtering active on Ethernet.
+[2026-12-28T22:39:29.671] firewall rules: OpenGuard Kids - QUIC (UDP 443)
+OpenGuard Kids - direct DNS (53, 853)
+OpenGuard Kids - direct DNS (53, 853)

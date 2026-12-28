@@ -1,0 +1,25 @@
+[2026-12-28T22:35:40.294] DNS ['127.0.0.1']
+[2026-12-28T22:36:42.092] run 1 2026-12-28T22:35:40.470665 locked; service pid 2588
+  +0.0 s example.org NXDOMAIN 6750 ms | wikipedia.org NOERROR 3412 ms
+run 1 held 10.7 s; +5 s after release: running pid 2588 SAME; example.org NXDOMAIN 12 ms | wikipedia.org NOERROR 6 ms
+run 2 2026-12-28T22:35:56.146577 locked; service pid 2588
+  +0.0 s example.org NXDOMAIN 3403 ms | wikipedia.org NOERROR 3363 ms
+  +7.3 s example.org NXDOMAIN 6778 ms | wikipedia.org NOERROR 3396 ms
+run 2 held 17.9 s; +5 s after release: running pid 2588 SAME; example.org NXDOMAIN 13 ms | wikipedia.org NOERROR 7 ms
+run 3 2026-12-28T22:36:19.121185 locked; service pid 2588
+  +0.0 s example.org NXDOMAIN 3397 ms | wikipedia.org NOERROR 3361 ms
+  +7.3 s example.org NXDOMAIN 6779 ms | wikipedia.org NOERROR 3396 ms
+run 3 held 17.9 s; +5 s after release: running pid 2588 SAME; example.org NXDOMAIN 13 ms | wikipedia.org NOERROR 7 ms
+[2026-12-28T22:36:42.292] 2026-12-28 22:36:15,301 INFO Backend operation unavailable: HTTPError
+2026-12-28 22:36:22,517 WARNING DNS query event could not be queued
+2026-12-28 22:36:23,191 ERROR F1 counter safely stopped: StoreBusy
+2026-12-28 22:36:25,878 WARNING DNS query event could not be queued
+2026-12-28 22:36:26,607 ERROR F1 counter safely stopped: StoreBusy
+2026-12-28 22:36:29,780 WARNING DNS query event could not be queued
+2026-12-28 22:36:29,987 WARNING Local database is locked; retrying.
+2026-12-28 22:36:30,003 ERROR F1 counter safely stopped: StoreBusy
+2026-12-28 22:36:33,158 WARNING F2 block event could not be queued
+2026-12-28 22:36:33,379 ERROR F1 counter safely stopped: StoreBusy
+2026-12-28 22:36:36,552 WARNING DNS query event could not be queued
+2026-12-28 22:36:36,782 ERROR F1 counter safely stopped: StoreBusy
+[2026-12-28T22:36:42.410] no service crash event in the last 3 minutes

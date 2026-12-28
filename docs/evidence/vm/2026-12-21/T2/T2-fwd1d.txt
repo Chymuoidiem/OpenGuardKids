@@ -1,0 +1,4 @@
+﻿guest time before: 2026-12-21T04:37:54.5237551+07:00
+w32time status: The following error occurred: The service has not been started. (0x80070426)
+action: fwd1d -> Set-Date returned 2026-12-22T04:37:54.5237551+07:00
+guest time after: 2026-12-22T04:37:54.5286897+07:00
