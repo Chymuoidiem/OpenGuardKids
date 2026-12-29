@@ -882,3 +882,33 @@ def test_demo_runner_never_confirms_windows_lock(tmp_path):
         assert runner.bridge.presence() == (True, False, 7)
     finally:
         runner.stop()
+
+
+def test_quota_sync_that_reconnects_first_restarts_the_funding_wait(tmp_path: Path):
+    # After a network error the retry (or the tray's "refresh") can reach sync_quota before any
+    # heartbeat. It must give the counter a fresh 12 s grant wait, as a reconnecting heartbeat
+    # does; otherwise a context that timed out offline stays locked as "out of time".
+    from tests.test_f2 import STAMP, PlainProtector, policy
+
+    agent = Agent(Store(tmp_path, PlainProtector()), None, TrayBridge(clock=lambda: 5), Event(), clock=lambda: 5)
+    agent.anchor = (STAMP, 0)
+    agent.policy = policy()
+    agent.state["keys"] = {}
+    agent.counter.reconcile = agent.counter.renew = lambda *args: None
+    context = ("2027-01-15", None, agent.policy["version"])
+    exhausted = ("2027-01-15", "games", agent.policy["version"])
+    agent.counter.funding_checked = {context, exhausted}
+    agent.counter.server_exhausted = {exhausted: frozenset({"group:games"})}
+    agent.counter.study_wait = (context, 99)
+    agent.offline_since = 1.0
+
+    agent.sync_quota()
+
+    assert agent.offline_since is None and agent.quota_needed.is_set()
+    assert agent.counter.funding_checked == {exhausted}  # server-reported exhaustion still holds
+    assert agent.counter.study_wait == (None, 0)
+    # Already online: nothing is restarted.
+    agent.quota_needed.clear()
+    agent.counter.funding_checked = {context}
+    agent.sync_quota()
+    assert agent.counter.funding_checked == {context} and not agent.quota_needed.is_set()

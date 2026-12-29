@@ -78,6 +78,21 @@ def test_named_pipe_round_trip_and_bad_challenge():
                 ipc.write(handle, {"received": True})
             assert seen.get(timeout=1) == (session, {"op": "pulse"})
 
+            # A correctly signed but malformed request gets an error reply; the serving loop
+            # (and with it the service) keeps running.
+            for broken in ({"id": str(uuid4()), "op": "task_submit"},
+                           {"id": str(uuid4()), "op": "submit", "kind": "more_time", "domain": 5}):
+                with ipc.managed_handle(open_pipe()) as handle:
+                    win32pipe.SetNamedPipeHandleState(handle, win32pipe.PIPE_READMODE_MESSAGE | win32pipe.PIPE_NOWAIT,
+                                                      None, None)
+                    end = time.monotonic() + 1
+                    challenge = ipc.read(handle, end)["challenge"]
+                    signed = hmac.digest(capability, challenge.encode() + b"\0" + ipc.pack(broken), "sha256").hex()
+                    ipc.write(handle, {"proof": signed, "body": broken})
+                    assert "error" in ipc.read(handle, end)
+                    ipc.write(handle, {"received": True})
+                assert worker.is_alive() and seen.empty()
+
             with ipc.managed_handle(open_pipe()) as handle:
                 win32pipe.SetNamedPipeHandleState(handle, win32pipe.PIPE_READMODE_MESSAGE | win32pipe.PIPE_NOWAIT,
                                                   None, None)

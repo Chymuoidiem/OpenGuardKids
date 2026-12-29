@@ -180,6 +180,25 @@ def test_proxy_reports_ipv4_answers_and_withholds_ipv6_while_filtering():
     assert ask(plain, "wikipedia.org.", "AAAA").answer
 
 
+def test_safesearch_rewrite_is_reported_and_ipv4_only_while_filtering():
+    # YouTube is answered through the SafeSearch rewrite and is usually timed: when its time runs
+    # out, open YouTube tabs must be cut like any other filtered site.
+    upstream, seen = Upstream(), []
+    youtube = Decision("rewrite", "test", "SafeSearch youtube", target="restrict.youtube.com", timed=True)
+    proxy = DNSProxy(upstream, {"www.youtube.com": youtube}.get, lambda *_: None,
+                     resolved=lambda d, a: seen.append((d, a)))
+    answer = ask(proxy, "www.youtube.com.", "A")
+    assert answer.rcode() == dns.rcode.NOERROR
+    assert answer.answer[0].rdtype == dns.rdatatype.CNAME
+    assert seen == [("www.youtube.com", ["185.15.59.224"])]
+    empty = ask(proxy, "www.youtube.com.", "AAAA")
+    assert empty.rcode() == dns.rcode.NOERROR and not empty.answer
+    assert upstream.queries == [dns.rdatatype.A]
+    # Without a cutter the rewrite still answers IPv6 as before.
+    plain = DNSProxy(Upstream(), {"www.youtube.com": youtube}.get, lambda *_: None)
+    assert any(rrset.rdtype == dns.rdatatype.AAAA for rrset in ask(plain, "www.youtube.com.", "AAAA").answer)
+
+
 def test_agent_cuts_wikipedia_when_parent_blocks_it(tmp_path):
     bridge = TrayBridge(clock=lambda: 5)
     bridge.attach(2)

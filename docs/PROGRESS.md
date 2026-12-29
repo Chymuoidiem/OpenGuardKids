@@ -537,3 +537,23 @@ Hồi quy toàn bộ trên bản sao Windows x64 đã đối chiếu hash với 
 Ô Tổng quan dùng tông xanh ngọc theo nhận diện phụ huynh. Nhãn chưa có thiết bị dùng màu trung tính và nhãn phiên bản có viền nhẹ. Kiểm tra với Chrome và dữ liệu giả ở giao diện sáng/tối, rộng 1240 và 390 px. Độ tương phản nhỏ nhất của phần chữ được đo là 5,78:1 và 6,82:1 tương ứng.
 
 Tinh chỉnh ô Tổng quan sang nền trắng xám ở chế độ sáng và xám than ở chế độ tối. Kiểm tra Chrome với ba thẻ số liệu bên dưới và khung nhìn 390 px. Độ tương phản chữ tối thiểu là 5,98:1 ở chế độ sáng và 6,33:1 ở chế độ tối.
+
+## Sửa lỗi rà soát PR #12, #13 và bộ lọc YouTube (2026-12-15)
+
+- Bộ lọc web — Câu trả lời SafeSearch (YouTube → restrict.youtube.com) nay báo địa chỉ IPv4 cho bộ cắt kết nối và không trả IPv6 khi bộ lọc chạy. Khi giờ giải trí hết, tab YouTube đang mở bị ngắt như các trang có giờ khác. `agent/dns_proxy.py`.
+- Server — Vòng dọn dữ liệu 90 ngày ghi log mọi lỗi và tiếp tục chạy; trước đây lỗi khác `OperationalError` làm dừng vòng dọn tới khi khởi động lại. `server/app/main.py`.
+- Trung tâm điều khiển (PR #12) — Nhật ký không còn in mật khẩu LAN. Dòng mật khẩu che mặc định và chỉ hiện mật khẩu của đúng server (LAN/VM hoặc localhost). Đặt lại mật khẩu từ chối khi dữ liệu nằm ở cả thư mục gốc và `data/`, giống `run_app.ps1`. `start_openguardkids.py`.
+- Khay hệ thống (PR #12) — Trạng thái "đã kết nối" của tiện ích trình duyệt hết hạn sau 60 giây không có tín hiệu. `agent/runtime.py`.
+- Bộ đếm (PR #13) — `sync_quota()` kết nối lại trước heartbeat cũng khởi động lại thời gian chờ cấp quota 12 giây. `agent/runtime.py`.
+- Service (PR #13) — Khi Tray gắn vào phiên, service đọc trạng thái khóa thật qua `WTSQuerySessionInformationW(WTSSessionInfoEx)`. Sự kiện khóa/mở khóa đến trước vẫn được ưu tiên. `agent/windows_service.py`, `agent/runtime.py`.
+- Không sửa: PR #13 "DNS/QUIC giữ lại khi đổi sang tài khoản phụ huynh". Trong phiên khác tài khoản trẻ, agent không có Tray nên DNS chỉ chuyển tiếp, không lọc. Chỉ quy tắc tường lửa chặn QUIC còn lại, trình duyệt dùng TCP.
+
+Kiểm thử: 8 ca mới, mỗi ca đều lỗi trên mã cũ và đạt sau khi sửa. Ca `test_session_lock_state_from_windows` gọi API Windows thật trong phiên đang mở khóa. Hồi quy toàn bộ trên Windows 11 x64: 295 ca đạt sau 322,79 giây. Còn cần thử trên VM: khởi động lại service khi màn hình máy trẻ đang khóa, và tab YouTube đang mở khi hết giờ giải trí.
+
+### Rà soát bổ sung (2026-12-15)
+
+- Chứng chỉ LAN — Đổi địa chỉ Máy Mẹ (Tailscale, DHCP mới) chỉ thêm SAN vào chứng chỉ, giữ khóa máy chủ và CA nên SPKI pin của Máy Con đã ghép đôi không đổi. Khóa CA được lưu cạnh CA (`lan-ca.key`, bị `.gitignore` loại và không bao giờ vào gói Máy Con). Bộ chứng chỉ cũ chưa có khóa CA sẽ được tạo lại một lần khi đổi địa chỉ. Khi đó Trung tâm điều khiển và `run_lan_server.py` báo cần cài lại Máy Con. `run_lan_server.py`, `start_openguardkids.py`.
+- IPC — Yêu cầu từ Tray đúng chữ ký nhưng thiếu trường được trả lỗi, không còn làm dừng service. `agent/ipc.py`.
+- Tiện ích trình duyệt 1.1.1 — Tab `http://` của trang vừa bị chặn cũng được đóng. Địa chỉ IP và tên một nhãn (router, localhost) không được gửi cho agent nữa, tránh trạng thái bật/tắt liên tục. `agent/study_extension/`.
+
+Kiểm thử: 3 ca mới và 2 ca mở rộng, đều lỗi trên mã cũ. Ca chứng chỉ bắt tay TLS thật với chứng chỉ cấp lại, gồm cả kiểm tra mặc định (strict) của Python. Ca IPC dùng named pipe thật. Ca tiện ích chạy `study.js` thật bằng Node.js. Hồi quy toàn bộ: 298 ca đạt sau 280,33 giây. Cần cài lại tiện ích 1.1.1 trên máy trẻ.

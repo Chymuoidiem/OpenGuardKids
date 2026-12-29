@@ -1,5 +1,7 @@
 """SCM entry point. A standard user's tray is launched only in the bound console session."""
 from collections import deque
+import ctypes
+from ctypes import wintypes
 from logging.handlers import RotatingFileHandler
 import ipaddress
 import logging
@@ -43,6 +45,48 @@ WTS_LOCK, WTS_UNLOCK = 7, 8
 # this many times per window; after that the service stops as NT1 requires (D75).
 TRAY_RESTART_LIMIT = 5
 TRAY_RESTART_WINDOW = 600
+WTS_SESSION_INFO_EX = 25
+WTS_SESSIONSTATE_LOCK, WTS_SESSIONSTATE_UNLOCK = 0, 1
+
+
+class _WTSInfoExLevel1(ctypes.Structure):
+    _fields_ = [("SessionId", wintypes.ULONG), ("SessionState", ctypes.c_int), ("SessionFlags", wintypes.LONG),
+                ("WinStationName", wintypes.WCHAR * 33), ("UserName", wintypes.WCHAR * 21),
+                ("DomainName", wintypes.WCHAR * 18), ("LogonTime", wintypes.LARGE_INTEGER),
+                ("ConnectTime", wintypes.LARGE_INTEGER), ("DisconnectTime", wintypes.LARGE_INTEGER),
+                ("LastInputTime", wintypes.LARGE_INTEGER), ("CurrentTime", wintypes.LARGE_INTEGER),
+                ("IncomingBytes", wintypes.DWORD), ("OutgoingBytes", wintypes.DWORD),
+                ("IncomingFrames", wintypes.DWORD), ("OutgoingFrames", wintypes.DWORD),
+                ("IncomingCompressedBytes", wintypes.DWORD), ("OutgoingCompressedBytes", wintypes.DWORD)]
+
+
+class _WTSInfoEx(ctypes.Structure):
+    _fields_ = [("Level", wintypes.DWORD), ("Data", _WTSInfoExLevel1)]  # WTSINFOEXW, level 1
+
+
+def session_locked(session):
+    """Whether Windows reports the session's desktop as locked: True/False, or None if unknown.
+
+    Lock/unlock notifications only report changes, so this is read once when the Tray attaches
+    (for example after the service restarted while the child's screen was locked)."""
+    wtsapi = ctypes.WinDLL("wtsapi32")
+    query = wtsapi.WTSQuerySessionInformationW
+    query.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.c_int,
+                      ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.DWORD)]
+    query.restype = wintypes.BOOL
+    wtsapi.WTSFreeMemory.argtypes = [ctypes.c_void_p]
+    buffer, size = ctypes.c_void_p(), wintypes.DWORD()
+    if not query(None, session, WTS_SESSION_INFO_EX, ctypes.byref(buffer), ctypes.byref(size)):
+        return None
+    try:
+        if not buffer.value or size.value < ctypes.sizeof(_WTSInfoEx):
+            return None
+        info = ctypes.cast(buffer, ctypes.POINTER(_WTSInfoEx)).contents
+        if info.Level != 1 or info.Data.SessionId != session:
+            return None
+        return {WTS_SESSIONSTATE_LOCK: True, WTS_SESSIONSTATE_UNLOCK: False}.get(info.Data.SessionFlags)
+    finally:
+        wtsapi.WTSFreeMemory(buffer)
 
 
 class Console:
@@ -123,6 +167,10 @@ class Console:
                 with ipc.managed_handle(token), ipc.managed_handle(ipc.open_listener(session, self.sid)) as listener:
                     capability = secrets.token_bytes(32)
                     self.bridge.attach(session)
+                    try:
+                        self.bridge.initial_lock(session, session_locked(session))
+                    except OSError:
+                        LOG.warning("Windows lock state unavailable; assuming the session is unlocked.")
                     process, pid = self.launch(token, session, capability)
                     try:
                         outcome = self.watch(listener, process, pid, session, capability)

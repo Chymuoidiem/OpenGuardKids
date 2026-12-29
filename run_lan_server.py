@@ -29,6 +29,9 @@ DEFAULT_EXPORT_DIR = ROOT / "OpenGuardKids-ChildInstaller"
 DEFAULT_CA_NAME = "lan-ca.pem"
 DEFAULT_CERT_NAME = "lan-cert.pem"
 DEFAULT_KEY_NAME = "lan.key"
+PIN_CHANGED_WARNING = ("[CẢNH BÁO] Bộ chứng chỉ cũ không có khóa CA nên đã được tạo lại. Máy Con đã ghép đôi "
+                       "trước đây sẽ không kết nối được: hãy cài lại bằng gói Máy Con mới. Từ nay, đổi địa chỉ "
+                       "máy chủ sẽ giữ nguyên SPKI pin.")
 
 
 def _is_virtual_or_vpn(name: str, ip_text: str) -> bool:
@@ -160,6 +163,73 @@ def cert_covers_sans(cert_path: Path, expected_sans: tuple[str, ...]) -> bool:
     return all(_san_key(item) in present for item in expected_sans)
 
 
+def ca_key_path_for(ca_path: Path) -> Path:
+    """Private key of the LAN CA (lan-ca.pem -> lan-ca.key). Never exported to a child bundle."""
+    return ca_path.with_suffix(".key")
+
+
+def cert_sans(cert_path: Path) -> tuple[str, ...]:
+    """DNS names and IP addresses of an existing certificate, or () if it cannot be read."""
+    try:
+        cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+        san_ext = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    except Exception:
+        return ()
+    return tuple([name.lower() for name in san_ext.get_values_for_type(x509.DNSName)]
+                 + [str(ip) for ip in san_ext.get_values_for_type(x509.IPAddress)])
+
+
+def _san_entry(value: str) -> x509.GeneralName:
+    try:
+        return x509.IPAddress(ipaddress.ip_address(value))
+    except ValueError:
+        return x509.DNSName(value)
+
+
+def reissue_leaf(ca_pem: bytes, ca_key_pem: bytes, leaf_key_pem: bytes, sans: tuple[str, ...]) -> bytes:
+    """Sign a new server certificate for `sans` with the existing CA and the EXISTING server key.
+
+    Paired children pin the server key (SPKI) and trust the CA, so both stay valid: adding an
+    address (Tailscale, a new DHCP lease) does not break devices that were paired before."""
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    ca_cert = x509.load_pem_x509_certificate(ca_pem)
+    ca_key = serialization.load_pem_private_key(ca_key_pem, password=None)
+    leaf_key = serialization.load_pem_private_key(leaf_key_pem, password=None)
+    if ca_cert.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo) != \
+            ca_key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo):
+        raise ValueError("The CA key does not belong to the CA certificate.")
+    rsa_key = isinstance(leaf_key, rsa.RSAPrivateKey)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.ORGANIZATION_NAME, "OpenGuard Kids LAN")]))
+        .issuer_name(ca_cert.subject)
+        .public_key(leaf_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(datetime(2000, 1, 1, tzinfo=timezone.utc))
+        .not_valid_after(datetime(3000, 1, 1, tzinfo=timezone.utc))
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(leaf_key.public_key()), critical=False)
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), critical=False)
+        .add_extension(x509.SubjectAlternativeName([_san_entry(item) for item in sans]), critical=False)
+        .add_extension(x509.KeyUsage(digital_signature=True, content_commitment=False, key_encipherment=rsa_key,
+                                     data_encipherment=False, key_agreement=False, key_cert_sign=False,
+                                     crl_sign=False, encipher_only=False, decipher_only=False), critical=True)
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH, ExtendedKeyUsageOID.CLIENT_AUTH]),
+                       critical=False)
+        .sign(ca_key, hashes.SHA256())
+    )
+    return cert.public_bytes(serialization.Encoding.PEM)
+
+
+def _replace_file(path: Path, data: bytes) -> None:
+    pending = path.with_name(path.name + ".pending")
+    pending.write_bytes(data)
+    pending.replace(path)
+
+
 def ensure_lan_certificates(
     public_host: str,
     *,
@@ -167,29 +237,48 @@ def ensure_lan_certificates(
     cert_path: Path,
     key_path: Path,
 ) -> dict:
-    """Tái sử dụng hoặc cấp mới bộ chứng chỉ TLS có SAN cho localhost, 127.0.0.1 và public_host."""
+    """Tái sử dụng hoặc cấp mới bộ chứng chỉ TLS có SAN cho localhost, 127.0.0.1 và public_host.
+
+    Addresses already in the certificate are kept. When the CA key is available, a new address
+    only adds a SAN: the server key, and so the SPKI pin of every paired child, stays the same.
+    `pin_changed` is True only when an older trust chain had to be replaced (it had no CA key)."""
     normalized = normalize_public_host(public_host)
     required_sans = tuple(dict.fromkeys(("localhost", "127.0.0.1", normalized)))
-    if ca_path.is_file() and cert_path.is_file() and key_path.is_file() and cert_covers_sans(cert_path, required_sans):
+    have_chain = ca_path.is_file() and cert_path.is_file() and key_path.is_file()
+    if have_chain and cert_covers_sans(cert_path, required_sans):
         return {
             "pin": spki_pin_from_cert_file(cert_path),
             "reused": True,
-            "sans": required_sans,
+            "pin_changed": False,
+            "sans": tuple(dict.fromkeys(required_sans + cert_sans(cert_path))),
         }
 
+    sans = tuple(dict.fromkeys(required_sans + (cert_sans(cert_path) if cert_path.is_file() else ())))
+    try:
+        old_pin = spki_pin_from_cert_file(cert_path) if have_chain else None
+    except (OSError, ValueError):
+        old_pin = None
+    ca_key_path = ca_key_path_for(ca_path)
+    if have_chain and ca_key_path.is_file():
+        try:
+            pem = reissue_leaf(ca_path.read_bytes(), ca_key_path.read_bytes(), key_path.read_bytes(), sans)
+        except (OSError, ValueError, TypeError):
+            pem = None
+        if pem is not None:
+            _replace_file(cert_path, pem)
+            pin = spki_pin_from_cert_file(cert_path)
+            return {"pin": pin, "reused": False, "pin_changed": pin != old_pin, "sans": sans}
+
     ca = trustme.CA()
-    leaf = ca.issue_cert(*required_sans)
-    ca_path.parent.mkdir(parents=True, exist_ok=True)
-    cert_path.parent.mkdir(parents=True, exist_ok=True)
-    key_path.parent.mkdir(parents=True, exist_ok=True)
-    ca.cert_pem.write_to_path(ca_path)
-    leaf.cert_chain_pems[0].write_to_path(cert_path)
-    leaf.private_key_pem.write_to_path(key_path)
-    return {
-        "pin": spki_pin_from_cert_file(cert_path),
-        "reused": False,
-        "sans": required_sans,
-    }
+    leaf = ca.issue_cert(*sans)
+    for path in (ca_path, cert_path, key_path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+    _replace_file(ca_key_path, ca.private_key_pem.bytes())
+    _replace_file(ca_path, ca.cert_pem.bytes())
+    _replace_file(key_path, leaf.private_key_pem.bytes())
+    _replace_file(cert_path, leaf.cert_chain_pems[0].bytes())
+    pin = spki_pin_from_cert_file(cert_path)
+    return {"pin": pin, "reused": False, "pin_changed": old_pin is not None and pin != old_pin, "sans": sans}
 
 
 def prepare_lan_environment(
@@ -238,6 +327,7 @@ def prepare_lan_environment(
         "port": int(port),
         "pin": cert_info["pin"],
         "reused_cert": cert_info["reused"],
+        "pin_changed": cert_info["pin_changed"],
         "sans": list(cert_info["sans"]),
         "ca_path": str(ca_path),
         "cert_path": str(cert_path),
@@ -362,6 +452,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Dashboard URL : {info['origin']}")
     print(f"SPKI Pin      : {info['pin']}")
     print(f"Chứng chỉ CA  : {info['ca_path']}")
+    if info["pin_changed"]:
+        print(PIN_CHANGED_WARNING)
     if info["export_dir"]:
         print(f"Gói máy trẻ   : {info['export_dir']} ({info['bundle_files']} tệp)")
         print(" -> Hãy chép thư mục này sang máy trẻ (hoặc VM), rồi chạy 'install_child_agent.bat'.")

@@ -23,7 +23,11 @@ async function focusedTab(window) {
 function studyHost(tab) {
   if (!tab?.url) return null;
   const url = new URL(tab.url);
-  return url.protocol === 'https:' ? url.hostname : null;
+  // Plain-HTTP tabs too, so a site the parent just blocked is closed whatever its scheme.
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  const host = url.hostname;
+  // Only DNS names are sites: IP addresses and single-label hosts (router pages, localhost) are not sent.
+  return host.includes('.') && !host.startsWith('[') && !/^[\d.]+$/.test(host) ? host : null;
 }
 
 async function update() {

@@ -98,5 +98,70 @@ def test_tray_learns_whether_the_extension_is_connected(agent):
     assert extension() == {"needed": True, "seen": False}
     agent.browser_update(REMOTE, LOCAL, None)
     assert extension() == {"needed": True, "seen": True}
+    agent.clock = lambda: 5 + runtime.EXTENSION_SEEN_SECONDS - 1
+    assert extension()["seen"] is True
+    # Extension removed or disabled: no report for a minute, so the tray stops saying "connected".
+    agent.clock = lambda: 5 + runtime.EXTENSION_SEEN_SECONDS
+    assert extension() == {"needed": True, "seen": False}
     agent.web_filter_active = False
     assert extension()["needed"] is False
+
+
+EXTENSION_HARNESS = r"""
+const fs = require('fs');
+const [file, tabUrl, blocked] = process.argv.slice(2);
+const hosts = [], updates = [];
+const tab = {id: 7, url: tabUrl, status: 'complete', active: true};
+const win = {id: 1, focused: true, state: 'normal', incognito: false};
+const listener = {addListener() {}};
+globalThis.chrome = {
+  runtime: {getURL: path => 'chrome-extension://test/' + path, onStartup: listener, onInstalled: listener},
+  tabs: {query: async () => [tab], update: async (id, props) => { updates.push([id, props.url]); },
+         onActivated: listener, onRemoved: listener, onUpdated: listener},
+  windows: {getLastFocused: async () => win, onFocusChanged: listener},
+};
+globalThis.setInterval = () => 0;
+globalThis.fetch = async (url, options) => {
+  const host = JSON.parse(options.body).host;
+  hosts.push(host);
+  const now = blocked === '1' && host !== null;
+  return {ok: true, json: async () => ({enabled: true, blocked: now,
+                                       page: now ? {kind: 'site', site: host, reason: 'test'} : undefined})};
+};
+new Function(fs.readFileSync(file, 'utf8'))();
+setTimeout(() => console.log(JSON.stringify({hosts, updates})), 300);
+"""
+
+
+def run_extension(tmp_path, url, blocked):
+    import json
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is needed to run the browser extension script")
+    harness = tmp_path / "harness.js"
+    harness.write_text(EXTENSION_HARNESS, encoding="utf-8")
+    script = Path(runtime.__file__).with_name("study_extension") / "study.js"
+    result = subprocess.run([node, str(harness), str(script), url, "1" if blocked else "0"],
+                            capture_output=True, text=True, timeout=30, check=True)
+    return json.loads(result.stdout)
+
+
+def test_extension_closes_newly_blocked_http_and_https_tabs(tmp_path):
+    for url in ("http://www.blocked-example.com/page", "https://www.blocked-example.com/page"):
+        state = run_extension(tmp_path, url, blocked=True)
+        assert state["hosts"] == [None, "www.blocked-example.com"]
+        [(tab_id, page)] = state["updates"]
+        assert tab_id == 7 and page.startswith("chrome-extension://test/blocked.html?kind=site")
+    assert run_extension(tmp_path, "http://www.allowed-example.com/", blocked=False)["updates"] == []
+
+
+def test_extension_sends_only_site_names(tmp_path):
+    # IP addresses, single-label hosts and non-web pages are not sites; the agent would reject them.
+    for url in ("http://192.168.1.1/", "http://localhost:8080/", "https://[::1]/", "file:///C:/notes.html",
+                "chrome://settings/"):
+        state = run_extension(tmp_path, url, blocked=True)
+        assert state["hosts"] == [None, None] and state["updates"] == [], url

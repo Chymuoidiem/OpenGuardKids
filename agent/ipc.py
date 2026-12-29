@@ -176,7 +176,9 @@ def serve_once(pipe, pid, sid, session, capability, dispatch):
             return
         try:
             result = dispatch(session, validate(body))
-        except (ValueError, TypeError, AttributeError):
+        except (ValueError, TypeError, AttributeError, KeyError):
+            # A malformed request (e.g. a missing field) is answered, never allowed to stop the
+            # service: an uncaught error here would end monitoring for the whole device.
             result = {"error": "Dữ liệu không hợp lệ. Em hãy kiểm tra lại."}
         write(pipe, result)
         read(pipe, deadline)

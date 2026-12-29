@@ -104,7 +104,7 @@ class DNSProxy:
         result.set_rcode(code)
         return result
 
-    def rewrite(self, request, response, target):
+    def rewrite(self, request, response, target, domain):
         q = request.question[0]
         target_name = dns.name.from_text(target)
         if q.rdtype not in (dns.rdatatype.A, dns.rdatatype.AAAA, dns.rdatatype.CNAME):
@@ -118,6 +118,11 @@ class DNSProxy:
         if mapped.rcode() == dns.rcode.NOERROR:
             response.answer.append(dns.rrset.from_text(q.name, 30, "IN", "CNAME", target_name.to_text()))
             response.answer.extend(mapped.answer)
+            if self.resolved and q.rdtype == dns.rdatatype.A:
+                # A SafeSearch site (YouTube) can be timed too: its connections must be resettable
+                # once its time runs out, like any other filtered site.
+                self.resolved(domain, [item.address for rrset in mapped.answer
+                                       if rrset.rdtype == dns.rdatatype.A for item in rrset])
         return response
 
     def answer(self, wire, *, tcp=False):
@@ -165,10 +170,10 @@ class DNSProxy:
                     if decision and decision.action == "block":
                         response.set_rcode(dns.rcode.NXDOMAIN)
                         self.blocked(domain, decision)
-                    elif decision and decision.action == "rewrite":
-                        response = self.rewrite(request, response, decision.target)
                     elif decision and self.resolved and q.rdtype == dns.rdatatype.AAAA:
                         pass  # NOERROR without records: the browser connects over IPv4.
+                    elif decision and decision.action == "rewrite":
+                        response = self.rewrite(request, response, decision.target, domain)
                     else:
                         upstream = self.upstream.resolve(request)
                         response.set_rcode(upstream.rcode())
