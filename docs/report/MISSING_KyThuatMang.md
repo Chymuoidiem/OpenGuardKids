@@ -95,7 +95,7 @@ Decision 2026-12-21 (user): the "Hành vi mong đợi" text of F1 was rewritten 
 - Review of 28/12 (evening). Done: Figure 1 redrawn, router cold-cache row added to the M4 table and boxplot, `example.com` → 192.168.1.1 explained (wrong answer from the home router), conclusion now gives 16–35 s for web filtering, captures published with MAC addresses replaced (`docs/evidence/vm/README.md`).
 - Measured on 28/12, 22:33–23:07 with the new agent (D109–D111), see "Third round" in the manifest: Edge address-bar capture (M1), firewall before/after (8/8 → 0/8 paths), offline boot, locked database, M5 (3 × 3).
 - Not re-measured on the final build: M4 performance, M6.
-- Cover page: school, faculty, group number, 3 member names (team must fill, not the agent).
+- Cover page: DONE (29/12), filled with the details given by the team; there is no group number.
 
 ## Outside this appendix (for reference)
 
