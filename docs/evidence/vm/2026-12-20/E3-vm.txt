@@ -28,7 +28,7 @@ VSS                        True OK
 
 Name        : Network Adapter
 SwitchName  : OGK-LAN
-MacAddress  : 00155D000202
+MacAddress  : 020000000002
 IPAddresses : 192.168.2.45, fe80::da3a:4ed9:3013:b10d
 Status      : {Ok}
 

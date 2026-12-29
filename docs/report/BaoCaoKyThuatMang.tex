@@ -69,7 +69,7 @@ M6 & Đồng bộ thời gian, chống chỉnh đồng hồ & Hiện thực + ki
   \item \textbf{Mạng:} LAN qua switch ngoài \code{OGK-LAN} của Hyper-V (card Realtek 2.5GbE). VM có IP 192.168.2.45, máy chủ 192.168.2.216; resolver upstream của agent là router 192.168.2.1. Không dùng Tailscale. Máy Mẹ và Máy Con nằm trên \emph{cùng một máy vật lý}, nên độ trễ mạng thấp hơn so với hai máy thật.
   \item \textbf{Đợt đo lại 28/12/2026:} cùng VM và máy host; agent là commit \code{97d8878} (nhánh \code{fix/quota-lease-version-clock-audit}, có bản sửa D103--D108), 6 tệp agent chính trùng SHA-256; máy chủ là commit \code{50f96cd}. Mục nào đo ngày 28/12 đều ghi rõ ngày. Các số liệu còn lại thuộc bản \code{9ae8642}.
   \item \textbf{Bản cuối (28/12/2026, 22:33--23:07):} nhánh \code{fix/dns-offline-boot-db-locked}, có thêm D109--D111. Dùng cho: bắt gói trong Edge (M1), luật firewall, khởi động không mạng và khóa cơ sở dữ liệu (M3, M4), và M5. SHA-256 của các tệp agent nằm trong \code{Y2/Y12.log}. Số liệu hiệu năng M4 thuộc bản \code{97d8878}, chưa đo lại trên bản cuối.
-  \item \textbf{Bằng chứng thô:} các thư mục \code{docs/evidence/vm/2026-12-20/}, \code{2026-12-21/}, \code{2026-12-23/} và \code{2026-12-28/}. Mỗi thư mục có \code{manifest.md} ghi lệnh đã chạy, thời điểm và kết quả. Ba tệp bắt gói trên card mạng được công bố ở bản đã thay địa chỉ MAC (\code{*.macs-redacted.pcapng}); nội dung khác giữ nguyên.
+  \item \textbf{Bằng chứng thô:} các thư mục \code{docs/evidence/vm/2026-12-20/}, \code{2026-12-21/}, \code{2026-12-23/}, \code{2026-12-28/} và \code{2026-12-29/}. Mỗi thư mục có \code{manifest.md} ghi lệnh đã chạy, thời điểm và kết quả. Ba tệp bắt gói trên card mạng được công bố ở bản đã thay địa chỉ MAC (\code{*.macs-redacted.pcapng}); bản chữ \code{M1-d-capture.txt} và \code{E3-vm.txt} cũng đã thay địa chỉ MAC. Nội dung khác giữ nguyên.
 \end{itemize}
 \end{notebox}
 
@@ -166,14 +166,32 @@ pktmon etl2pcap C:\lab\m1.etl -o C:\lab\m1.pcapng   # mo bang Wireshark, loc: dn
 
 \paragraph{Trẻ gõ địa chỉ trong Edge (28/12/2026).} Hai lần bắt trên dùng \code{Resolve-DnsName} gửi thẳng tới \code{127.0.0.1}. Để kiểm tra đúng tình huống của đề, nhóm bắt đồng thời trên loopback và card Ethernet trong 45 s, trong khi gõ \code{example.org} (chưa phân loại nên bị chặn) rồi \code{wikipedia.org} vào thanh địa chỉ của Edge, trong phiên của trẻ. Phím được gửi bằng bàn phím ảo của Hyper-V.
 \begin{itemize}
-  \item \code{example.org}: gõ lúc 22:34:18,8. Khung loopback 50 là truy vấn A từ cổng 65485; khung 58 là phản hồi rcode 3 (NXDOMAIN), sau 47 ms. Edge còn hỏi bản ghi HTTPS (loại 65) và thử lại nhiều lần; mọi phản hồi đều có rcode 3. Trên card Ethernet có \textbf{0 khung} chứa \code{example.org}. Edge báo không tìm thấy địa chỉ DNS (Hình~\ref{fig:m1d}).
+  \item \code{example.org}: gõ lúc 22:34:18,8. Khung loopback 50 là truy vấn A từ cổng 65485; khung 58 là phản hồi rcode 3 (NXDOMAIN), sau 47 ms. Edge còn hỏi bản ghi HTTPS (loại 65) và thử lại nhiều lần; mọi phản hồi đều có rcode 3. Trên card Ethernet có \textbf{0 khung} chứa \code{example.org}. Edge hiện trang lỗi DNS của chính nó (Hình~\ref{fig:m1d}a); lý do chặn được báo riêng, xem đoạn dưới.
   \item \code{wikipedia.org}: truy vấn đi ra router 192.168.2.1 (khung Ethernet 6). Sau 4,8 ms có phản hồi A 103.102.166.224 (khung 8), và trang mở được.
 \end{itemize}
 
+\paragraph{Trẻ được giải thích như thế nào (NT4).} Trang ``can't reach this page'' là trang lỗi có sẵn của Edge khi nhận NXDOMAIN, không phải do OpenGuard Kids tạo ra. Lọc ở tầng DNS không thay được nội dung trang này nếu không giải mã HTTPS. Vì vậy agent báo lý do bằng ba kênh khác:
+\begin{itemize}
+  \item \textbf{Thông báo của khay} nêu tên miền, lý do, ai đặt luật và cách báo chặn nhầm (Hình~\ref{fig:m1d}c, cùng tên \code{example.org}, 29/12/2026).
+  \item \textbf{Bảng của trẻ} giữ lại cùng nội dung đó, có nút ``Báo trang bị chặn nhầm''.
+  \item \textbf{Trang chặn} thay cho trang lỗi, nếu trình duyệt đã cài tiện ích OpenGuard Kids (Hình~\ref{fig:m1d}d, 23/12/2026).
+\end{itemize}
+Giới hạn: khi chụp Hình~\ref{fig:m1d}a, trình duyệt không cài tiện ích và ảnh không có thông báo của khay. Ngày 29/12/2026 nhóm phát hiện thông báo của ứng dụng đang bị tắt trong tài khoản trẻ (không rõ từ khi nào); bật lại thì thông báo hiện ra. Nếu trẻ tắt thông báo Windows và không cài tiện ích, trẻ phải mở bảng mới thấy lý do.
+
 \begin{figure}[H]\centering
-\includegraphics[width=0.49\linewidth]{../evidence/vm/2026-12-28/Y1/Y1-edge-1-example.org.png}\hfill
-\includegraphics[width=0.49\linewidth]{../evidence/vm/2026-12-28/Y1/Y1-edge-2-wikipedia.org.png}
-\caption{M1-d: gõ địa chỉ trong Edge bằng tài khoản trẻ (28/12/2026). Trái: \texttt{example.org} bị chặn. Phải: \texttt{wikipedia.org} mở được. Gói tin: \texttt{2026-12-28/Y1/}}\label{fig:m1d}
+\begin{minipage}[t]{0.49\linewidth}\centering
+\includegraphics[width=\linewidth]{../evidence/vm/2026-12-28/Y1/Y1-edge-1-example.org.png}\\{\small (a) \texttt{example.org} bị chặn: trang lỗi của Edge}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.49\linewidth}\centering
+\includegraphics[width=\linewidth]{../evidence/vm/2026-12-28/Y1/Y1-edge-2-wikipedia.org.png}\\{\small (b) \texttt{wikipedia.org} mở được}
+\end{minipage}\\[8pt]
+\begin{minipage}[c]{0.49\linewidth}\centering
+\includegraphics[width=\linewidth]{../evidence/vm/2026-12-29/Z9-pause/Z9-notice-example-org-crop.png}\\{\small (c) Thông báo của khay khi \texttt{example.org} bị chặn}
+\end{minipage}\hfill
+\begin{minipage}[c]{0.49\linewidth}\centering
+\includegraphics[width=\linewidth]{../evidence/vm/2026-12-23/B5-edge-example-by-name.png}\\{\small (d) Trang chặn khi có tiện ích trình duyệt}
+\end{minipage}
+\caption{M1-d: mở trang bằng tài khoản trẻ. (a), (b): gõ địa chỉ trong Edge, 28/12/2026, gói tin ở \texttt{2026-12-28/Y1/}. (c): cắt từ ảnh \texttt{Z9-paused.png}, 29/12/2026. (d): \texttt{example.com}, 23/12/2026. Bốn ảnh thuộc ba lần đo khác nhau}\label{fig:m1d}
 \end{figure}
 
 \begin{figure}[H]\centering
@@ -197,7 +215,7 @@ pktmon etl2pcap C:\lab\m1.etl -o C:\lab\m1.pcapng   # mo bang Wireshark, loc: dn
 Độ chính xác & Chỉ đúng tên đầy đủ, không có ký tự đại diện. Phải liệt kê từng tên miền con & Tên miền và mọi tên miền con; phân loại theo danh mục, lịch, ngân sách; SafeSearch & Đến mức đường dẫn (\code{/blocked}) nếu giải mã TLS & Theo IP, cổng, tiến trình; không biết tên miền nếu không kết hợp DNS\\
 Chặn HTTPS & Có, ở mức tên miền & Có, ở mức tên miền (trước khi bắt tay TLS) & Mức đường dẫn chỉ khi cài CA và giải mã: xâm phạm riêng tư, dễ vỡ (pinning, HSTS) & Chặn kết nối theo IP, không nhìn được nội dung\\
 Chi phí hiện thực & Rất thấp & Trung bình: proxy UDP/TCP, cache, TTL, khôi phục cấu hình card & Cao: CA, sinh chứng chỉ, CONNECT, xử lý lỗi; nhóm chỉ làm bản lab cho \emph{một} origin & Rất cao: driver hoặc API kernel-mode/BFE, khó gỡ lỗi bằng Python\\
-Khả năng bị vượt & Cao: DoH, DNS thủ công, IP & Trung bình: DoH/DoT, resolver ngoài, VPN, IP trực tiếp (M3) & Trung bình: bỏ proxy trong trình duyệt, ứng dụng không theo proxy, QUIC & Thấp nhất ở tầng mạng; vẫn bị vượt bởi Safe Mode, USB boot\\
+Khả năng bị vượt & Cao: DoH, DNS thủ công, IP & Trung bình. DoT và resolver ngoài (cổng 53/853) vượt được nếu chỉ có DNS proxy, nay \textbf{đã bị chặn bằng firewall} (D111). DoH của Edge, Chrome bị tắt bằng chính sách. Còn lại: VPN, proxy, IP trực tiếp (M3) & Trung bình: bỏ proxy trong trình duyệt, ứng dụng không theo proxy, QUIC & Thấp nhất ở tầng mạng; vẫn bị vượt bởi Safe Mode, USB boot\\
 Ảnh hưởng hiệu năng & Không đáng kể & Thêm một chặng loopback: khoảng 5 ms ở trung vị khi cache ấm (đo ở M4) & Đáng kể: giải mã và mã hóa lại mọi luồng & Thấp, nằm trong kernel\\
 \bottomrule
 \end{longtable}
@@ -208,7 +226,7 @@ Khả năng bị vượt & Cao: DoH, DNS thủ công, IP & Trung bình: DoH/DoT,
   \item \textbf{Đủ chính xác cho nhu cầu của đề} (chặn tên miền và tên miền con, phân loại 6 nhóm, SafeSearch) mà \emph{không cần giải mã HTTPS}, nên phù hợp NT2: không đọc nội dung, không thấy URL đầy đủ.
   \item \textbf{SafeSearch bằng DNS} là cơ chế chính thức của Google, Bing và YouTube; chỉ tầng DNS làm được việc này mà không phải chặn TLS.
   \item \textbf{Chi phí vừa sức} nhóm 3 người trong 6 tuần, viết thuần Python, kiểm thử được bằng loopback trên mọi hệ điều hành.
-  \item \textbf{Nhiều điểm yếu giảm nhẹ được}: TTL ngắn, cắt kết nối đang mở, chặn QUIC, chặn điểm cuối DoH phổ biến. Riêng DNS proxy \emph{không} chặn được truy vấn gửi thẳng tới resolver ngoài, DoT và truy cập bằng IP; kết quả thử ghi trong M3.
+  \item \textbf{Nhiều điểm yếu giảm nhẹ được}: TTL ngắn, cắt kết nối đang mở, chặn QUIC, chặn điểm cuối DoH phổ biến. Riêng DNS proxy \emph{không} chặn được truy vấn gửi thẳng tới resolver ngoài, DoT và truy cập bằng IP. Hai đường đầu nay do luật firewall chặn (D111); kết quả thử ghi trong M3.
   \item Proxy HTTPS chỉ dùng cho \emph{một origin lab} để minh họa lọc theo đường dẫn (CÓ THÌ TỐT). WFP được so sánh nhưng không hiện thực (D05). DNS proxy được bổ trợ bằng một luật Windows Firewall hẹp, chặn cổng 53/853 ra ngoài với tài khoản trẻ (D111).
 \end{enumerate}
 
@@ -222,9 +240,9 @@ Giả định kẻ tấn công là \emph{trẻ dùng tài khoản Standard User}
 \toprule
 \textbf{\#} & \textbf{Kỹ thuật} & \textbf{Mô tả và đánh giá} & \textbf{Kết quả thực tế} & \textbf{Biện pháp / lý do chấp nhận rủi ro}\\\midrule\endfirsthead
 \toprule\textbf{\#} & \textbf{Kỹ thuật} & \textbf{Mô tả và đánh giá} & \textbf{Kết quả thực tế} & \textbf{Biện pháp / lý do chấp nhận rủi ro}\\\midrule\endhead
-1 & Đổi DNS thủ công & (a) Đổi DNS của card sang 8.8.8.8: cần quyền Admin (UAC). (b) Gọi thẳng \code{nslookup x 8.8.8.8} hoặc ứng dụng tự chọn resolver: \emph{không} cần Admin. & Trên VM, bằng tài khoản trẻ (23/12/2026): (a) \code{Set-DnsClientServerAddress ... 8.8.8.8} bị từ chối (PermissionDenied), card vẫn trỏ 127.0.0.1; cài phần mềm hay đổi cấu hình qua giao diện đều hiện UAC đòi mật khẩu Admin: \textbf{không vượt được}. (b) \code{dns.google} bị chặn khi hỏi qua \code{127.0.0.1} nhưng phân giải được khi hỏi thẳng \code{8.8.8.8}: \textbf{vượt được} (đã thấy bằng Admin ngày 21/12, nay xác nhận bằng tài khoản trẻ). & (a) Standard User; script Admin đặt DNS. (b) \textbf{Đã thêm} (D111) luật firewall outbound chặn cổng 53 và 853 với riêng SID của trẻ. Đo lại ngày 28/12/2026: \textbf{không còn vượt được} (Bảng~\ref{tab:m3fw}).\\
+1 & Đổi DNS thủ công & (a) Đổi DNS của card sang 8.8.8.8: cần quyền Admin (UAC). (b) Gọi thẳng \code{nslookup x 8.8.8.8} hoặc ứng dụng tự chọn resolver: \emph{không} cần Admin. & Trên VM, bằng tài khoản trẻ (23/12/2026): (a) \code{Set-DnsClientServerAddress ... 8.8.8.8} bị từ chối (PermissionDenied), card vẫn trỏ 127.0.0.1; cài phần mềm hay đổi cấu hình qua giao diện đều hiện UAC đòi mật khẩu Admin: \textbf{không vượt được}. (b) \code{dns.google} bị chặn khi hỏi qua \code{127.0.0.1}. Hỏi thẳng \code{8.8.8.8}: \textbf{trước khi sửa: vượt được} (23/12); \textbf{sau khi sửa: không vượt được} (28/12, Bảng~\ref{tab:m3fw}). & (a) Standard User; script Admin đặt DNS. (b) \textbf{Đã sửa} (D111): luật firewall outbound chặn cổng 53 và 853 với riêng SID của trẻ.\\
 2 & DNS-over-HTTPS & Trình duyệt gửi DNS trong HTTPS tới \code{dns.google}\ldots, đi vòng qua stub resolver. & Tự động: 13 endpoint và canary bị chặn (\pass). Edge trên VM (23/12/2026): \code{edge://policy} có \code{DnsOverHttpsMode = off} (Mandatory, Device); nút ``Use secure DNS'' tắt và bị khóa (``managed by your organization''), trẻ bấm không đổi được: \textbf{không vượt được}. Chrome 159 trên VM (28/12/2026): \code{chrome://policy} cũng có \code{DnsOverHttpsMode = off} (Mandatory, Machine), nút ``Use secure DNS'' tắt và bị khóa; \code{example.org} bị chặn (\code{DNS_PROBE_FINISHED_NXDOMAIN}): \textbf{không vượt được} (Hình~\ref{fig:m3chrome}). & Chặn endpoint, canary NXDOMAIN, chính sách \code{DnsOverHttpsMode=off}. Còn lại: DoH tùy chỉnh hoặc trỏ IP cứng.\\
-3 & DNS-over-TLS & Gửi DNS qua TCP 853 (Android, một số ứng dụng; Windows 11 hỗ trợ DoH/DoT cấp hệ thống nhưng chỉ Admin cấu hình được). & Trên VM (21/12/2026): \code{Test-NetConnection} tới 1.1.1.1 và 8.8.8.8 cổng 853 đều thành công. Ngày 28/12/2026, bằng tài khoản trẻ, client DoT thật (dnspython, có xác minh chứng chỉ): \code{example.org} nhận NXDOMAIN qua agent, nhưng cả 1.1.1.1 và 8.8.8.8 cổng 853 đều trả địa chỉ IP: \textbf{vượt được}. & Cùng luật firewall với mục 1 (D111). Đo lại: \textbf{không còn vượt được} (Bảng~\ref{tab:m3fw}). Cấu hình cấp hệ thống cần Admin.\\
+3 & DNS-over-TLS & Gửi DNS qua TCP 853 (Android, một số ứng dụng; Windows 11 hỗ trợ DoH/DoT cấp hệ thống nhưng chỉ Admin cấu hình được). & Trên VM (21/12/2026): \code{Test-NetConnection} tới 1.1.1.1 và 8.8.8.8 cổng 853 đều thành công. Ngày 28/12/2026, bằng tài khoản trẻ, client DoT thật (dnspython, có xác minh chứng chỉ) hỏi \code{example.org} tới 1.1.1.1 và 8.8.8.8. \textbf{Trước khi sửa: vượt được} (2/2 trả địa chỉ IP); \textbf{sau khi sửa: không vượt được} (2/2 bị từ chối, Bảng~\ref{tab:m3fw}). & \textbf{Đã sửa}: cùng luật firewall với mục 1 (D111). Cấu hình cấp hệ thống cần Admin.\\
 4 & VPN / proxy công cộng & Toàn bộ lưu lượng, kể cả DNS, đi qua đường hầm. Ứng dụng VPN thường cần cài driver (Admin); tiện ích VPN của trình duyệt và proxy web thì không. & Proxy (28/12/2026), tài khoản trẻ: \code{https://example.org} không mở được khi đi thẳng (curl lỗi 6, không phân giải được tên), nhưng trả HTTP 200 khi đi qua một proxy CONNECT do nhóm chạy trên máy host: \textbf{vượt được}, vì proxy phân giải tên thay cho máy trẻ. Không dùng proxy công cộng. VPN: \nottested\ (phải cài phần mềm của bên thứ ba). & Phân loại tên miền VPN/proxy vào nhóm chặn; luật SHA-256 cho ứng dụng VPN. Proxy web qua HTTPS là giới hạn bản chất của lọc DNS: chấp nhận rủi ro và ghi rõ.\\
 5 & Truy cập trực tiếp bằng IP & Gõ \code{https://<IP>}; không có truy vấn DNS. & Trên VM (23/12/2026), tài khoản trẻ: \code{example.com} (chưa phân loại) bị chặn theo tên (trang chặn của OpenGuard). Lấy IP qua 8.8.8.8 rồi gõ thẳng \code{http://104.20.23.154}: yêu cầu vẫn tới máy chủ; chính CDN từ chối (``error code: 1003'', không cho truy cập bằng IP), HTTPS lỗi \code{ERR_SSL_VERSION_OR_CIPHER_MISMATCH} vì thiếu SNI. Agent \textbf{không} chặn truy cập theo IP; trang không mở được chỉ nhờ CDN. & Phần lớn trang lớn lỗi chứng chỉ khi truy cập bằng IP. \code{connection_cutter} chỉ biết các IP đã trả qua DNS. Chấp nhận rủi ro; WFP theo IP là hướng phát triển.\\
 6 & Safe Mode & Service không khởi động trong Safe Mode, nên không có kiểm soát. Vào được qua menu khôi phục của Windows. & Trên VM (28/12/2026), \emph{chỉ} bằng tài khoản trẻ: \code{shutdown /r /o /t 0}, rồi Troubleshoot, Advanced options, Startup Settings, phím 5 (Safe Mode with Networking); không bị hỏi mật khẩu Admin. Service ở trạng thái STOPPED (mã 1084), không có khay, card dùng DNS của router; Edge mở được \code{support.microsoft.com}, trong khi \code{microsoft.com} bị chặn ở chế độ thường: \textbf{vượt được}. Khởi động lại bình thường: service, khay và lọc web tự hoạt động lại. & Đăng ký service trong \texttt{SafeBoot} \emph{không} được dùng, vì đi ngược nguyên tắc ``không chống gỡ kiểu mã độc''. Chấp nhận rủi ro. Biện pháp ngoài phần mềm: giới hạn WinRE, mật khẩu firmware. Phụ huynh có thể nhận ra qua trạng thái ngoại tuyến của thiết bị.\\
@@ -368,6 +386,8 @@ Trẻ đăng nhập khi còn khóa $\rightarrow$ khóa lại, 28/12 (ms) & 30 & 
 \end{itemize}
 
 \begin{notebox}[title={Giới hạn còn lại}]
+\textbf{Phiên bản đo:} số liệu ngày 28/12/2026 thuộc agent \code{97d8878} và máy chủ \code{50f96cd}; các dòng ``mốc máy chủ'' (21/12/2026) thuộc bản \code{9ae8642}. Nhóm \textbf{chưa đo lại hiệu năng trên bản cuối}, là bản có thêm D109 (thử lại khi cơ sở dữ liệu bị khóa), D110 (theo dõi card mạng) và D111 (luật firewall), nên chưa biết ba thay đổi này ảnh hưởng thế nào tới các số trong Bảng~\ref{tab:m4res}.
+
 CPU/RAM chỉ đo 60 s cho mỗi trạng thái. Máy Mẹ và Máy Con ở trên cùng một máy vật lý, nên độ trễ chính sách trên hai máy thật có thể cao hơn.
 \end{notebox}
 
