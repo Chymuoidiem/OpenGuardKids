@@ -1,5 +1,9 @@
 # Kế hoạch kiểm thử
 
+## Kết quả ngày 29/12/2026
+
+Sau khi gộp `main` với nhánh sửa lỗi lọc web, bộ kiểm thử đạt **406/406 ca** trên Windows với Python 3.14.0, chạy thành sáu nhóm song song. Cùng ngày, các ca nghiệm thu Windows còn thiếu được đo trên máy ảo với đúng mã đó. Kết quả từng ca nằm trong [bản kê 29/12](evidence/vm/2026-12-29/manifest.md), bảng đối chiếu với đề nằm trong [ma trận yêu cầu](REQUIREMENTS_MATRIX.md#nghiệm-thu-trên-máy-ảo-windows-11-từ-20-đến-29122026).
+
 ## Kiểm tra lại sau khi sửa WebSocket (đợt chạy bắt đầu 28/12/2026)
 
 Bộ kiểm thử của bản nộp đạt **396/396 ca** trong một lần chạy trên Windows với Python 3.13.12. Hai ca mới trong `tests/test_windows_agent.py` kiểm tra Agent gửi xong yêu cầu HTTP Upgrade trước khi đọc TLS và kết thúc được luồng đọc khi đóng kết nối sớm. Nhóm Windows Agent, TLS và trình cài đặt trên Bright đạt **49/49 ca** với Python 3.14.3.
@@ -62,18 +66,18 @@ Suite chạy trên Windows (dùng DPAPI, named pipe, API đồng hồ Windows c�
 
 | # | Kịch bản | Tự động (loopback/API thật) | Windows thật |
 |---|---|---|---|
-| 1 | Đăng nhập → ghép đôi → policy | `test_windows_agent.py::test_real_enrollment_pin_policy_wss_command_and_event` | BLOCKED (W-T5-01) |
-| 2 | Đổi quota → agent nhận ≤ 60 s | `test_policy_device_integration.py::test_policy_fetch_update_history_ack_and_outbox` (không đo thời gian Windows) | BLOCKED (W-T5-02) |
-| 3 | Khóa ngay qua WSS < 5 s | `test_windows_agent.py` (ACK sau sự kiện SCM mô phỏng) | BLOCKED (W-T5-03) |
-| 4 | Offline → đếm → đồng bộ không trùng | `test_f1.py::test_online_agent_sync_duplicate_reports_and_lost_response` | BLOCKED (W-F1-04) |
-| 5 | Chặn DNS → thông báo → event | `test_f2.py::test_live_dns_to_tray_and_queue_with_offline_policy` | BLOCKED (W-F2-DNS) |
-| 6 | Chặn app hash, đổi tên | `test_f2.py::test_executable_rename_and_replacement` | BLOCKED (W-F2-APP) |
-| 7 | Xin giờ → duyệt → agent cập nhật | `test_task5.py::test_child_approval_and_audit_are_scoped`, `test_f2.py::test_signed_policy_and_request_flow` | BLOCKED (V-AG02) |
-| 8 | Hai thiết bị không tiêu vượt | `test_f1.py::test_concurrent_offline_reservations_never_double_spend` | BLOCKED (W-F1-04) |
-| 9 | HTTPS path allow/block | `test_f2.py::test_lab_https_connect_tls_and_privacy` | BLOCKED (W-F2-HTTPS) |
-| 10 | Xóa dữ liệu online/offline (+ khôi phục backup) | `test_task5.py::test_full_deletion...`, `test_task6.py::test_erasure_journal...` | BLOCKED (W-T5-04, W-T6-06) |
-| 11 | Pause tự hết hạn | `test_f1.py::test_all_336_schedule_slots_and_pause_expiry` | BLOCKED (W-F1-07) |
-| 12 | Gỡ cài đặt → phục hồi DNS/proxy, thu hồi | `test_task5.py::test_totp_qr_local_and_uninstall_revokes_with_audit` (thu hồi) | BLOCKED (W-T5-05) |
+| 1 | Đăng nhập → ghép đôi → policy | `test_windows_agent.py::test_real_enrollment_pin_policy_wss_command_and_event` | PASS 28/12, 29/12 ([Z0](evidence/vm/2026-12-29/manifest.md)) |
+| 2 | Đổi quota → agent nhận ≤ 60 s | `test_policy_device_integration.py::test_policy_fetch_update_history_ack_and_outbox` (không đo thời gian Windows) | PASS 28/12: 30/30, p95 2,25 s ([P8](evidence/vm/2026-12-28/manifest.md)) |
+| 3 | Khóa ngay qua WSS < 5 s | `test_windows_agent.py` (ACK sau sự kiện SCM mô phỏng) | PASS 28/12: 30/30, tối đa 1,53 s ([LOCK](evidence/vm/2026-12-28/manifest.md)) |
+| 4 | Offline → đếm → đồng bộ không trùng | `test_f1.py::test_online_agent_sync_duplicate_reports_and_lost_response` | PASS với một máy 28/12: đồng bộ lại sau 1,2–4,7 s ([Y5](evidence/vm/2026-12-28/manifest.md)) |
+| 5 | Chặn DNS → thông báo → event | `test_f2.py::test_live_dns_to_tray_and_queue_with_offline_policy` | PASS 29/12 ([Z2, Z5](evidence/vm/2026-12-29/manifest.md)) |
+| 6 | Chặn app hash, đổi tên | `test_f2.py::test_executable_rename_and_replacement` | PASS 29/12 ([Z6](evidence/vm/2026-12-29/manifest.md)) |
+| 7 | Xin giờ → duyệt → agent cập nhật | `test_task5.py::test_child_approval_and_audit_are_scoped`, `test_f2.py::test_signed_policy_and_request_flow` | PASS 29/12 ([Z10](evidence/vm/2026-12-29/manifest.md)) |
+| 8 | Hai thiết bị không tiêu vượt | `test_f1.py::test_concurrent_offline_reservations_never_double_spend` | NOT TESTED: cần hai máy ảo |
+| 9 | HTTPS path allow/block | `test_f2.py::test_lab_https_connect_tls_and_privacy` | NOT TESTED trên VM |
+| 10 | Xóa dữ liệu online/offline (+ khôi phục backup) | `test_task5.py::test_full_deletion...`, `test_task6.py::test_erasure_journal...` | PASS 29/12 ([Z7](evidence/vm/2026-12-29/manifest.md)) |
+| 11 | Pause tự hết hạn | `test_f1.py::test_all_336_schedule_slots_and_pause_expiry` | PASS 29/12 với tạm nghỉ và hủy ([Z9](evidence/vm/2026-12-29/manifest.md)); chưa chờ hết 2 giờ |
+| 12 | Gỡ cài đặt → phục hồi DNS/proxy, thu hồi | `test_task5.py::test_totp_qr_local_and_uninstall_revokes_with_audit` (thu hồi) | PASS một phần 29/12 ([Z8](evidence/vm/2026-12-29/manifest.md)) |
 
 ## Nghiệm thu dashboard
 
@@ -85,7 +89,7 @@ Suite chạy trên Windows (dùng DPAPI, named pipe, API đồng hồ Windows c�
 
 ## Nghiệm thu trên Windows
 
-Dùng VM được phép, tài khoản Standard User và hồ sơ thử. Các mục dưới đây mô tả phép thử và kết quả mong đợi. Ghi kết quả thực tế cùng mốc thời gian hoặc nhật ký tương ứng.
+Dùng VM được phép, tài khoản Standard User và hồ sơ thử. Các mục dưới đây mô tả phép thử và kết quả mong đợi. Kết quả thực tế cùng mốc thời gian và nhật ký nằm trong [docs/evidence/vm](evidence/vm/README.md).
 
 | Mã ca | Kiểm tra |
 |---|---|
@@ -107,8 +111,8 @@ Trong VM, bật **Lọc website** từ trình cài Máy Con. Với tên miền t
 
 | Công cụ | Dùng cho | Đã kiểm thử |
 |---|---|---|
-| `scripts/benchmark_m4.py` | M4: DNS p50/p95 (có/không agent), CPU/RAM service, độ trễ policy và lệnh; CSV thô ≥ 30 mẫu | Logic thu mẫu: `test_task6.py::test_m4_collectors_record_raw_samples` (DNS loopback, API thật). Chưa chạy trong VM |
+| `scripts/benchmark_m4.py` | M4: DNS p50/p95 (có/không agent), CPU/RAM service, độ trễ policy và lệnh; CSV thô ≥ 30 mẫu | Logic thu mẫu: `test_task6.py::test_m4_collectors_record_raw_samples`. Đã chạy trong VM từ 21 đến 28/12/2026 |
 | `scripts/measure_f1_counter.py` | Dispatch quota 180 s bằng QPC | Đã chạy trên host (không gọi khóa Windows) |
 | `scripts/observe_f1_vm.py` | Quan sát idle/WTS trong guest | Chỉ kiểm tra trên host |
-| `scripts/Test-WindowsAgentVm.ps1` | SCM/Tray/ACL trong guest | Kiểm tra cú pháp |
+| `scripts/Test-WindowsAgentVm.ps1` | SCM/Tray/ACL trong guest | Đã chạy trong VM ngày 20/12/2026: 9/9 mục đạt ([E-checkchild](evidence/vm/2026-12-20/E-checkchild.txt)) |
 | `scripts/test_agent_vm_backend.py` | Thao tác backend lab khi chạy VM | Chưa chạy trong VM |

@@ -1,0 +1,5 @@
+[2026-12-29T17:56:24.891] 2 always-allowed safety domains of agent/filter_policy.py asked as the child
+[2026-12-29T17:56:25.189] ogk-child-a\ogk.child
+canhsatpccc.gov.vn OK
+tongdai111.vn OK
+[2026-12-29T17:56:25.286] server report of today, same moment: {"timezone": "Asia/Ho_Chi_Minh", "week": "2026-12-28", "today": {"day": "2026-12-29", "used_sec": 1556, "common_used_sec": 1556, "study_used_sec": 0, "quota_sec": 14400, "reward_sec": 900, "reserved_sec": 9, "remaining_sec": 13744, "available_sec": 13735, "blocked_apps": 2, "blocked_domains": 188}, "days": [{"day": "2026-12-28", "used_sec": 0, "common_used_sec": 0, "study_used_sec": 0, "quota_sec": null, "reward_sec": 0, "reserved_sec": 0, "remaining_sec": null, "available_sec": null, "blocked_apps": 0, "blocked_domains": 0}, {"day": "2026-12-29", "used_sec": 1556, "common_used_sec": 1556, "study_used_sec": 0, "quota_sec": 14400, "reward_sec": 900, "reserved_sec": 9, "remaining_sec": 13744, 

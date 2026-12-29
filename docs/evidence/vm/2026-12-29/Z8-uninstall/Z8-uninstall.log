@@ -1,0 +1,11 @@
+[2026-12-29T18:11:27.599] login, WRONG password and an empty TOTP typed in the console
+[2026-12-29T18:11:32.911] after the wrong password: service: Running | folders: Program Files True, ProgramData True | adapter DNS: 127.0.0.1 | firewall rules: OpenGuard Kids - QUIC (UDP 443); OpenGuard Kids - direct DNS (53, 853); OpenGuard Kids - direct DNS (53, 853) | tray processes: 1 | browser policies: Edge off, Chrome off
+[2026-12-29T18:11:48.547] login, password and an empty TOTP typed in the console
+[2026-12-29T18:13:19.232] files removed 90.7 s after the last key
+[2026-12-29T18:13:20.815] after: service: | folders: Program Files True, ProgramData False | adapter DNS: 192.168.2.1 | firewall rules: | tray processes: 0 | browser policies: Edge , Chrome
+[2026-12-29T18:13:20.823] server: device [('8c0a9f2e-da93-4585-9da5-75dd345e6494', 'revoked')], credentials [(2,)]
+[2026-12-29T18:13:20.825] audit: 18:11:48 device.uninstall_authorized; 18:07:05 policy.applied; 18:07:00 device.enrolled; 18:06:57 enrollment.created
+[2026-12-29T18:13:37.169] later: service: | folders: Program Files True, ProgramData False | adapter DNS: 192.168.2.1 | firewall rules: | tray processes: 0 | browser policies: Edge , Chrome
+[2026-12-29T18:13:37.391] as the child: wikipedia.org 103.102.166.224 | example.org 172.66.157.237,104.20.26.136 | www.google.com 142.251.154.119,142.251.155.119,142.251.156.119,142.251.150.119,142.251.153.119,142.251.157.119,142.251.151.119,142.251.152.119
+[2026-12-29T18:14:07.697] after a second run of the same command: service: | folders: Program Files False, ProgramData False | adapter DNS: 192.168.2.1 | firewall rules: | tray processes: 0 | browser policies: Edge , Chrome
+[2026-12-29T18:14:07.701] server: credentials not revoked [(0,)]

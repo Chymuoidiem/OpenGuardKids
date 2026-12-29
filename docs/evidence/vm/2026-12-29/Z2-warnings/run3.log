@@ -1,0 +1,8 @@
+[2026-12-29T17:30:47.562] run3: guest-host clock offset 0.5 ms
+[2026-12-29T17:30:49.346] session 1, locked rows [(1798540249.1132, 1)]
+[2026-12-29T17:30:50.133] quota set to 840 s, version 3, acknowledged after 0.72 s; server view {"day": "2026-12-29", "pause_until": 0, "pools": {"common": {"base": 840, "reward": 0, "consumed": 180, "reserved": 0, "available": 660}}, "reservations": []}
+[2026-12-29T17:30:55.792] Windows reports unlocked at host time 2026-12-29T17:30:55.722
+[2026-12-29T17:41:57.587] Windows locked: 2026-12-29T17:41:56.294; elapsed since T0 660.57 s (expected 660 s of counted use)
+[2026-12-29T17:42:01.619] server quota view after: {"day": "2026-12-29", "pause_until": 0, "pools": {"common": {"base": 840, "reward": 0, "consumed": 840, "reserved": 0, "available": 0}}, "reservations": []}
+[2026-12-29T17:42:01.628] server events: 17:30:55 app_start pythonw.exe 0; 17:30:55 app_stop pythonw.exe 660; 17:31:55 quota_warning OpenGuard Kids 0; 17:36:55 quota_warning OpenGuard Kids 0; 17:40:55 quota_warning OpenGuard Kids 0; 17:41:56 locked OpenGuard Kids 0
+[2026-12-29T17:42:01.691] watch rows: [(1798540249.1132, 1), (1798540255.7234, 0), (1798540916.2946, 1)]

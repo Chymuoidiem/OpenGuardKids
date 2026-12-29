@@ -1,0 +1,36 @@
+[2026-12-29T17:32:57.993] before:
+Microsoft.SkyDrive.Desktop Enabled= count=5
+NotifyIconGeneratedAumid_14119429164569769351 Enabled=0 count=28
+Windows.Defender.SecurityCenter Enabled= count=2
+windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel Enabled= count=1
+Windows.SystemToast.StartupApp Enabled=0 count=
+[2026-12-29T17:32:58.032] set to the Windows default:
+Microsoft.SkyDrive.Desktop Enabled= count=5
+NotifyIconGeneratedAumid_14119429164569769351 Enabled= count=28
+Windows.Defender.SecurityCenter Enabled= count=2
+windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel Enabled= count=1
+Windows.SystemToast.StartupApp Enabled=0 count=
+[2026-12-29T17:32:58.107] child asks simulated-block-07.test
+[2026-12-29T17:33:08.229] child asks simulated-block-08.test
+[2026-12-29T17:33:18.165] after:
+Microsoft.SkyDrive.Desktop Enabled= count=5
+NotifyIconGeneratedAumid_14119429164569769351 Enabled= count=28
+Windows.Defender.SecurityCenter Enabled= count=2
+windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel Enabled= count=1
+Windows.SystemToast.StartupApp Enabled=0 count=
+[2026-12-29T17:33:34.960] restart the per-user notification service: WpnUserService_c3848 Running
+[2026-12-29T17:33:35.037] child asks simulated-block-09.test
+[2026-12-29T17:33:43.654] child asks simulated-block-10.test
+[2026-12-29T17:37:08.271] last refusal: 17:36:57 id 3150 Processing of Local Notification has failed: NotificationType [toast], TrackingId [1164] AppId [NotifyIconGeneratedAumid_14119429164569769351] PolicyReason [ToastSettingDisabled] HResult [Settings prevent the notification from being delivered.]
+[2026-12-29T17:37:10.903] Enabled=1 set explicitly (the same value as the switch in Settings), service: PSComputerName RunspaceId                           Value  
+-------------- ----------                           -----  
+OGK-Child-A    2dccc2fa-d701-40fa-add8-524f0442c59b Running
+[2026-12-29T17:37:10.974] child asks simulated-block-11.test
+[2026-12-29T17:37:18.545] child asks simulated-block-12.test
+[2026-12-29T17:37:26.046] newest platform record: 17:37:18 3150 Processing of Local Notification has failed: NotificationType [toast], TrackingId [1166] AppId [NotifyIconGeneratedAumid_14119429164569769351] PolicyReason [ToastSettingDisabled] HResult [Settings prevent the notification from bei || 17:37:18 2418 A local notification was submitted to threadpool: NotifyIconGeneratedAumid_14119429164569769351 [AppUserModelId] toast [NotificationType] 1166 [NotificationTrackingId] Local [NotificationSource]. || 17:37:18 2416 A local notification was received from NotifyIconGeneratedAumid_14119429164569769351 [AppUserModelId] with a 0 [NotificationId] through an application endpoint. || 17:37:11 3150 Processing of Local Notification has failed: NotificationType [toast], TrackingId [1165] AppId [NotifyIconGeneratedAumid_14119429164569769351] PolicyReason [ToastSettingDisabled] HResult [Settings prevent the notification from bei || 17:37:11 2418 A local notification was submitted to threadpool: NotifyIconGeneratedAumid_14119429164569769351 [AppUserModelId] toast [NotificationType] 1165 [NotificationTrackingId] Local [NotificationSource]. || 17:37:11 2416 A local notification was received from NotifyIconGeneratedAumid_14119429164569769351 [AppUserModelId] with a 0 [NotificationId] through an application endpoint.
+[2026-12-29T17:38:04.206] before [('NotifyIconGeneratedAumid_14119429164569769351', 's:toast', 0)]
+after [('NotifyIconGeneratedAumid_14119429164569769351', 's:toast', 1)]
+[2026-12-29T17:38:06.536] service: OGK-Child-A    9300f4f3-0788-4340-8d1f-ea22366b6777 Running
+[2026-12-29T17:38:06.604] child asks simulated-block-13.test
+[2026-12-29T17:38:13.242] child asks simulated-block-14.test
+[2026-12-29T17:38:19.831] newest platform record: 17:38:13 3049 Endpoint 0x0 is being cleanedup || 17:38:13 3049 Endpoint 0x0 is being cleanedup || 17:38:13 3153 Toast with notification tracking id 1168 is delivered to NotifyIconGeneratedAumid_14119429164569769351 on session 2. || 17:38:13 3052 Toast with notification tracking id 1168 is being delivered to NotifyIconGeneratedAumid_14119429164569769351 on session 2. || 17:38:13 2418 A local notification was submitted to threadpool: NotifyIconGeneratedAumid_14119429164569769351 [AppUserModelId] toast [NotificationType] 1168 [NotificationTrackingId] Local [NotificationSource].

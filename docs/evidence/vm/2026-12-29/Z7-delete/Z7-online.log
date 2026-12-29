@@ -1,0 +1,8 @@
+[2026-12-29T18:06:51.098] profile 0912e6de-27ac-4495-bd73-c2b437abae10; server rows before: {'children': 1, 'audit_logs': 4, 'devices': 1, 'policies': 1, 'enrollments': 1, 'policy_versions': 1, 'events': 1, 'quota_accounts': 1, 'quota_ledger': 19, 'quota_leases': 3, 'parent_tasks': 0, 'parental_pauses': 0, 'quota_warnings': 0, 'agent_child_requests': 0, 'agent_commands': 0}
+[2026-12-29T18:06:51.370] local tables before: {"agent_state": 1, "queued": 0, "quota_state": 1}
+[2026-12-29T18:06:51.482] deletion requested, HTTP 202 after 0.11 s; job e13e9f53-42cc-4c1c-8dc8-6bc619e572bc, devices [{'number': 1, 'acked_at': None}], completed_at None
+[2026-12-29T18:06:51.492] server rows right after: {'children': 0, 'audit_logs': 0, 'devices': 0, 'policies': 0, 'enrollments': 0, 'policy_versions': 0, 'events': 0, 'quota_accounts': 0, 'quota_ledger': 0, 'quota_leases': 0, 'parent_tasks': 0, 'parental_pauses': 0, 'quota_warnings': 0, 'agent_child_requests': 0, 'agent_commands': 0}; journal lines 3
+[2026-12-29T18:06:52.531] acknowledged by the device: 18:06:52; seen after 1.2 s (since the request); job completed 18:06:52
+[2026-12-29T18:06:55.639] local tables after: {"agent_state": 0, "queued": 0, "quota_state": 0}
+[2026-12-29T18:06:55.644] journal: deletion | ack | deletion | ack
+[2026-12-29T18:06:56.215] agent log tail: 2026-12-29 17:44:09,106 INFO Closing open connections to a newly blocked site. / 2026-12-29 18:04:41,494 INFO Backend operation unavailable: OSError / 2026-12-29 18:06:34,729 INFO Service started under LocalSystem. / 2026-12-29 18:06:36,455 INFO Website filtering active on Ethernet. / 2026-12-29 18:06:52,291 INFO Backend operation unavailable: HTTPError

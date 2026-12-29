@@ -1,0 +1,19 @@
+[2026-12-29T18:13:34.841] files left: 4169, 75.4 MB
+C:\Program Files\OpenGuardKids\agent_bootstrap.py
+C:\Program Files\OpenGuardKids\pyproject.toml
+C:\Program Files\OpenGuardKids\uv.lock
+C:\Program Files\OpenGuardKids\.venv\.gitignore
+C:\Program Files\OpenGuardKids\.venv\.lock
+C:\Program Files\OpenGuardKids\.venv\CACHEDIR.TAG
+C:\Program Files\OpenGuardKids\.venv\pyvenv.cfg
+C:\Program Files\OpenGuardKids\.venv\Lib\site-packages\bottle.py
+C:\Program Files\OpenGuardKids\.venv\Lib\site-packages\clr.py
+C:\Program Files\OpenGuardKids\.venv\Lib\site-packages\pythoncom.py
+C:\Program Files\OpenGuardKids\.venv\Lib\site-packages\PyWin32.chm
+C:\Program Files\OpenGuardKids\.venv\Lib\site-packages\pywin32.pth
+processes from that folder:
+python processes:
+run entries: 
+tasks: ExploitGuard MDM policy Refresh,SafeguardsReconciliation
+service exit events:
+[2026-12-29T18:13:34.847] credentials: [('id',), ('device_id',), ('access_hash',), ('refresh_hash',), ('access_expires',), ('refresh_expires',), ('token_family',), ('rotated_at',), ('revoked_at',)]

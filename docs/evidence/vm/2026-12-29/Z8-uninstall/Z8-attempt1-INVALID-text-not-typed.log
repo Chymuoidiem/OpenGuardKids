@@ -1,0 +1,9 @@
+[2026-12-29T18:07:09.792] before: service: Running | folders: Program Files True, ProgramData True | adapter DNS: 127.0.0.1 | firewall rules: OpenGuard Kids - QUIC (UDP 443); OpenGuard Kids - direct DNS (53, 853); OpenGuard Kids - direct DNS (53, 853) | tray processes: 1 | browser policies: Edge off, Chrome off
+[2026-12-29T18:07:09.799] server: device [('8c0a9f2e-da93-4585-9da5-75dd345e6494', 'active')], live credentials [(2,)]
+[2026-12-29T18:07:41.616] login, WRONG password and an empty TOTP typed in the console
+[2026-12-29T18:07:46.989] after the wrong password: service: Running | folders: Program Files True, ProgramData True | adapter DNS: 127.0.0.1 | firewall rules: OpenGuard Kids - QUIC (UDP 443); OpenGuard Kids - direct DNS (53, 853); OpenGuard Kids - direct DNS (53, 853) | tray processes: 1 | browser policies: Edge off, Chrome off
+[2026-12-29T18:07:53.992] login, password and an empty TOTP typed in the console
+[2026-12-29T18:09:24.921] files removed 90.9 s after the last key
+[2026-12-29T18:09:26.550] after: service: Running | folders: Program Files True, ProgramData True | adapter DNS: 127.0.0.1 | firewall rules: OpenGuard Kids - QUIC (UDP 443); OpenGuard Kids - direct DNS (53, 853); OpenGuard Kids - direct DNS (53, 853) | tray processes: 1 | browser policies: Edge off, Chrome off
+[2026-12-29T18:09:26.561] server: device [('8c0a9f2e-da93-4585-9da5-75dd345e6494', 'active')], credentials [(2,)]
+[2026-12-29T18:09:26.565] audit: 18:07:05 policy.applied; 18:07:00 device.enrolled; 18:06:57 enrollment.created; 18:06:57 child.created

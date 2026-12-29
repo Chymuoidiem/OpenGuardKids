@@ -1,0 +1,7 @@
+[2026-12-29T17:45:35.682] group games budget 120 s, version 7, acknowledged after 0.94 s; server view {"common": {"base": 14400, "reward": 0, "consumed": 944, "reserved": 10, "available": 13446}, "group:games": {"base": 120, "reward": 0, "consumed": 60, "reserved": 0, "available": 60}}
+[2026-12-29T17:46:41.112] processes: 17:45:38.649 start charmap.exe pid 2964 | 17:46:39.780 end charmap.exe pid 2964
+[2026-12-29T17:46:41.112] ran 61.13 s (60 s left in the group)
+[2026-12-29T17:46:46.133] opened again after the budget was used up: 17:46:42.607 start | 17:46:43.028 end
+[2026-12-29T17:46:51.156] server view after: {"common": {"base": 14400, "reward": 0, "consumed": 1018, "reserved": 13, "available": 13369}, "group:games": {"base": 120, "reward": 0, "consumed": 120, "reserved": 0, "available": 0}}
+[2026-12-29T17:46:51.166] server events: 17:46:39 blocked_app charmap.exe
+[2026-12-29T17:46:51.198] session: USERNAME              SESSIONNAME        ID  STATE   IDLE TIME  LOGON TIME /  ogk.child             console             1  Active      none   12/29/2026 5:22 PM

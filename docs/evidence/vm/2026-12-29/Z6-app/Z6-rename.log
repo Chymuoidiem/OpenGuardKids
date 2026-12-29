@@ -1,0 +1,14 @@
+[2026-12-29T17:42:29.078] ogk-child-a\ogk.child
+
+
+Path : C:\Windows\System32\notepad.exe
+Hash : 2D0B3948C1EDC5C6A1D1F3E3658613252CFBBFA1B98B46CB7CC8E5BF2EFB158F
+
+Path : C:\Users\Public\test\game.exe
+Hash : 2D0B3948C1EDC5C6A1D1F3E3658613252CFBBFA1B98B46CB7CC8E5BF2EFB158F
+[2026-12-29T17:42:38.173] rename processes: 17:42:32.226 start game.exe pid 1584
+[2026-12-29T17:42:38.528] rule saved: name notepad.exe + SHA-256 2d0b3948c1edc5c6a1d1f3e3658613252cfbbfa1b98b46cb7cc8e5bf2efb158f; version 5, acknowledged after 0.35 s
+[2026-12-29T17:42:43.448] rename processes: 17:42:32.226 start game.exe pid 1584 | 17:42:38.461 end game.exe pid 1584
+[2026-12-29T17:42:44.405] the child starts game.exe again
+[2026-12-29T17:42:48.390] rename processes: 17:42:32.226 start game.exe pid 1584 | 17:42:38.461 end game.exe pid 1584 | 17:42:44.938 start game.exe pid 5088 | 17:42:45.128 end game.exe pid 5088
+[2026-12-29T17:42:54.398] server events: 17:42:38 blocked_app game.exe

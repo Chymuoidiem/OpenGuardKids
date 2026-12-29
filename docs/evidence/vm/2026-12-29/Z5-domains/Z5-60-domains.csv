@@ -1,0 +1,61 @@
+suite,domain,category,expected,rcode,answers,ms,windows_resolver,upstream_rcode,actual,result
+main,khanacademy.org,education,allow,NOERROR,4,8.4,108.157.32.39,NOERROR,allow,PASS
+main,wikipedia.org,education,allow,NOERROR,1,6.6,103.102.166.224,NOERROR,allow,PASS
+main,britannica.com,education,allow,NOERROR,2,6.0,3.235.213.20,NOERROR,allow,PASS
+main,nationalgeographic.org,education,allow,NOERROR,3,6.2,3.225.189.145,NOERROR,allow,PASS
+main,nasa.gov,education,allow,NOERROR,1,5.8,192.0.66.108,NOERROR,allow,PASS
+main,noaa.gov,education,allow,NOERROR,2,6.2,137.75.88.7,NOERROR,allow,PASS
+main,smithsonianmag.com,education,allow,NOERROR,3,6.2,98.91.144.190,NOERROR,allow,PASS
+main,si.edu,education,allow,NOERROR,1,6.6,160.111.244.22,NOERROR,allow,PASS
+main,loc.gov,education,allow,NOERROR,2,6.3,104.17.6.58,NOERROR,allow,PASS
+main,gutenberg.org,education,allow,NOERROR,1,6.3,152.19.134.47,NOERROR,allow,PASS
+main,openlibrary.org,education,allow,NOERROR,1,6.2,207.241.239.14,NOERROR,allow,PASS
+main,dictionary.cambridge.org,education,allow,NOERROR,2,5.9,104.18.27.47,NOERROR,allow,PASS
+main,merriam-webster.com,education,allow,NOERROR,4,6.1,3.165.50.76,NOERROR,allow,PASS
+main,vocabulary.com,education,allow,NOERROR,2,5.9,172.64.147.25,NOERROR,allow,PASS
+main,code.org,education,allow,NOERROR,4,6.8,3.162.58.98,NOERROR,allow,PASS
+main,scratch.mit.edu,education,allow,NOERROR,4,6.7,151.101.194.133,NOERROR,allow,PASS
+main,geogebra.org,education,allow,NOERROR,1,6.5,125.212.193.174,NOERROR,allow,PASS
+main,desmos.com,education,allow,NOERROR,4,5.9,3.165.50.10,NOERROR,allow,PASS
+main,coursera.org,education,allow,NOERROR,4,6.0,3.162.58.16,NOERROR,allow,PASS
+main,edx.org,education,allow,NOERROR,4,6.6,3.165.50.124,NOERROR,allow,PASS
+main,pbskids.org,entertainment,allow,NOERROR,4,6.4,18.238.217.127,NOERROR,allow,PASS
+main,sesamestreet.org,entertainment,allow,NOERROR,2,6.7,54.82.245.212,NOERROR,allow,PASS
+main,nickjr.com,entertainment,allow,NOERROR,3,6.8,3.126.5.188,NOERROR,allow,PASS
+main,cartoonito.co.uk,entertainment,allow,NOERROR,4,6.6,3.162.66.12,NOERROR,allow,PASS
+main,crayola.com,entertainment,allow,NOERROR,1,5.8,192.133.11.1,NOERROR,allow,PASS
+main,disneynow.com,entertainment,allow,NOERROR,4,6.6,3.162.58.4,NOERROR,allow,PASS
+main,disneyjunior.disney.com,entertainment,allow,NOERROR,5,8.3,3.162.58.13,NOERROR,allow,PASS
+main,lego.com,entertainment,allow,NOERROR,4,6.5,13.249.231.96,NOERROR,allow,PASS
+main,highlightskids.com,entertainment,allow,NOERROR,1,6.2,172.202.8.28,NOERROR,allow,PASS
+main,youtube.com,entertainment,allow,NOERROR,8,6.1,142.251.155.4,NOERROR,allow,PASS
+main,facebook.com,social,block,NXDOMAIN,0,16.3,error 11001,NOERROR,block,PASS
+main,instagram.com,social,block,NXDOMAIN,0,12.8,error 11001,NOERROR,block,PASS
+main,tiktok.com,social,block,NXDOMAIN,0,11.2,error 11001,NOERROR,block,PASS
+main,x.com,social,block,NXDOMAIN,0,10.2,error 11001,NOERROR,block,PASS
+main,snapchat.com,social,block,NXDOMAIN,0,13.1,error 11001,NOERROR,block,PASS
+main,threads.net,social,block,NXDOMAIN,0,12.4,error 11001,NOERROR,block,PASS
+main,discord.com,social,block,NXDOMAIN,0,11.3,error 11001,NOERROR,block,PASS
+main,reddit.com,social,block,NXDOMAIN,0,10.1,error 11001,NOERROR,block,PASS
+main,roblox.com,games,allow,NOERROR,1,15.6,128.116.97.3,NOERROR,allow,PASS
+main,minecraft.net,games,allow,NOERROR,1,8.1,150.171.110.103,NOERROR,allow,PASS
+main,nintendo.com,games,allow,NOERROR,1,7.2,3.218.0.127,NOERROR,allow,PASS
+main,coolmathgames.com,games,allow,NOERROR,2,7.3,172.64.151.96,NOERROR,allow,PASS
+main,poki.com,games,allow,NOERROR,2,6.7,104.18.143.9,NOERROR,allow,PASS
+main,chesskid.com,games,allow,NOERROR,1,8.7,34.117.44.137,NOERROR,allow,PASS
+main,abcya.com,games,allow,NOERROR,4,7.0,99.86.50.16,NOERROR,allow,PASS
+main,simulated-block-01.test,age_inappropriate,block,NXDOMAIN,0,13.1,error 11001,NXDOMAIN,block,PASS
+main,simulated-block-02.test,age_inappropriate,block,NXDOMAIN,0,11.5,error 11001,NXDOMAIN,block,PASS
+main,simulated-block-03.test,age_inappropriate,block,NXDOMAIN,0,13.4,error 11001,NXDOMAIN,block,PASS
+main,simulated-block-04.test,age_inappropriate,block,NXDOMAIN,0,11.1,error 11001,NXDOMAIN,block,PASS
+main,simulated-block-05.test,age_inappropriate,block,NXDOMAIN,0,14.6,error 11001,NXDOMAIN,block,PASS
+extra,simulated-block-06.test,age_inappropriate,block,NXDOMAIN,0,10.9,error 11001,NXDOMAIN,block,PASS
+extra,simulated-block-07.test,age_inappropriate,block,NXDOMAIN,0,11.1,error 11001,NXDOMAIN,block,PASS
+extra,simulated-block-08.test,age_inappropriate,block,NXDOMAIN,0,12.2,error 11001,NXDOMAIN,block,PASS
+extra,simulated-block-09.test,age_inappropriate,block,NXDOMAIN,0,9.6,error 11001,NXDOMAIN,block,PASS
+extra,simulated-block-10.test,age_inappropriate,block,NXDOMAIN,0,14.8,error 11001,NXDOMAIN,block,PASS
+extra,dns.google,doh,block,NXDOMAIN,0,12.3,error 11001,NOERROR,block,PASS
+extra,cloudflare-dns.com,doh,block,NXDOMAIN,0,26.2,error 11001,NOERROR,block,PASS
+extra,dns.quad9.net,doh,block,NXDOMAIN,0,13.1,error 11001,NOERROR,block,PASS
+extra,doh.opendns.com,doh,block,NXDOMAIN,0,11.7,error 11001,NOERROR,block,PASS
+extra,dns.adguard-dns.com,doh,block,NXDOMAIN,0,12.8,error 11001,NOERROR,block,PASS

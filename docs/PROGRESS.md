@@ -1,5 +1,19 @@
 # Tiến độ OpenGuard Kids
 
+## Nghiệm thu trên máy ảo và hoàn thiện hồ sơ (29/12/2026)
+
+- Mã được đo: commit `9669fd3` (nhánh `fix/dns-offline-boot-db-locked` sau khi gộp `main`). Kiểm thử tự động đạt 406/406 ca.
+- Đã đo trên máy ảo Windows 11 bằng tài khoản trẻ: hạn mức 3 phút, cảnh báo 10/5/1 phút, khóa ngoài lịch, ngân sách nhóm, chặn theo mã băm, bộ 60 tên miền, SafeSearch, xin giờ và báo chặn nhầm, tạm nghỉ, xóa hồ sơ, gỡ cài đặt. Số liệu ở [ma trận yêu cầu](REQUIREMENTS_MATRIX.md#nghiệm-thu-trên-máy-ảo-windows-11-từ-20-đến-29122026), dữ liệu thô ở [bản kê 29/12](evidence/vm/2026-12-29/manifest.md).
+- Tệp đã đổi: `docs/AI_USAGE.md`, `docs/REQUIREMENTS_MATRIX.md`, `docs/TEST_PLAN.md`, `docs/WINDOWS_AGENT.md`, `docs/THREATMODEL.md`, `docs/IMPLEMENTATION_PLAN.md`, `docs/evidence/vm/2026-12-29/`, `lab/m-scripts/`.
+- Vấn đề phép đo phát hiện:
+  - Bộ lọc web mặc định chặn cả máy chủ phụ của trang học tập (kastatic.org, cloudfront, gstatic, googlevideo), nên một số trang hiển thị thiếu.
+  - Cảnh báo giờ và lời giải thích chặn ứng dụng chỉ hiện qua thông báo Windows và bảng của trẻ. Nếu trẻ tắt thông báo thì phải mở bảng mới thấy.
+  - Ở mốc cảnh báo sau, nội dung cũ hiện lại khoảng 5 s (`agent/runtime.py`).
+  - Mở giới hạn và cộng 15 phút có 1/30 mẫu vượt 5 s, do máy chủ giới hạn số yêu cầu.
+  - Sự kiện `unlock_request` và `override_granted` chưa được ghi.
+  - Gỡ cài đặt để sót thư mục chương trình ở lần chạy đầu (`scripts/Install-WindowsAgent.ps1`).
+- Còn lại: hết hạn chính sách sau 72 giờ, hai thiết bị cùng ngoại tuyến, lọc đường dẫn HTTPS trên máy ảo, xoay pin, ngủ/thức, VPN, nhiệm vụ thưởng giờ.
+
 ## Kiểm tra lại sau khi sửa WebSocket (đợt chạy bắt đầu 28/12/2026)
 
 Đã cập nhật `README.md`, `agent/transport.py` và `tests/test_windows_agent.py` trong Bright và bản nộp. Đã ghi kết quả vào [kế hoạch kiểm thử](TEST_PLAN.md), cập nhật quyết định kỹ thuật, kế hoạch triển khai và ma trận yêu cầu.
@@ -554,7 +568,7 @@ Hai nhóm website ghi rõ phạm vi lọc web. Danh sách ứng dụng của tr�
 
 ## Giờ học riêng cho tab website (2026-11-23)
 
-Thêm tiện ích Chrome và Edge, kiểm tra tín hiệu tab bằng PID và tài khoản của cửa sổ tiền cảnh, dùng chung pool học riêng với ứng dụng học được duyệt. Khi mất tín hiệu hoặc đổi tab, Agent quay về hạn mức chung. Dashboard phân biệt thời lượng học riêng và đồng hồ hạn mức chung. [Cài tiện ích](../README.md#giờ-học-riêng-cho-website-trên-windows) · [Quyết định D59](DECISIONS.md#bố-cục-danh-mục-website-2026-11-23)
+Thêm tiện ích Chrome và Edge, kiểm tra tín hiệu tab bằng PID và tài khoản của cửa sổ tiền cảnh, dùng chung pool học riêng với ứng dụng học được duyệt. Khi mất tín hiệu hoặc đổi tab, Agent quay về hạn mức chung. Dashboard phân biệt thời lượng học riêng và đồng hồ hạn mức chung. [Cài tiện ích](../README.md) · [Quyết định D59](DECISIONS.md#bố-cục-danh-mục-website-2026-11-23)
 
 **19 ca pytest tập trung đạt** sau thay đổi kiểm tra SID, gồm hồi quy chuyển quota, giờ học khi quota chung đã hết và chặn tín hiệu thiếu xác nhận. Chrome headless với hồ sơ tạm đi qua hai trang HTTPS local, xác nhận tín hiệu chỉ là tên miền và từ chối SID sai. Kiểm tra tích hợp Chrome với Agent ghi nhận 2 giây hạn mức chung và 5 giây hạn mức học riêng, đồng thời chặn tab thường khi hết giờ chung và tiếp tục được khi quay lại tab học. Lượt pytest toàn dự án đạt **186 ca** trước đợt siết xác minh SID. Còn nghiệm thu SCM, Edge và cài đặt tiện ích trên Windows guest. Bản tiện ích giải nén dành cho thử nghiệm có kiểm soát. Người dùng cùng Windows SID có quyền thay tiện ích khi trình duyệt cho phép chế độ nhà phát triển.
 
@@ -584,7 +598,7 @@ Chrome trên HTTPS loopback với hồ sơ demo kiểm tra bố cục ở 320, 3
 
 ## Tích hợp server LAN/VM với giao diện trẻ (2026-11-25)
 
-Tích hợp trình khởi chạy LAN, tham số PowerShell, tài liệu và kiểm thử từ nhánh Adding-Lan-Conection-Suport vào bản có giao diện trẻ 7485280. Chế độ LAN hỗ trợ HTTPS IPv4/IPv6, gói cài đặt cho máy trẻ cùng SPKI pin, cơ sở dữ liệu và mật khẩu demo riêng. [Hướng dẫn LAN](../README.md#3-bật-máy-chủ-trong-openguard-kids)
+Tích hợp trình khởi chạy LAN, tham số PowerShell, tài liệu và kiểm thử từ nhánh Adding-Lan-Conection-Suport vào bản có giao diện trẻ 7485280. Chế độ LAN hỗ trợ HTTPS IPv4/IPv6, gói cài đặt cho máy trẻ cùng SPKI pin, cơ sở dữ liệu và mật khẩu demo riêng. [Hướng dẫn LAN](../README.md)
 
 Kiểm thử trên Windows với HTTPS loopback đã xác minh chứng chỉ đa SAN, xuất gói cài đặt, ghép đôi hai client mô phỏng, đồng bộ hạn mức và hành vi hiện tại của giao diện trẻ. Kết nối từ máy trẻ qua mạng LAN vật lý vẫn chờ thử với hai thiết bị.
 

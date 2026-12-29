@@ -1,0 +1,12 @@
+[2026-12-29T17:55:12.363] pending request seen by the parent: more_time None created 1798541695
+[2026-12-29T17:55:12.371] common pool before: {'base': 14400, 'reward': 0, 'consumed': 1484, 'reserved': 7, 'available': 12909}
+[2026-12-29T17:55:12.382] approved: HTTP 200
+[2026-12-29T17:55:17.999] common pool after: {'base': 14400, 'reward': 900, 'consumed': 1490, 'reserved': 15, 'available': 13795}
+[2026-12-29T17:55:18.062] same approval sent again: HTTP 200, reward now 900
+[2026-12-29T17:55:42.183] pending request seen by the parent: blocked_by_mistake example.org created 1798541739
+[2026-12-29T17:55:42.189] common pool before: {'base': 14400, 'reward': 900, 'consumed': 1514, 'reserved': 11, 'available': 13775}
+[2026-12-29T17:55:42.537] example.org before: refused
+[2026-12-29T17:55:42.564] approved: HTTP 200
+[2026-12-29T17:55:43.023] example.org resolves for the child 0.49 s after the approval
+[2026-12-29T17:55:46.401] common pool after: {'base': 14400, 'reward': 900, 'consumed': 1518, 'reserved': 7, 'available': 13775}
+[2026-12-29T17:55:46.464] same approval sent again: HTTP 200, reward now 900

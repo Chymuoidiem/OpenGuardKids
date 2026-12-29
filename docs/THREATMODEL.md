@@ -52,8 +52,8 @@ Các mã dưới đây tham chiếu [OWASP ASVS 5.0.0](https://asvs.owasp.org/) 
 - [x] **V7.4.1** Đăng xuất hoặc hết hạn làm phiên mất hiệu lực tại máy chủ. Kiểm tra cả thời điểm vừa hết hạn trong `test_auth_integration.py`.
 - [x] **V8.3.1** Máy chủ kiểm tra vai trò, quyền sở hữu và phạm vi thiết bị kể cả khi gọi thẳng API. Đối chiếu `test_policy_device_integration.py` và `test_task5.py`.
 - [x] **V12.1.1** Kênh HTTPS của dịch vụ đặt TLS tối thiểu 1.2. Kiểm tra kết nối, chứng chỉ và dấu vân tay trong `test_tls_integration.py` và `test_windows_agent.py`.
-- [ ] **V13, V14** Kiểm tra trên Windows sạch quyền đọc và ghi thư mục dịch vụ, việc khôi phục DNS sau khi gỡ và việc xóa dữ liệu trên máy từng ngoại tuyến.
-- [ ] **V14** Diễn tập khôi phục bản sao lưu cũ cùng nhật ký xóa hiện tại trên môi trường triển khai. Đảm bảo hồ sơ đã xóa không xuất hiện trở lại.
+- [x] **V13, V14** Trên máy ảo Windows 11: tài khoản trẻ không đọc được thư mục dữ liệu và không ghi được thư mục cài đặt ([20/12](evidence/vm/2026-12-20/E-checkchild.txt)), DNS trở về giá trị cũ sau khi gỡ và dữ liệu trên máy từng ngoại tuyến được xóa khi kết nối lại ([29/12](evidence/vm/2026-12-29/manifest.md)).
+- [x] **V14** Đã khôi phục bản sao lưu lấy trước khi xóa cùng nhật ký xóa hiện tại trên máy chủ thử nghiệm. Hồ sơ đã xóa không xuất hiện trở lại ([Z7](evidence/vm/2026-12-29/Z7-delete/Z7-after-restore.log)).
 - [ ] **V16.3.1** Kiểm tra độ đầy đủ của nhật ký xác thực. Mã hiện ghi đăng nhập thành công và khóa tài khoản, chưa xác nhận ghi từng lần thất bại riêng lẻ.
 
 Chi tiết về dữ liệu được lưu và quyền xem nằm trong [chính sách quyền riêng tư](PRIVACY.md). Khi nghiệm thu, dùng tài khoản giả và máy thử nghiệm được phép quản lý.

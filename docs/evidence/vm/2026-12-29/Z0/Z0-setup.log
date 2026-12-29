@@ -1,0 +1,20 @@
+[2026-12-29T17:21:59.732] test child created on the throw-away server: 21dce96f-5f12-4b53-9d2c-a3fb0632a401
+[2026-12-29T17:21:59.774] policy version 2: quota 180 s on weekdays and weekends, everything else default
+[2026-12-29T17:22:01.440] guest-host clock offset -4.3 ms (min rtt 1.0 ms)
+[2026-12-29T17:22:01.467] commit under test: merge of origin/main into fix/dns-offline-boot-db-locked; base 
+[2026-12-29T17:22:02.563] installed files equal to the merged source: 54; different: ['agent\\transport.py', 'server\\app\\reports.py']; only in the VM: []
+[2026-12-29T17:22:08.382] old device: 55beda71-08b0-43b3-8f4a-0c13c06d40d6
+new device: 240ab8aa-1f8b-4162-b7b8-60b1cc3d3653
+
+PSComputerName RunspaceId                           Value  
+-------------- ----------                           -----  
+OGK-Child-A    211a2bf5-419b-42da-b632-ceedb39e96e6 Running
+[2026-12-29T17:22:08.383] paired: device 240ab8aa-1f8b-4162-b7b8-60b1cc3d3653
+[2026-12-29T17:22:08.547] 2026-12-28 23:05:57,521 INFO Website filtering active on Ethernet.
+2026-12-28 23:06:55,472 INFO Service started under LocalSystem.
+2026-12-28 23:06:57,070 INFO Website filtering active on Ethernet.
+2026-12-28 23:07:32,746 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-28 23:07:32,809 WARNING Stopping the service because the tray is unavailable.
+2026-12-28 23:07:34,218 ERROR Could not restore lab DNS: CalledProcessError
+notepad.exe SHA-256 2D0B3948C1EDC5C6A1D1F3E3658613252CFBBFA1B98B46CB7CC8E5BF2EFB158F
+Microsoft Windows 11 Pro 10.0.26300

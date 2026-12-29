@@ -1,5 +1,27 @@
 # Ma trận yêu cầu OpenGuard Kids
 
+## Nghiệm thu trên máy ảo Windows 11 (từ 20 đến 29/12/2026)
+
+Máy ảo Hyper-V Windows 11 Pro, Agent cài dưới dạng dịch vụ, tài khoản trẻ là Standard User, máy chủ chạy trên máy thật cùng mạng. Dữ liệu thô nằm trong [docs/evidence/vm](evidence/vm/README.md), mỗi ngày đo có một bản kê. Kết quả đã điền vào cột **Nghiệm thu** của [bảng truy vết tổng hợp](#task-6--bảng-truy-vết-tổng-hợp-2026-11-14). Các mục ghi mốc tháng 11 phía dưới giữ nguyên làm lịch sử.
+
+| Tiêu chí trong đề | Kết quả đo | Trạng thái |
+|---|---|---|
+| Hạn mức 3 phút, máy phải khóa | Windows khóa sau 181,33 s với hạn mức 180 s ([Z1](evidence/vm/2026-12-29/manifest.md)) | PASS |
+| Ngoài lịch khóa trong 5 giây | Khóa sau 0,38 s khi hết khung giờ; đăng nhập lại bị khóa 5/5, tối đa 0,43 s ([Z3](evidence/vm/2026-12-29/manifest.md)) | PASS |
+| Cảnh báo còn 10, 5, 1 phút | Ghi đúng cả ba mốc, thấy được trong thông báo Windows ([Z2](evidence/vm/2026-12-29/manifest.md)) | PASS, có hai lỗi hiển thị: nội dung cũ hiện khoảng 5 s, và không thấy nếu trẻ tắt thông báo Windows |
+| `notepad.exe` đổi tên thành `game.exe` | Bị đóng theo SHA-256, lần mở lại bị đóng sau 0,19 s ([Z6](evidence/vm/2026-12-29/manifest.md)) | PASS |
+| Bộ 50 tên miền, ít nhất 95 % | 50/50, chặn nhầm 0/20 miền giáo dục, bổ sung 10/10 ([Z5](evidence/vm/2026-12-29/Z5-domains/Z5-60-domains.csv)) | PASS |
+| SafeSearch qua DNS | `nslookup` trả `forcesafesearch.google.com`; trang trạng thái của Google, YouTube, Bing xác nhận ([Z4](evidence/vm/2026-12-29/manifest.md)) | PASS |
+| Chính sách tới Máy Con trong 60 giây | 30/30 lần, p95 2,25 s, tối đa 4,19 s ([P8](evidence/vm/2026-12-28/manifest.md)) | PASS |
+| Lệnh khẩn dưới 5 giây | Khóa máy 30/30, tối đa 1,53 s. Mở giới hạn và cộng 15 phút: 29/30 mẫu mỗi loại ([LOCK, P9](evidence/vm/2026-12-28/manifest.md)) | PASS với khóa máy; hai lệnh còn lại có 1/30 mẫu vượt 5 s |
+| Sai số bộ đếm trong ±30 giây mỗi giờ | −9,5 s ([W-F1-02](evidence/vm/2026-12-28/WF102-full/)) | PASS |
+| Xóa toàn bộ dữ liệu trên máy chủ và Máy Con | Máy chủ còn 0 dòng ngay sau yêu cầu. Máy Con xác nhận sau 1,2 s khi có mạng, 3,6 s sau khi nối lại mạng ([Z7](evidence/vm/2026-12-29/manifest.md)) | PASS |
+| Gỡ Agent bằng mật khẩu phụ huynh | Mật khẩu sai bị từ chối. Mật khẩu đúng gỡ dịch vụ, dữ liệu, tường lửa, trả DNS cũ và thu hồi thiết bị; thư mục chương trình còn sót sau lần chạy đầu, chạy lại lệnh thì sạch ([Z8](evidence/vm/2026-12-29/manifest.md)) | PASS một phần |
+| Xin thêm giờ, báo chặn nhầm | Trẻ gửi từ bảng, thấy câu trả lời; tên miền mở được sau 0,49 s ([Z10](evidence/vm/2026-12-29/manifest.md)) | PASS |
+| Tạm nghỉ 2 giờ | Hiệu lực sau 0,25 s, không trừ giờ, hủy sau 0,44 s ([Z9](evidence/vm/2026-12-29/manifest.md)) | PASS |
+
+Chưa đo trên Windows thật: hết hạn chính sách sau 72 giờ, hai thiết bị cùng ngoại tuyến, lọc đường dẫn HTTPS trong lab, xoay pin chứng chỉ, ngủ/thức, VPN, nhiệm vụ thưởng giờ.
+
 ## Kết nối WebSocket của Máy Con (28/12/2026)
 
 | Phạm vi | Đã kiểm chứng | Còn cần kiểm tra |
@@ -198,7 +220,7 @@ Ngày lập: 2026-11-12. Phạm vi gồm toàn bộ DOCX gốc, các bổ sung M
 | DEL07 | B | M IV/XXVI/XXVIII: ARCHITECTURE/API/POLICY_PROTOCOL/TEST_PLAN, OpenAPI, scripts, .env.example | QA P01–P14 | V-DEL07: docs khớp implementation, secrets không commit, evidence manifest |
 | DEL08 | B | D1 được nhắc ở D T4R5, checklist bổ sung M XXX | QA P13/P14 | V-DEL08: 20 bước MP có expected/actual/evidence, chưa quay video |
 | FNL01 | B | BaoCao.docx 20–30 trang, phân công/% đóng góp — D T8R6 | QA sau P14, prompt riêng | V-FNL01: HOÃN ngoài đợt, giữ đủ đầu vào sau phát triển |
-| FNL02 | B | BaoCaoKyThuatMang.pdf M1–M6 — D T8R7 | QA sau P14, prompt riêng | V-FNL02: HOÃN; P13 chỉ công cụ/raw evidence, không viết PDF cuối |
+| FNL02 | B | BaoCaoKyThuatMang.pdf M1–M6 — D T8R7 | QA sau P14, prompt riêng | V-FNL02: đã có [BaoCaoKyThuatMang.pdf](BaoCaoKyThuatMang.pdf) với số đo M1–M6 |
 | FNL03 | B | Video 5–7 phút, phụ đề/thuyết minh Việt — D T8R11 | QA sau P14, prompt riêng | V-FNL03: HOÃN; checklist D1 sẵn sàng |
 
 ## Danh mục cấm và ràng buộc quy trình
@@ -311,16 +333,16 @@ Mốc khôi phục 21:07 UTC+7: W-F1-01 đến W-F1-07 vẫn **BLOCKED** vì cà
 
 | Yêu cầu | Bằng chứng tự động hoặc kiểm tra mã | Nghiệm thu Windows |
 |---|---|---|
-| F201, F210 | Hash đổi tên tệp giả, invalidation khi thay tệp, lỗi đọc, precedence, safety và dispatch adapter | **BLOCKED** · Notepad thật, SID/PID và bảo vệ process Windows |
-| F202 | Block event và IPC view chỉ mang dữ liệu tối thiểu, có lý do/quy tắc/người đặt. Kết thúc chỉ dùng handle đã kiểm tra | **BLOCKED** · SCM và cửa sổ Tray thật |
-| F203 | UDP/TCP loopback với DNS upstream mô phỏng, hậu tố, TTL, TCP fallback, timeout/FORMERR | **BLOCKED** · cổng 53 và resolver hệ thống của guest |
-| F204, DATA01 | 50/50 chính, 0/20 dương tính giả giáo dục, 10/10 bổ sung. 37/37 allow và 13/13 block trong bộ chính | **BLOCKED** · kiểm tra thao tác từ browser trong guest |
-| F205, NT06 | 226 mục, đủ sáu nhóm, nguồn và trạng thái, cổng trường khai báo và tài nguyên khẩn cấp ưu tiên | **BLOCKED** · tải tài nguyên và luồng khai báo từ browser |
-| F206 | CNAME/A/AAAA của Google/Bing/YouTube và ca cache qua loopback | **BLOCKED** · nslookup, cache hệ điều hành và giao diện trình duyệt |
-| F207 | DoH list, endpoint bổ sung, canary NXDOMAIN. PowerShell script qua parser | **BLOCKED** · Chrome/Edge Secure DNS thực tế |
-| F208, F211 | Script Administrator sao lưu, cấu hình NIC, phục hồi khi gỡ; agent chuyển tiếp khi fail-open/pause | **BLOCKED** · 8.8.8.8 từ Standard User, IPv4/IPv6, SCM recovery và rollback |
-| F209 | CONNECT, origin TLS thật, allow/block, CA sai, SNI ngoài phạm vi, proxy ngừng và dữ liệu request | **BLOCKED** · origin của nhóm, profile lab và thao tác cài/gỡ CA |
-| NT03, NT04, F404 | Ký/kiểm policy, event F3 bảy trường, child request/feedback qua bảng nghiệp vụ hiện có | **BLOCKED** · vòng đời policy→Tray→request trên guest |
+| F201, F210 | Hash đổi tên tệp giả, invalidation khi thay tệp, lỗi đọc, precedence, safety và dispatch adapter | PASS 29/12/2026 ([Z6](evidence/vm/2026-12-29/manifest.md)) |
+| F202 | Block event và IPC view chỉ mang dữ liệu tối thiểu, có lý do/quy tắc/người đặt. Kết thúc chỉ dùng handle đã kiểm tra | PASS 29/12/2026 ([Z6](evidence/vm/2026-12-29/manifest.md)) |
+| F203 | UDP/TCP loopback với DNS upstream mô phỏng, hậu tố, TTL, TCP fallback, timeout/FORMERR | PASS 28/12/2026 (UDP, TCP) và 29/12/2026 ([Z5](evidence/vm/2026-12-29/manifest.md)) |
+| F204, DATA01 | 50/50 chính, 0/20 dương tính giả giáo dục, 10/10 bổ sung. 37/37 allow và 13/13 block trong bộ chính | PASS 29/12/2026 ([Z5](evidence/vm/2026-12-29/manifest.md)) |
+| F205, NT06 | 226 mục, đủ sáu nhóm, nguồn và trạng thái, cổng trường khai báo và tài nguyên khẩn cấp ưu tiên | PASS 29/12/2026 với miền giáo dục và khẩn cấp; cổng trường khai báo chưa thử trên VM |
+| F206 | CNAME/A/AAAA của Google/Bing/YouTube và ca cache qua loopback | PASS 29/12/2026 ([Z4](evidence/vm/2026-12-29/manifest.md)) |
+| F207 | DoH list, endpoint bổ sung, canary NXDOMAIN. PowerShell script qua parser | PASS 23/12/2026 (Edge) và 28/12/2026 (Chrome) |
+| F208, F211 | Script Administrator sao lưu, cấu hình NIC, phục hồi khi gỡ; agent chuyển tiếp khi fail-open/pause | PASS 28/12/2026 ([Y2, Y4](evidence/vm/2026-12-28/manifest.md)); gỡ cài đặt: PASS một phần 29/12/2026 |
+| F209 | CONNECT, origin TLS thật, allow/block, CA sai, SNI ngoài phạm vi, proxy ngừng và dữ liệu request | NOT TESTED trên VM |
+| NT03, NT04, F404 | Ký/kiểm policy, event F3 bảy trường, child request/feedback qua bảng nghiệp vụ hiện có | PASS 29/12/2026 ([Z6, Z10](evidence/vm/2026-12-29/manifest.md)) |
 
 ## Task 5 — F3, F4 và F5
 
@@ -345,115 +367,116 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 
 | ID | Mức | Yêu cầu | Mã hiện thực | Test | Tự động | Nghiệm thu | Hạn chế còn tồn tại |
 |---|---|---|---|---|---|---|---|
-| ARC01 | B | Service LocalSystem, SCM recovery | agent/windows_service.py, scripts/Install-WindowsAgent.ps1 | test_windows_agent.py | PASS | BLOCKED (V-AG01) | Chưa chạy SCM thật |
-| ARC02 | B | Tray quyền user, IPC xác thực | agent/tray.py, agent/ipc.py | test_named_pipe_windows.py, test_windows_agent.py | PASS | BLOCKED (V-AG01) | Trẻ có thể can thiệp Tray của chính mình (#23 THREATMODEL) |
+| ARC01 | B | Service LocalSystem, SCM recovery | agent/windows_service.py, scripts/Install-WindowsAgent.ps1 | test_windows_agent.py | PASS | PASS ([VM 20/12](evidence/vm/2026-12-20/manifest.md)) | SCM khởi động lại sau 5 s rồi 30 s; quản trị viên vẫn dừng được dịch vụ |
+| ARC02 | B | Tray quyền user, IPC xác thực | agent/tray.py, agent/ipc.py | test_named_pipe_windows.py, test_windows_agent.py | PASS | PASS ([VM 20/12](evidence/vm/2026-12-20/manifest.md)) | Trẻ có thể can thiệp Tray của chính mình (#23 THREATMODEL) |
 | ARC03 | B | FastAPI TLS, SQLite WAL, phân trang, rate limit | server/app/main.py, db.py, http.py, serve.py | test_foundation.py, test_tls_integration.py | PASS | PASS (máy dev) | — |
 | ARC04 | B | Dashboard phụ huynh/trẻ trên điện thoại | dashboard/index.html, dashboard/dashboard.js | test_task6.py (CSP, sink); Chrome 390 px ở Task 5 | PASS | PASS (Task 5, Chrome) | Không kiểm tra lại bằng trình duyệt trong Task 6 |
 | ARC04 (thiết kế phụ huynh) | Theo yêu cầu | Màu theo chức năng, bố cục responsive và trạng thái có nhãn | dashboard/index.html, dashboard/dashboard.js | test_dashboard_shell.py và các ca UI-3 đến UI-6 | PASS | Chrome 320, 390, 768, 1024 và 1440 px | Kiểm tra bằng trình duyệt và dữ liệu thử nghiệm |
 | ARC04 (chế độ màu và giao diện trẻ) | Theo yêu cầu | Dashboard sáng/tối, child-view có mục yêu cầu riêng và các khu vực màu nhất quán | dashboard/index.html, dashboard/dashboard.js | test_dashboard_ui6.py và Chrome | PASS | Chrome ở 5 kích thước | Xác minh với hồ sơ và phiên thử nghiệm |
-| ARC05 | B | Cache/queue ProgramData, ACL | agent/storage.py, Install-WindowsAgent.ps1 | test_windows_agent.py (DPAPI user) | PASS | BLOCKED (V-AG01) | DPAPI LocalSystem chưa chạy thật |
+| ARC05 | B | Cache/queue ProgramData, ACL | agent/storage.py, Install-WindowsAgent.ps1 | test_windows_agent.py (DPAPI user) | PASS | PASS ([VM 20/12](evidence/vm/2026-12-20/manifest.md)) | Trẻ không đọc được ProgramData, không ghi được Program Files |
 | ARC06 | B | Stack và cấu trúc thư mục | toàn repo; `/dashboard` thêm ở Task 6 | test_task6.py::test_requirements_files_match_lock | PASS | PASS | Không dùng Jinja2/HTMX: trang tĩnh + JS cùng origin |
-| NET01 | B | Ghép đôi 8 ký tự 10 phút, fingerprint | server/app/devices.py, agent/runtime.py | test_policy_device_integration.py | PASS | BLOCKED (W-T5-01) | — |
-| NET02 | B | Heartbeat 60 s, quota đã dùng, GET policy khi lệch | agent_control.py, runtime.py | test_windows_agent.py, test_f1.py | PASS | BLOCKED (V-AG03, W-T5-02) | HTTPS loopback đã nhận quota từ bộ đếm. Cần đo chu kỳ trên guest. |
-| NET03 | B | WS lock/unlock/add15 < 5 s | agent_control.py, runtime.py, tray.py | test_windows_agent.py | PASS | BLOCKED (W-T5-03) | Chưa đo WTS lock |
-| NET04 | B | Offline cache, batch idempotency | storage.py, quota.py, agent_control.py | test_f1.py, test_task5.py, test_task6.py (headroom, crash) | PASS | BLOCKED (W-F1-04) | Đếm truy vấn DNS có thể thiếu khi offline rất lâu (D47) |
-| NET05 | B | N = 3 ngày fail-open | runtime.py (FRESH_SECONDS), quota.py | test_f1.py::test_policy_freshness_exact_72_hours_and_reboot | PASS | BLOCKED (W-F1-05) | Reboot offline → fail-open sớm (C04) |
-| NT01 | B | Icon, thông báo, màn hình giải thích, không ẩn | tray.py, notices.py, runtime.TrayBridge | test_windows_agent.py::test_freshness_and_tray_loss_suppress_lock | PASS | BLOCKED (V-AG01) | — |
+| NET01 | B | Ghép đôi 8 ký tự 10 phút, fingerprint | server/app/devices.py, agent/runtime.py | test_policy_device_integration.py | PASS | PASS ([VM 28/12](evidence/vm/2026-12-28/manifest.md), [29/12](evidence/vm/2026-12-29/manifest.md)) | — |
+| NET02 | B | Heartbeat 60 s, quota đã dùng, GET policy khi lệch | agent_control.py, runtime.py | test_windows_agent.py, test_f1.py | PASS | PASS ([VM 23/12](evidence/vm/2026-12-23/WF102-full/WF102-full-heartbeats.csv): 63 nhịp, trung vị 60,0 s) | — |
+| NET03 | B | WS lock/unlock/add15 < 5 s | agent_control.py, runtime.py, tray.py | test_windows_agent.py | PASS | PASS với khóa máy ([VM 28/12](evidence/vm/2026-12-28/manifest.md): 30/30, tối đa 1,53 s); mở giới hạn và cộng 15 phút đạt 29/30 mẫu mỗi loại | Mỗi loại có 1/30 mẫu vượt 5 s (13,2 s và 7,7 s) |
+| NET04 | B | Offline cache, batch idempotency | storage.py, quota.py, agent_control.py | test_f1.py, test_task5.py, test_task6.py (headroom, crash) | PASS | PASS với một máy ([VM 28/12](evidence/vm/2026-12-28/manifest.md), Y5) | Chưa thử hai máy cùng ngoại tuyến. Đếm truy vấn DNS có thể thiếu khi offline rất lâu (D47) |
+| NET05 | B | N = 3 ngày fail-open | runtime.py (FRESH_SECONDS), quota.py | test_f1.py::test_policy_freshness_exact_72_hours_and_reboot | PASS | NOT TESTED (cần chờ đủ 72 giờ thật) | Reboot offline → fail-open sớm (C04) |
+| NT01 | B | Icon, thông báo, màn hình giải thích, không ẩn | tray.py, notices.py, runtime.TrayBridge | test_windows_agent.py::test_freshness_and_tray_loss_suppress_lock | PASS | PASS ([VM 20/12](evidence/vm/2026-12-20/manifest.md), [29/12](evidence/vm/2026-12-29/manifest.md)) | — |
 | NT02 | B | Chỉ metadata | protocol.Event, models.events, filter_policy.event_domain | test_foundation.py, test_windows_agent.py, test_task5.py | PASS | PASS (schema/DB/log rà soát) | Log agent chỉ ghi loại lỗi (Task 6) |
-| NT03 | B | Xin giờ, báo chặn nhầm, phản hồi | agent_control.py, tray.py, dashboard | test_task5.py, test_f2.py | PASS | BLOCKED (V-AG02) | Xin giờ luôn là 15 phút, không chọn số phút |
-| NT04 | B | Giải thích khi chặn | filter_policy.Decision, runtime.record_block, lab_https.py | test_f2.py | PASS | BLOCKED (W-F2-APP/DNS) | NXDOMAIN không tạo trang chặn trong browser (giải thích qua Tray) |
+| NT03 | B | Xin giờ, báo chặn nhầm, phản hồi | agent_control.py, tray.py, dashboard | test_task5.py, test_f2.py | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/manifest.md): xin giờ và báo chặn nhầm) | Xin giờ luôn là 15 phút, không chọn số phút |
+| NT04 | B | Giải thích khi chặn | filter_policy.Decision, runtime.record_block, lab_https.py | test_f2.py | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/manifest.md)) | NXDOMAIN không tạo trang chặn trong browser. Lời giải thích hiện ở thông báo Windows và bảng của trẻ |
 | NT05 | B | Trẻ xem cùng báo cáo và nhật ký luật | reports.py, resources.audit_history (mở rộng Task 6) | test_task5.py, test_task6.py | PASS | PASS (API) | — |
-| NT06 | B | Miễn chặn trường/111/khẩn cấp | filter_policy (SAFETY_DOMAINS, verified_schools) | test_f2.py | PASS | BLOCKED (W-F2-DNS) | Không mở trình duyệt từ màn hình khóa Windows |
+| NT06 | B | Miễn chặn trường/111/khẩn cấp | filter_policy (SAFETY_DOMAINS, verified_schools) | test_f2.py | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/Z5-domains/Z5-safety.log): 111 và cảnh sát PCCC mở được, 20/20 miền giáo dục) | Không mở trình duyệt từ màn hình khóa Windows |
 
 ### F1
 
 | ID | Mức | Yêu cầu | Mã hiện thực | Test | Tự động | Nghiệm thu | Hạn chế còn tồn tại |
 |---|---|---|---|---|---|---|---|
-| F101 | B | Quota thường/cuối tuần; quota 3 phút khóa đúng hạn | server/app/quota.py, agent/quota.py | test_f1.py::test_exact_deadline_warnings_grace | PASS | BLOCKED (W-F1-01) | Dispatch 180,020 s đo trên host, không phải khóa WTS |
-| F102 | B | Lịch 7×48, ngoài lịch khóa ≤ 5 s | quota.Counter.step, dashboard | test_f1.py::test_all_336_schedule_slots_and_pause_expiry | PASS | BLOCKED (W-F1-06) | — |
-| F103 | B | Đếm dùng thật, idle > 5 phút, khóa | quota.py, activity_windows.py | test_f1.py (idle, giờ mô phỏng 14.400 khoảng) | PASS | BLOCKED (W-F1-02) | ±30 s/giờ chưa đo trên Windows |
-| F104 | B | Cảnh báo 10/5/1 phút, ân hạn 60 s | quota.py (warnings, grace_mode) | test_f1.py::test_exact_deadline_warnings_grace | PASS | BLOCKED (W-F1-01) | Dedup cảnh báo offline chỉ trên từng máy |
-| F105 | B | Chống chỉnh đồng hồ | quota.Counter.alert, runtime.now | test_f1.py::test_reboot_no_refund_rollback_and_sleep_fail_open | PASS | BLOCKED (W-F1-05) | C04 |
-| F106 | N | Ngân sách nhóm, hai bộ đếm | quota (pool group:*) | test_f1.py (các test group) | PASS | BLOCKED (W-F1-03) | Quy tắc nhóm theo tên có thể bị đổi tên (#24) |
+| F101 | B | Quota thường/cuối tuần; quota 3 phút khóa đúng hạn | server/app/quota.py, agent/quota.py | test_f1.py::test_exact_deadline_warnings_grace | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/manifest.md): khóa sau 181,33 s với hạn mức 180 s, 660,57 s với 660 s) | — |
+| F102 | B | Lịch 7×48, ngoài lịch khóa ≤ 5 s | quota.Counter.step, dashboard | test_f1.py::test_all_336_schedule_slots_and_pause_expiry | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/manifest.md): khóa sau 0,38 s khi hết khung giờ, đăng nhập lại bị khóa 5/5, tối đa 0,43 s) | — |
+| F103 | B | Đếm dùng thật, idle > 5 phút, khóa | quota.py, activity_windows.py | test_f1.py (idle, giờ mô phỏng 14.400 khoảng) | PASS | PASS ([VM 28/12](evidence/vm/2026-12-28/WF102-full/): lệch −9,5 s sau một giờ) | Chưa thử ngủ/thức vì máy ảo không có chế độ ngủ |
+| F104 | B | Cảnh báo 10/5/1 phút, ân hạn 60 s | quota.py (warnings, grace_mode) | test_f1.py::test_exact_deadline_warnings_grace | PASS | PASS về thời điểm ([VM 29/12](evidence/vm/2026-12-29/Z2-warnings/run3.log): đúng lúc còn 10, 5 và 1 phút) | Lỗi hiển thị: ở mốc sau, thông báo cũ hiện lại khoảng 5 s rồi mới tới nội dung đúng. Dedup cảnh báo offline chỉ trên từng máy |
+| F105 | B | Chống chỉnh đồng hồ | quota.Counter.alert, runtime.now | test_f1.py::test_reboot_no_refund_rollback_and_sleep_fail_open | PASS | PASS ([VM 21/12](evidence/vm/2026-12-21/manifest.md), [28/12](evidence/vm/2026-12-28/manifest.md)) | C04 |
+| F106 | N | Ngân sách nhóm, hai bộ đếm | quota (pool group:*) | test_f1.py (các test group) | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/Z6-app/Z6-group-run2.log): đóng sau 61,13 s với ngân sách 60 s, Windows không khóa) | Quy tắc nhóm theo tên có thể bị đổi tên (#24). Agent không đóng tệp của Windows trong C:\Windows |
 | F106 (giờ học website) | Theo yêu cầu | Chỉ dùng pool học khi tab HTTPS học tập ở tiền cảnh hoặc ứng dụng học đã duyệt | agent/browser_study.py, agent/study_extension, agent/quota.py, agent/runtime.py | test_study_time.py, test_profile_presets.py | PASS | Chrome với hồ sơ tạm, hai trang HTTPS local, kiểm tra SID | Còn nghiệm thu SCM và Edge trên guest |
 | F106 (nhóm trên dashboard) | Theo yêu cầu | Quy tắc mới chọn Học tập hoặc Giải trí, quy tắc cũ vẫn chỉnh được | dashboard/index.html, dashboard/dashboard.js | test_dashboard_ui3.py và Chrome | PASS | Chrome trên 5 kích thước viewport | Kết quả về thực thi hạn mức trên Agent ở dòng F106 |
 | F106 (lịch chung trên dashboard) | Theo yêu cầu | Lưu hạn mức chung khi để trống số phút và hai mốc giờ học, giữ giá trị 0 và xác thực khung giờ riêng | dashboard/index.html, dashboard/dashboard.js | test_dashboard_ui3.py và Chrome | PASS | Chrome trong hồ sơ thử nghiệm | Không đổi định dạng chính sách và lịch tuần |
-| F107 | T | Thưởng giờ theo nhiệm vụ | quota.py tasks/reward | test_f1.py::test_tasks_pause_scope_and_reward_concurrent | PASS | BLOCKED (W-F1-07) | — |
-| F108 | B | Quota chung, lease online/offline, chống double spend | quota.reserve/settle, Counter.renew | test_f1.py và test_sync_fixes.py | PASS | BLOCKED (W-F1-04) | Hai thiết bị trong bài API nhận lại hạn mức chung hoặc nhóm sau đối soát |
-| F109 | B | Reset theo múi giờ, tách nửa đêm | quota.local_day, day_bounds | test_f1.py::test_midnight_weekday_weekend_and_offline_grants | PASS | BLOCKED (W-F1-05) | — |
+| F107 | T | Thưởng giờ theo nhiệm vụ | quota.py tasks/reward | test_f1.py::test_tasks_pause_scope_and_reward_concurrent | PASS | NOT TESTED trên VM | — |
+| F108 | B | Quota chung, lease online/offline, chống double spend | quota.reserve/settle, Counter.renew | test_f1.py và test_sync_fixes.py | PASS | NOT TESTED trên hai máy thật | Hai thiết bị trong bài API nhận lại hạn mức chung hoặc nhóm sau đối soát |
+| F109 | B | Reset theo múi giờ, tách nửa đêm | quota.local_day, day_bounds | test_f1.py::test_midnight_weekday_weekend_and_offline_grants | PASS | NOT TESTED trên VM | — |
 | F110 | B | Không giới hạn, UI quota/lịch | schemas.Quota (null), dashboard | test_f1.py::test_multi_pool_atomic_decrease_and_unlimited | PASS | PASS (API + Chrome Task 5) | — |
-| F1-EYE | T | Nhắc nghỉ mắt 20-20-20 | quota.Counter (eye_seconds) | test_f1.py::test_idle_lock_pause_schedule_and_eye | PASS | BLOCKED (W-F1-07) | — |
-| F1-PAUSE | T | Parent pause 2 giờ | quota.pause, runtime | test_f1.py, test_task6.py (audit trẻ) | PASS | BLOCKED (W-F1-07) | — |
+| F1-EYE | T | Nhắc nghỉ mắt 20-20-20 | quota.Counter (eye_seconds) | test_f1.py::test_idle_lock_pause_schedule_and_eye | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/Z10-request/Z10-eye-reminder-board.png)) | — |
+| F1-PAUSE | T | Parent pause 2 giờ | quota.pause, runtime | test_f1.py, test_task6.py (audit trẻ) | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/Z9-pause/Z9-pause.log): hiệu lực sau 0,25 s, hủy sau 0,44 s) | Chưa chờ hết đủ 2 giờ trên VM |
 
 ### F2
 
 | ID | Mức | Yêu cầu | Mã hiện thực | Test | Tự động | Nghiệm thu | Hạn chế còn tồn tại |
 |---|---|---|---|---|---|---|---|
-| F201 | B | Allow/block theo tên + SHA-256, đổi tên vẫn nhận | filter_policy.decide_app, executable.py | test_f2.py, test_task6.py | PASS | BLOCKED (W-F2-APP) | — |
-| F202 | B | Kết thúc tiến trình + giải thích | activity_windows.block_group, runtime | test_f2.py::test_process_dispatch_needs_verified_identity_and_success | PASS | BLOCKED (W-F2-APP) | — |
-| F203 | B | DNS 127.0.0.1:53 UDP/TCP, tên miền con | agent/dns_proxy.py | test_f2.py (UDP/TCP, nhãn) | PASS | BLOCKED (W-F2-DNS) | — |
-| F204 | B | ≥ 95% bộ 50, 0 FP giáo dục | domain_catalog.csv, DomainFilter | test_f2.py::test_domain_case (60 ca) | PASS: chính 50/50 (37 allow, 13 block), FP giáo dục 0/20, bổ sung 10/10 | BLOCKED (browser) | — |
+| F201 | B | Allow/block theo tên + SHA-256, đổi tên vẫn nhận | filter_policy.decide_app, executable.py | test_f2.py, test_task6.py | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/Z6-app/Z6-rename.log): Notepad đổi tên game.exe vẫn bị đóng) | — |
+| F202 | B | Kết thúc tiến trình + giải thích | activity_windows.block_group, runtime | test_f2.py::test_process_dispatch_needs_verified_identity_and_success | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/Z6-app/Z6-3-second-start.png)) | — |
+| F203 | B | DNS 127.0.0.1:53 UDP/TCP, tên miền con | agent/dns_proxy.py | test_f2.py (UDP/TCP, nhãn) | PASS | PASS ([VM 28/12](evidence/vm/2026-12-28/manifest.md), [29/12](evidence/vm/2026-12-29/manifest.md)) | — |
+| F204 | B | ≥ 95% bộ 50, 0 FP giáo dục | domain_catalog.csv, DomainFilter | test_f2.py::test_domain_case (60 ca) | PASS: chính 50/50 (37 allow, 13 block), FP giáo dục 0/20, bổ sung 10/10 | PASS ([VM 29/12](evidence/vm/2026-12-29/Z5-domains/Z5-60-domains.csv): 50/50, chặn 13/13, chặn nhầm 0/20 miền giáo dục, bổ sung 10/10) | Đo bằng tài khoản trẻ qua trình phân giải của Windows |
 | F205 | B | Sáu nhóm, ≥ 200 mục | agent/domain_catalog.csv (229 mục) | test_f2.py::test_catalog_safety_and_metadata | PASS | PASS | — |
 | F205 (mở rộng UI) | Theo yêu cầu | Ba danh mục bổ sung, công tắc và gán danh mục theo tên miền | agent/filter_policy.py, server/app/schemas.py, dashboard | test_profile_presets.py, test_f2.py | PASS (API và ra quyết định) | Chrome qua HTTPS loopback | DNS Proxy trên Windows guest còn chờ |
-| F206 | B | SafeSearch bằng DNS | filter_policy.SAFE_SEARCH, DNSProxy.rewrite | test_f2.py::test_dns_safesearch_warm_cache | PASS | BLOCKED (W-F2-SAFE) | Chỉ Google/Bing/YouTube |
-| F207 | N | DoH: endpoint, canary, chính sách browser | filter_policy.DOH_*, Set-F2LabNetwork.ps1 | test_f2.py | PASS | BLOCKED (W-F2-DOH) | DoH tùy chỉnh/VPN |
+| F206 | B | SafeSearch bằng DNS | filter_policy.SAFE_SEARCH, DNSProxy.rewrite | test_f2.py::test_dns_safesearch_warm_cache | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/manifest.md): nslookup và trang trạng thái trong Edge) | Chỉ Google/Bing/YouTube |
+| F207 | N | DoH: endpoint, canary, chính sách browser | filter_policy.DOH_*, Set-F2LabNetwork.ps1 | test_f2.py | PASS | PASS với Edge ([VM 23/12](evidence/vm/2026-12-23/manifest.md)) và Chrome ([28/12](evidence/vm/2026-12-28/manifest.md)) | DoH tùy chỉnh trong ứng dụng khác, proxy và VPN |
 | F208 | N | Chặn đổi DNS thủ công | Set-F2LabNetwork.ps1, connection_cutter.py, Standard User | test_connection_cutter.py | PASS | PASS (VM 28/12/2026) | Đã thêm luật firewall cổng 53/853 theo SID của trẻ (D111); đo trên VM 28/12/2026: trẻ vượt được 0/8 đường (trước 8/8), đổi DNS card bị từ chối |
-| F209 | T | Proxy HTTPS lọc đường dẫn (lab) | agent/lab_https.py | test_f2.py::test_lab_https_connect_tls_and_privacy | PASS | BLOCKED (W-F2-HTTPS) | Proxy/CA cấu hình và gỡ thủ công |
-| F210 | B | Thứ tự an toàn > hash > tên > nhóm > mặc định | filter_policy, activity_windows (Task 6: chủ sở hữu tệp) | test_f2.py::test_app_priority_and_safety, test_task6.py | PASS | BLOCKED (W-T6-04) | — |
-| F211 | B | Khôi phục DNS, giới hạn DoH | Set-F2LabNetwork.ps1, Install (RemoveService) | Kiểm tra cú pháp PowerShell | NOT TESTED | BLOCKED (W-T5-05) | — |
-| F2-TTL | B (từ F106/F204) | Quota trò chơi web hết khi đã có cache DNS | dns_proxy.clamp_ttl (Task 6) | test_task6.py::test_budgeted_categories_get_short_dns_ttl | PASS | BLOCKED (W-T6-05) | Có xử lý TCP IPv4 theo D68, cần đo trên VM |
+| F209 | T | Proxy HTTPS lọc đường dẫn (lab) | agent/lab_https.py | test_f2.py::test_lab_https_connect_tls_and_privacy | PASS | NOT TESTED trên VM | Proxy/CA cấu hình và gỡ thủ công |
+| F210 | B | Thứ tự an toàn > hash > tên > nhóm > mặc định | filter_policy, activity_windows (Task 6: chủ sở hữu tệp) | test_f2.py::test_app_priority_and_safety, test_task6.py | PASS | PASS với luật mã băm ([VM 29/12](evidence/vm/2026-12-29/Z6-app/Z6-rename.log)) | Các mức ưu tiên còn lại kiểm bằng ca tự động |
+| F211 | B | Khôi phục DNS, giới hạn DoH | Set-F2LabNetwork.ps1, Install (RemoveService) | Kiểm tra cú pháp PowerShell | NOT TESTED | PASS một phần ([VM 29/12](evidence/vm/2026-12-29/manifest.md)): mật khẩu sai bị từ chối, DNS và tường lửa trả về như cũ; lần chạy đầu còn sót thư mục chương trình | Máy khởi động khi chưa có mạng tự lấy lại DNS sau khoảng 2 s (D110) |
+| F2-TTL | B (từ F106/F204) | Quota trò chơi web hết khi đã có cache DNS | dns_proxy.clamp_ttl (Task 6) | test_task6.py::test_budgeted_categories_get_short_dns_ttl | PASS | NOT TESTED trên VM | Có xử lý TCP IPv4 theo D68, cần đo trên VM |
 | DATA01 | B | Bộ 50 + 10 domain an toàn | tests/f2_domains.csv | test_f2.py::test_domain_suite_sizes | PASS | PASS | — |
 
 ### F3, F4, F5
 
 | ID | Mức | Yêu cầu | Mã hiện thực | Test | Tự động | Nghiệm thu | Hạn chế còn tồn tại |
 |---|---|---|---|---|---|---|---|
-| F301 | B | Event đúng 7 trường, 9 loại, subject tên app hoặc eTLD+1 | models.events, protocol.Event, migration 0005 | test_foundation.py, test_windows_agent.py, test_task5.py | PASS | Chưa chạy trên guest | Đã kiểm migration, chuẩn hóa subject cũ và retry lô giữ nguyên ID. |
+| F301 | B | Event đúng 7 trường, 9 loại, subject tên app hoặc eTLD+1 | models.events, protocol.Event, migration 0005 | test_foundation.py, test_windows_agent.py, test_task5.py | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/manifest.md)) | Đã kiểm migration, chuẩn hóa subject cũ và retry lô giữ nguyên ID. |
 | F302 | B | Dashboard ngày/tuần, top 10, số lần chặn, yêu cầu | reports.py, dashboard | test_task5.py | PASS | PASS (API + Chrome Task 5) | Top app cập nhật muộn khi máy offline |
-| F303 | B | "Hôm nay em đã dùng gì" cùng dữ liệu | reports.report, dashboard chế độ trẻ, tray | test_task5.py | PASS | BLOCKED (W-T5-06 cho Tray) | — |
+| F303 | B | "Hôm nay em đã dùng gì" cùng dữ liệu | reports.report, dashboard chế độ trẻ, tray | test_task5.py | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/Z10-request/Z10-3-child-report.png)) | — |
 | F303 (danh mục hôm nay) | Theo yêu cầu | Hai nhóm trạng thái website và nguồn thời gian còn lại ở giao diện phụ huynh và trẻ | server/app/reports.py, dashboard/index.html, dashboard/dashboard.js | test_dashboard_shell.py, test_profile_presets.py | PASS | Chrome với dữ liệu thử ở 320 và 1440 px | — |
-| F304 | B | Retention 90 ngày, nút xóa server + agent | privacy.py, storage.prune, runtime._deletion_control | test_task5.py, test_task6.py (khôi phục backup) | PASS | BLOCKED (W-T5-04) | Không thể xác nhận xóa máy không bao giờ kết nối lại |
+| F304 | B | Retention 90 ngày, nút xóa server + agent | privacy.py, storage.prune, runtime._deletion_control | test_task5.py, test_task6.py (khôi phục backup) | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/manifest.md): máy chủ 0 dòng ngay, Máy Con xóa sau 1,2 s khi có mạng và 3,6 s sau khi nối lại) | Không thể xác nhận xóa máy không bao giờ kết nối lại |
 | F305 | B | PRIVACY.md dạng bảng + bản cho trẻ | docs/PRIVACY.md, PRIVACY_CHILD.md | Rà soát tài liệu | PASS | PASS | — |
 | F306 | N | Xuất báo cáo tuần CSV | reports.weekly_csv | test_task5.py | PASS | PASS | — |
-| F307 | T | Nhắc mắt 20-20-20 | xem F1-EYE | xem F1-EYE | PASS | BLOCKED | — |
+| F307 | T | Nhắc mắt 20-20-20 | xem F1-EYE | xem F1-EYE | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/Z10-request/Z10-eye-reminder-board.png)) | — |
 | F401 | B | 1 phụ huynh : n trẻ : m thiết bị | models.py | test_policy_device_integration.py | PASS | PASS | — |
-| F402 | B | Policy ≤ 60 s; lệnh khẩn ≤ 5 s | agent_control (WSS hint + poll 2 s), runtime | test_windows_agent.py; công cụ benchmark_m4.py | PASS (chức năng) | BLOCKED (W-T5-02/03) | Chưa có số đo SLA |
-| F403 | B | Version + HMAC, từ chối sửa đổi/rollback | policy.py, runtime.verify | test_foundation.py, test_windows_agent.py | PASS | PASS (logic); cache trên VM BLOCKED | — |
+| F402 | B | Policy ≤ 60 s; lệnh khẩn ≤ 5 s | agent_control (WSS hint + poll 2 s), runtime | test_windows_agent.py; công cụ benchmark_m4.py | PASS (chức năng) | PASS ([VM 28/12](evidence/vm/2026-12-28/manifest.md)): chính sách 30/30, tối đa 4,19 s; khóa máy 30/30, tối đa 1,53 s | Mở giới hạn và cộng 15 phút: mỗi loại 1/30 mẫu vượt 5 s |
+| F403 | B | Version + HMAC, từ chối sửa đổi/rollback | policy.py, runtime.verify | test_foundation.py, test_windows_agent.py | PASS | PASS (logic). Chưa thử sửa cache trên VM | — |
 | F404 | B | Audit ai/lúc nào/IP/cũ-mới, trẻ xem | http.audit, resources.audit_history | test_foundation.py, test_task5.py, test_task6.py | PASS | PASS | — |
-| F405 | N | Gỡ bằng mật khẩu phụ huynh tại máy, có log | devices.authorize_uninstall, agent/uninstall.py | test_task5.py | PASS | BLOCKED (W-T5-05) | Gỡ offline bằng Admin không thu hồi token ngay |
-| F406 | T | Tạm nghỉ 2 giờ có log | xem F1-PAUSE | xem F1-PAUSE | PASS | BLOCKED | — |
-| F407 | B | unlock 15 phút, vòng đời yêu cầu, chống lặp lệnh | agent_control, runtime._command | test_windows_agent.py | PASS | BLOCKED (W-T5-03) | — |
+| F405 | N | Gỡ bằng mật khẩu phụ huynh tại máy, có log | devices.authorize_uninstall, agent/uninstall.py | test_task5.py | PASS | PASS một phần ([VM 29/12](evidence/vm/2026-12-29/manifest.md)): mật khẩu sai bị từ chối, DNS và tường lửa trả về như cũ; lần chạy đầu còn sót thư mục chương trình | Gỡ offline bằng Admin không thu hồi token ngay |
+| F406 | T | Tạm nghỉ 2 giờ có log | xem F1-PAUSE | xem F1-PAUSE | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/Z9-pause/Z9-pause.log)) | — |
+| F407 | B | unlock 15 phút, vòng đời yêu cầu, chống lặp lệnh | agent_control, runtime._command | test_windows_agent.py | PASS | PASS ([VM 28/12](evidence/vm/2026-12-28/manifest.md): đăng nhập lại bị khóa 30/30, hủy khóa 30/30) | — |
 | F501 | B | Argon2id, ≥ 10 ký tự, khóa 15 phút/5 lần, rate limit IP | security.py, auth.py | test_auth_integration.py | PASS | PASS | — |
 | F502 | T | TOTP + recovery | auth.py | test_auth_integration.py, test_task5.py | PASS | PASS | — |
 | F503 | B | Cookie, 12 giờ, logout server, CSRF | http.py, auth.py | test_auth_integration.py | PASS | PASS | — |
-| F504 | B | TLS 1.2+, pinning | serve.py, transport.py | test_tls_integration.py, test_windows_agent.py | PASS | BLOCKED (V-AG06 xoay pin) | — |
+| F504 | B | TLS 1.2+, pinning | serve.py, transport.py | test_tls_integration.py, test_windows_agent.py | PASS | PASS khi ghép đôi trên VM. Xoay pin NOT TESTED trên VM | — |
 | F505 | B | Access 15 phút + refresh, thu hồi | devices.py | test_policy_device_integration.py | PASS | PASS | — |
-| F506 | B | AES-GCM, khóa env/DPAPI, hash bí mật | security.py, storage.DPAPI | test_foundation.py | PASS | PASS (server); DPAPI LocalSystem BLOCKED | — |
+| F506 | B | AES-GCM, khóa env/DPAPI, hash bí mật | security.py, storage.DPAPI | test_foundation.py | PASS | PASS (server); dịch vụ LocalSystem dùng kho DPAPI trên VM ([20/12](evidence/vm/2026-12-20/manifest.md)) | — |
 | F507 | B | parent/child-view/admin, ownership ở truy vấn | http.child_query/device_query | test_auth_integration.py, test_policy_device_integration.py, test_task6.py | PASS | PASS | — |
-| F508 | B | Trẻ Standard User, ACL | Install-WindowsAgent.ps1, Console.token | Test-WindowsAgentVm.ps1 (chưa chạy) | NOT TESTED | BLOCKED (V-AG01) | — |
+| F508 | B | Trẻ Standard User, ACL | Install-WindowsAgent.ps1, Console.token | Test-WindowsAgentVm.ps1 (chưa chạy) | NOT TESTED | PASS ([VM 20/12](evidence/vm/2026-12-20/E-checkchild.txt), [23/12](evidence/vm/2026-12-23/manifest.md)) | — |
 | F509 | B | STRIDE ≥ 8, trẻ tấn công, stalkerware | docs/THREATMODEL.md (14 + 11 phát hiện) | Rà soát | PASS | PASS | — |
-| F510 | B | Không chế độ ẩn, thiếu icon thì dừng | windows_service.Console, runtime.TrayBridge, tray.py | test_windows_agent.py | PASS ở bộ giám sát với Windows API mô phỏng | BLOCKED (V-AG04) | Cần quan sát SCM và hoàn nguyên DNS khi Tray mất trên guest. |
-| F511 | B | IPC xác thực, redaction, kiểm tra server-side | ipc.py, http.py | test_named_pipe_windows.py, test_auth_integration.py | PASS | BLOCKED (W-T6-01) | — |
+| F510 | B | Không chế độ ẩn, thiếu icon thì dừng | windows_service.Console, runtime.TrayBridge, tray.py | test_windows_agent.py | PASS ở bộ giám sát với Windows API mô phỏng | PASS ([VM 21/12](evidence/vm/2026-12-21/B9b/), [28/12](evidence/vm/2026-12-28/manifest.md)) | Tắt khay thì lọc ngừng khoảng 1,8 s cho tới khi khay chạy lại |
+| F511 | B | IPC xác thực, redaction, kiểm tra server-side | ipc.py, http.py | test_named_pipe_windows.py, test_auth_integration.py | PASS | PASS (tự động). Chưa thử tiến trình giả trên VM | — |
 
 ### M1–M6, bàn giao, danh mục cấm
 
 | ID | Mức | Yêu cầu | Hiện trạng | Nghiệm thu |
 |---|---|---|---|---|
-| M01 | B | Luồng gói tin + Wireshark/tcpdump | DNS proxy loopback có thể capture bằng Wireshark/pktmon trong guest; chưa có capture | BLOCKED |
-| M02 | B | So sánh hosts/DNS proxy/HTTP(S) proxy/WFP | Có DNS proxy và proxy HTTPS lab để đo; cần số đo M3/M4 | NOT TESTED |
-| M03 | B | ≥ 7 đường vòng | Checklist 9 kỹ thuật; giới hạn đã biết #2, #3, #20, #23–25 trong THREATMODEL | BLOCKED |
-| M04 | B | CPU/RAM, DNS p50/p95, policy latency, ≥ 30 mẫu | `scripts/benchmark_m4.py` (mới, có test logic); chưa có số đo | BLOCKED |
-| M05 | B | Mất mạng, server down, agent bị kết thúc | Hành vi đã thiết kế và có test mô phỏng; chưa đo thời gian phục hồi thật | BLOCKED |
-| M06 | B | Monotonic, server time, ngưỡng | Có hiện thực và test giả lập (120 s, 72 h) | BLOCKED (W-F1-05) |
-| DEL01 | B | Agent + requirements.txt + hướng dẫn | `agent/requirements.txt` (Task 6), WINDOWS_AGENT.md | BLOCKED (cài máy sạch) |
+| M01 | B | Luồng gói tin + Wireshark/tcpdump | Bắt gói trên loopback và card mạng bằng tshark/Wireshark ([23/12](evidence/vm/2026-12-23/manifest.md), [28/12](evidence/vm/2026-12-28/manifest.md)) | PASS |
+| M02 | B | So sánh hosts/DNS proxy/HTTP(S) proxy/WFP | So sánh năm tiêu chí và số đo đi kèm trong [báo cáo kỹ thuật mạng](BaoCaoKyThuatMang.pdf) | PASS |
+| M03 | B | ≥ 7 đường vòng | Đã thử các đường vòng bằng tài khoản trẻ, gồm đổi DNS, DoH, DoT, truy cập bằng IP, Safe Mode, tài khoản khác, tắt dịch vụ và khay ([bản kê](evidence/vm/README.md)). VPN chưa thử | PASS |
+| M04 | B | CPU/RAM, DNS p50/p95, policy latency, ≥ 30 mẫu | CPU, RAM, DNS và độ trễ chính sách với ít nhất 30 mẫu mỗi phép đo ([28/12](evidence/vm/2026-12-28/manifest.md)) | PASS |
+| M05 | B | Mất mạng, server down, agent bị kết thúc | Mất mạng, máy chủ dừng, Agent bị kết thúc: ba lượt mỗi ca ([Y5](evidence/vm/2026-12-28/manifest.md)) | PASS |
+| M06 | B | Monotonic, server time, ngưỡng | Lùi 3 giờ và tiến 1 ngày ([21/12](evidence/vm/2026-12-21/manifest.md), [23/12](evidence/vm/2026-12-23/manifest.md), [28/12](evidence/vm/2026-12-28/manifest.md)) | PASS |
+| DEL01 | B | Agent + requirements.txt + hướng dẫn | `agent/requirements.txt`, WINDOWS_AGENT.md, cài gói Máy Con bằng launcher trên VM ngày 28/12/2026 | PASS (VM) |
 | DEL02 | B | Server, migration, seed, tài khoản demo | Migration 0007 (`cancel_unlock`) qua upgrade → downgrade 0006 → upgrade trên DB sạch (19/12/2026). Tài khoản mặc định và tạo tài khoản trong launcher ghi trong README (D98) | PASS |
 | DEL03 | B | `/dashboard` dùng được trên điện thoại | Thư mục `/dashboard` (Task 6); 390 px ở Task 5 | PASS |
-| DEL04 | B | ≥ 15 unit + 5 tích hợp, ảnh kết quả | Bộ test tự động và [lệnh xuất JUnit](TEST_PLAN.md) | PASS (ảnh chụp do nhóm tạo khi nộp) |
-| DEL05 | B | PRIVACY (+ bản trẻ), THREATMODEL, AI_USAGE | Có đủ; AI_USAGE cần nhóm bổ sung tên công cụ các phiên trước | PASS (nội dung kỹ thuật) |
+| DEL04 | B | ≥ 15 unit + 5 tích hợp, ảnh kết quả | 406 ca tự động đạt ngày 29/12/2026, [ảnh kết quả](../tests/pytest-results.png), [lệnh chạy](TEST_PLAN.md#cách-chạy) | PASS |
+| DEL05 | B | PRIVACY (+ bản trẻ), THREATMODEL, AI_USAGE | PRIVACY (có bản cho trẻ), THREATMODEL, [AI_USAGE](AI_USAGE.md) có bảng phần dùng AI, công cụ và cách kiểm chứng | PASS |
 | DEL06 | B | README cài trong 15 phút | Một launcher chung, tách dữ liệu vào data/, giữ launcher riêng trong gói Máy Con; chưa đo thời gian trên máy sạch | NOT TESTED |
 | DEL07 | B | ARCHITECTURE/API/POLICY_PROTOCOL/TEST_PLAN, .env.example | Có đủ (TEST_PLAN, .env.example thêm ở Task 6) | PASS |
 | DEL08 | B | Video demo D1 dài 5–7 phút | Kiểm tra video có phụ đề hoặc thuyết minh tiếng Việt | Bản mã nguồn chưa kèm video |
-| FNL01–03 | B | BaoCao.docx, BaoCaoKyThuatMang.pdf, video | Hoãn theo yêu cầu đợt phát triển | NOT TESTED (hoãn) |
+| FNL01, FNL03 | B | BaoCao.docx, video | Làm ngoài đợt phát triển | NOT TESTED (hoãn) |
+| FNL02 | B | [BaoCaoKyThuatMang.pdf](BaoCaoKyThuatMang.pdf), nguồn LaTeX trong `docs/report` | Đo trên máy ảo từ 20 đến 28/12/2026 | Đã có bản PDF |
 | BAN01–10 | C | Danh mục cấm | Quét mã/dependency Task 6: không có keylogger, chụp màn hình, đọc nội dung, ẩn tiến trình, URL đầy đủ, analytics; telemetry framework tắt cố định | PASS (rà soát mã); BAN05 phụ thuộc quy trình nhóm |
 
 ## Bổ sung 19/12/2026 · Ghi chú kiểm thử 18/12
