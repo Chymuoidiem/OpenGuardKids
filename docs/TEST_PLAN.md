@@ -1,6 +1,16 @@
 # Kế hoạch kiểm thử
 
-Cập nhật 2026-11-14 (Task 6). Quy tắc: chỉ ghi PASS cho bài đã chạy và có bằng chứng; bài cần Windows thật ghi BLOCKED cho tới khi chạy trong VM được ủy quyền; không dùng mock để kết luận nghiệm thu Windows.
+## Kiểm tra lại sau khi sửa WebSocket (đợt chạy bắt đầu 28/12/2026)
+
+Bộ kiểm thử của bản nộp đạt **396/396 ca** trong một lần chạy trên Windows với Python 3.13.12. Hai ca mới trong `tests/test_windows_agent.py` kiểm tra Agent gửi xong yêu cầu HTTP Upgrade trước khi đọc TLS và kết thúc được luồng đọc khi đóng kết nối sớm. Nhóm Windows Agent, TLS và trình cài đặt trên Bright đạt **49/49 ca** với Python 3.14.3.
+
+Trước khi sửa, 2 trong 40 lần mở WSS trên loopback hết thời gian chờ. Sau khi sửa, cả 6 lượt thử độc lập, mỗi lượt 50 kết nối, đều nhận đủ thông báo `control_changed`. Máy chủ vẫn giới hạn 60 lần mở WSS mỗi phút cho mỗi IP. Các phép thử dùng dữ liệu giả. [Nghiệm thu trên Windows](#nghiệm-thu-trên-windows) vẫn cần hai máy thử.
+
+Bản nộp cũng đạt **396/396 ca trong 354,12 giây** khi chạy lại trên Windows với Python 3.14.3. [Ảnh kết quả](../tests/pytest-results.png)
+
+## Kết quả ngày 28/12/2026
+
+Bản nộp đồng bộ từ `09323d9` đã đạt **394/394 ca** sau khi chạy lại các nhóm cần môi trường Windows đầy đủ. Bốn nhóm dùng Python 3.13 đạt lần lượt 152, 65, 62 và 81 ca. Nhóm `test_f1.py` dùng Python 3.14 đạt 34 ca, gồm phép thử một giờ bằng đồng hồ mô phỏng. Việc khóa phiên Windows thật và thay đổi DNS vẫn cần [nghiệm thu trên máy thử](#nghiệm-thu-trên-windows).
 
 ## Cách chạy
 
@@ -23,7 +33,7 @@ Suite chạy trên Windows (dùng DPAPI, named pipe, API đồng hồ Windows c�
 | Network (an toàn) | DNS UDP/TCP qua loopback với upstream mô phỏng, bộ 50 + 10 domain, TTL, proxy HTTPS lab với CA tạm, TLS/SPKI/WSS | `test_f2.py`, `test_tls_integration.py`, `test_windows_agent.py` | Máy dev, chỉ loopback |
 | Migration | upgrade → check → downgrade → upgrade, WAL/FK, bảng events đúng bảy cột | `test_foundation.py::test_migration...` + chạy tay bằng `alembic` trên DB sạch | Máy dev |
 | Dashboard | Trang phục vụ cùng origin, CSP, không sink HTML; luồng Chrome với API thật đã kiểm tra ở Task 5 | `test_task6.py`, `test_f1.py::test_f1_page...` | Máy dev |
-| Windows E2E | SCM/Tray, khóa phiên thật, DNS hệ thống, browser, hai VM, gỡ cài đặt, M1–M6 | [WINDOWS_E2E_CHECKLIST.md](WINDOWS_E2E_CHECKLIST.md) | **BLOCKED** — chưa có VM |
+| Windows E2E | SCM/Tray, khóa phiên thật, DNS hệ thống, browser, hai VM, gỡ cài đặt, M1–M6 | [Nghiệm thu trên Windows](#nghiệm-thu-trên-windows) | Nghiệm thu riêng trên VM được phép |
 
 ## Bao phủ 28 chủ đề unit (MASTER §28.1)
 
@@ -67,9 +77,27 @@ Suite chạy trên Windows (dùng DPAPI, named pipe, API đồng hồ Windows c�
 
 ## Nghiệm thu dashboard
 
-- Dùng HTTPS và dữ liệu giả để kiểm tra đăng nhập, đổi hồ sơ, chế độ xem của trẻ, lưu quy tắc, báo cáo, yêu cầu và thao tác thiết bị theo [ánh xạ API](UI_API_MAPPING.md). Bài kiểm tra chung đối chiếu HTML của `/` và `/f1`. Các bài về giao diện kiểm tra điều khiển cha mẹ và trẻ trên cùng bản HTML.
-- Thử ở 320, 390, 768, 1024 và 1440 CSS px. Kiểm tra thêm zoom 200%, điều hướng bàn phím, tên trợ năng và luồng thao tác bằng trình đọc màn hình. Đối chiếu với [hệ thống thiết kế](UI_DESIGN_SYSTEM.md) và ghi kết quả vào [tiến độ UI](UI_PROGRESS.md).
-- Xác minh DPI và Tray bằng tài khoản Windows Standard User trên VM được ủy quyền. Dùng [checklist Windows](WINDOWS_E2E_CHECKLIST.md) cho khóa phiên thật và đo độ trễ Agent.
+- Dùng HTTPS và dữ liệu giả để kiểm tra đăng nhập, đổi hồ sơ, chế độ xem của trẻ, lưu quy tắc, báo cáo, yêu cầu và thao tác thiết bị theo [tài liệu API](API.md). Bài kiểm tra chung đối chiếu HTML của `/` và `/f1`. Các bài về giao diện kiểm tra điều khiển cha mẹ và trẻ trên cùng bản HTML.
+- Thử ở 320, 390, 768, 1024 và 1440 CSS px. Kiểm tra thêm zoom 200%, điều hướng bàn phím, tên trợ năng và luồng thao tác bằng trình đọc màn hình. Ghi lại kích thước màn hình, trình duyệt và kết quả thực tế.
+- Chọn thời gian khóa rồi chuyển giữa hai thiết bị. Kiểm tra nút gỡ khóa và nút hủy mở giới hạn vẫn đúng sau khi tải lại trang. Kiểm tra tạm nghỉ trên cả hai thiết bị của cùng hồ sơ.
+- Thêm tên miền `learn.example`. Kiểm tra danh sách thay đổi trước khi lưu, chỉ gửi một yêu cầu cập nhật chính sách khi bấm **Lưu thay đổi** và vẫn còn quy tắc sau khi tải lại trang.
+- Xác minh DPI và Tray bằng tài khoản Windows Standard User trên VM được ủy quyền. Dùng [các ca nghiệm thu Windows](#nghiệm-thu-trên-windows) cho khóa phiên thật và đo độ trễ Agent.
+
+## Nghiệm thu trên Windows
+
+Dùng VM được phép, tài khoản Standard User và hồ sơ thử. Các mục dưới đây mô tả phép thử và kết quả mong đợi. Ghi kết quả thực tế cùng mốc thời gian hoặc nhật ký tương ứng.
+
+| Mã ca | Kiểm tra |
+|---|---|
+| V-AG01–V-AG07, W-T5-01, W-T6-01–02 | Làm theo [hướng dẫn Windows Agent](WINDOWS_AGENT.md) để kiểm tra Service, Tray, ACL, ghép đôi và thông báo. Kiểm tra IPC từ tiến trình sai bị từ chối và cài đặt thất bại được hoàn tác. |
+| W-F1-01–07, W-T6-03 | Đặt hạn mức 180 giây, ghi thời điểm cảnh báo và thời điểm Windows khóa. Đo sai số sau một giờ sử dụng, thử nghỉ, ngủ và khởi động lại. Kiểm tra hai máy không tiêu vượt hạn mức chung khi mất mạng, hạn mức không tăng khi lệch giờ và tác vụ chỉ được thưởng một lần. |
+| W-T5-02–03 | Đo thời gian nhận chính sách và lệnh điều khiển với ít nhất 30 mẫu mỗi phép đo. Đối chiếu p95 cập nhật chính sách với ngưỡng 60 giây và độ trễ lệnh với ngưỡng 5 giây. Xác nhận khóa bằng sự kiện phiên Windows. |
+| W-T5-04–06, W-T6-06 | Kiểm tra báo cáo trong Tray, xóa hồ sơ với một máy ngoại tuyến, đối soát ACK khi máy kết nối lại và xác minh hồ sơ không xuất hiện lại sau khôi phục. Kiểm tra việc gỡ Agent theo [hướng dẫn](WINDOWS_AGENT.md#gỡ-cài-đặt-có-xác-thực). |
+| M1–M6 | Lưu bằng chứng lưu lượng lọc trong lab, kết quả so sánh phương án lọc, giới hạn đã quan sát, các phép đo độ trễ và tài nguyên, hành vi phục hồi khi mất kết nối và nhật ký khi lệch đồng hồ. |
+
+### Nghiệm thu lọc web
+
+Trong VM, bật **Lọc website** từ trình cài Máy Con. Với tên miền thử, kiểm tra truy vấn DNS trên UDP và TCP, quy tắc gồm tên miền con, SafeSearch, Secure DNS và việc phục hồi cấu hình khi gỡ Agent. Khi lọc web đang chạy, truy vấn DNS gửi thẳng ra ngoài qua cổng 53 và 853 từ tài khoản trẻ phải bị tường lửa chặn, còn tài khoản khác không bị ảnh hưởng (D111). Kiểm tra luật theo mã băm khi đổi tên ứng dụng, hành vi khi hết hạn mức trò chơi và độ trễ áp dụng quy tắc (W-F2-APP, W-F2-DNS, W-F2-SAFE, W-F2-DOH, W-F2-MANUAL, W-T6-04–05). Kiểm tra hai đường dẫn cho phép và bị chặn trong môi trường HTTPS lab đã cấu hình (W-F2-HTTPS).
 
 ## Bộ domain F2
 

@@ -97,6 +97,53 @@ def live_bridge():
         worker.join(1)
 
 
+def test_wss_reconnect_writes_upgrade_before_reading_tls(app, client, tmp_path, monkeypatch):
+    app.state.clock = time.time
+    parent(client)
+    device = enroll(client, child(client)["id"])
+    with tls_server(app, tmp_path) as (origin, pin, ca_path):
+        transport = Transport(origin, [pin], ca_path)
+        wrap = transport.tls.wrap_socket
+        traces = []
+
+        def observe(*args, **kwargs):
+            sock = wrap(*args, **kwargs)
+            trace = []
+            traces.append(trace)
+            sendall, recv = sock.sendall, sock.recv
+
+            def write(*args, **kwargs):
+                sendall(*args, **kwargs)
+                trace.append("sent")
+
+            def read(*args, **kwargs):
+                trace.append("reading")
+                return recv(*args, **kwargs)
+
+            sock.sendall, sock.recv = write, read
+            return sock
+
+        monkeypatch.setattr(transport.tls, "wrap_socket", observe)
+        for _ in range(5):
+            with transport.socket(device["device_id"], device["access_token"]) as ws:
+                assert ws.recv(timeout=2) == '{"type":"control_changed"}'
+            assert traces[-1][:2] == ["sent", "reading"]
+
+
+def test_wss_close_before_upgrade_releases_reader():
+    from websockets.client import ClientProtocol
+    from websockets.uri import parse_uri
+
+    from agent.transport import _WSSClientConnection
+
+    local, peer = socket.socketpair()
+    with local, peer:
+        ws = _WSSClientConnection(local, ClientProtocol(parse_uri("wss://localhost/")))
+        ws.close_socket()
+        ws.recv_events_thread.join(timeout=2)
+        assert not ws.recv_events_thread.is_alive()
+
+
 def test_real_enrollment_pin_policy_wss_command_and_event(app, client, tmp_path, store, live_bridge):
     app.state.clock = time.time
     parent(client)

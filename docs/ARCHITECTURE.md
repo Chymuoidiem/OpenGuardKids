@@ -15,6 +15,6 @@ Bật foreign keys, WAL, busy timeout và secure delete trên kết nối SQLite
 
 Cookie phiên, mã khôi phục và credential thiết bị được lưu bằng hash. Mã ghép đôi dùng hash có khóa. Khóa HMAC theo thiết bị, secret TOTP và IP audit dùng AES-GCM với AAD theo mục đích và bản ghi. Server lấy khóa chính từ môi trường. Audit của phụ huynh truy vấn theo hồ sơ sở hữu. Phiên child-view đọc các thay đổi policy của trẻ được gán và IP được ẩn. Vai trò admin không có quyền mặc định trên hồ sơ, thiết bị hoặc policy của trẻ.
 
-Outbox đã lưu thông báo sau khi cập nhật policy và thu hồi thiết bị. Thành phần giao nhận WS, fallback polling, cleanup phía agent và đo SLA sẽ được tích hợp ở các phase tương ứng. Lược đồ nghiệp vụ mở rộng theo migration của các phase sau.
+Máy chủ dùng WebSocket để báo cho thiết bị khi có thay đổi. Máy Con lấy quy tắc và lệnh qua HTTPS. Khi kết nối bị gián đoạn, dịch vụ tiếp tục kiểm tra định kỳ.
 
-Xem [API và cách chạy](API.md), [giao thức policy](POLICY_PROTOCOL.md) và [tiến độ](PROGRESS.md).
+Xem [API và cách chạy](API.md), [phiên bản và xác nhận chính sách](API.md#phiên-bản-và-xác-nhận-chính-sách) và [mô hình mối đe dọa](THREATMODEL.md).

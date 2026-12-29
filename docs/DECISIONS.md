@@ -2,6 +2,10 @@
 
 Ngày lập: 2026-11-12. Phạm vi: giai đoạn 0, chỉ phân tích và thiết kế. Tài liệu này không phải bằng chứng chức năng đã chạy. Nguồn gốc là [DOCX](requirements/DoAn_UD_QL_SD_PC_TreEm.docx), [MASTER_PROMPT](MASTER_PROMPT.md) và [AGENTS](../AGENTS.md). Các định vị TnRm trong ma trận là bảng n, hàng m của DOCX theo thứ tự XML, tính cả hàng tiêu đề.
 
+## Kết nối WebSocket của Máy Con (28/12/2026)
+
+Agent đợi gửi xong yêu cầu HTTP Upgrade trước khi đọc phản hồi TLS. Nếu kết nối đóng trước khi gửi, luồng đọc cũng được giải phóng. Cách này giữ nguyên xác minh chứng chỉ, SPKI pin, giới hạn kết nối và thời gian chờ. Khi nâng phiên bản `websockets`, chạy lại hai ca `test_wss_*` để kiểm tra thứ tự đọc, ghi và kết thúc luồng.
+
 ## Thẩm quyền và phạm vi
 
 DOCX là nguồn yêu cầu gốc; quyết định đã chốt trong MASTER_PROMPT cụ thể hóa điểm mơ hồ và không được vượt danh mục cấm. Yêu cầu hiện tại của người dùng giới hạn công việc ở bốn tài liệu kế hoạch, ghi đè chỉ dẫn bắt đầu lập trình ở cuối MASTER_PROMPT. Tất cả BẮT BUỘC, NÊN CÓ và CÓ THÌ TỐT được đưa vào lộ trình. Báo cáo học thuật và video được giữ trong danh mục bàn giao cuối, nhưng hoãn ngoài đợt phát triển này, không xóa khỏi yêu cầu.
@@ -267,3 +271,4 @@ Nhận định pháp lý trong DOCX được giữ dưới dạng mục tiêu LO
 - D109 — (28/12/2026) SQLite bị khóa quá `busy_timeout` (3 s) là lỗi tạm thời: `Store.transaction` đổi `SQLITE_BUSY`/`SQLITE_LOCKED` thành `StoreBusy` (lớp con của `OSError`), các lỗi SQLite khác vẫn báo như cũ. Vòng chính ghi một dòng cảnh báo rồi thử lại sau 0,5 s, không coi là mất mạng; vòng đếm giờ tạm dừng rồi chạy tiếp. Cặp token vừa đổi được giữ trong bộ nhớ và ghi lại sau, vì máy chủ đã hủy token cũ. Khi xóa dữ liệu, agent chỉ báo đã xóa sau khi xóa xong trên máy. Trước đây `sqlite3.OperationalError` làm Service dừng. Giới hạn: một sự kiện chặn hoặc truy vấn DNS phát sinh đúng lúc bị khóa quá 3 s có thể không được ghi (có cảnh báo trong nhật ký, như với lỗi đĩa trước đây).
 - D110 — (28/12/2026) Agent bật lọc web khi card có mạng, thay vì chỉ thử một lần lúc Service khởi động. `keep_auto_dns` xem trạng thái card mỗi giây (psutil, không chạy PowerShell khi chưa có mạng), rồi gọi `Set-F2LabNetwork.ps1 -Action Enable`; nếu lỗi thì thử lại sau 5, 15 rồi mỗi 60 s. Việc này chạy ở luồng riêng nên bộ đếm và khóa máy không phải chờ. Service chờ luồng này kết thúc trước khi trả lại DNS.
 - D111 — (28/12/2026) Trong lúc lọc web chạy, một luật firewall outbound chặn cổng 53 và 853 (TCP, UDP) chỉ với SID của tài khoản trẻ, nên trẻ không hỏi thẳng resolver ngoài hay router được. Agent, dịch vụ Windows và tài khoản khác không bị ảnh hưởng; truy vấn qua `127.0.0.1` không bị chặn. Tên luật công khai `OpenGuard Kids - direct DNS (53, 853)`; Service xóa luật khi dừng và trình gỡ xóa lần nữa. Không xử lý được DoH tùy chỉnh qua cổng 443, VPN và proxy.
+- D112 — (28/12/2026, ghi là D109 trước khi gộp nhánh) Gộp tài liệu giao diện cũ vào API, kế hoạch kiểm thử và nhật ký tiến độ. Bản nộp giữ hướng dẫn chạy từ thư mục đã giải nén, kịch bản demo và bằng chứng kiểm thử. Không đóng gói môi trường Python, cấu hình riêng, dữ liệu máy chủ hay chứng chỉ cục bộ.

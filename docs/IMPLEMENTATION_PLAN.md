@@ -1,5 +1,9 @@
 # Kế hoạch triển khai OpenGuard Kids
 
+## Kết nối WebSocket của Máy Con (28/12/2026)
+
+Đã cập nhật hướng dẫn chạy trên một máy và ghép đôi qua LAN. Đã sửa thứ tự đọc và ghi khi mở WSS, kiểm tra kết nối lại trên loopback và thử hai gói Máy Con riêng biệt. Bước tiếp theo là xuất lại gói cài, cập nhật Agent trên máy ảo và kiểm tra kết nối lại sau khi ngắt rồi khôi phục mạng.
+
 ## Xem thử Bright (18/12/2026)
 
 Đã khôi phục giao diện Máy Con theo `934c8ec`. Khi thử gói cài mới trên máy ảo Windows, kiểm tra ngôi sao và vòng thời gian màu tím ở các mức DPI khác nhau.
@@ -16,7 +20,7 @@
 ## Kiểm tra còn lại sau ngày 13/12/2026
 
 1. Trên VM sạch, đo thời gian cài theo README. Kiểm tra bản cài mới dùng `data/` và Máy Con chỉ cần gói đã xuất. Thử phiên đăng nhập Standard User đầu tiên khi Explorer tải chậm, kiểm tra biểu tượng, khởi động lại, gỡ và hoàn nguyên mạng.
-2. Chạy [checklist E2E](WINDOWS_E2E_CHECKLIST.md) trên các máy được phép. Đo khóa thực, độ trễ, phục hồi, kiểm tra DNS trong trình duyệt và thu dữ liệu M1–M6 theo [kế hoạch kiểm thử](TEST_PLAN.md).
+2. Chạy [checklist E2E](TEST_PLAN.md#nghiệm-thu-trên-windows) trên các máy được phép. Đo khóa thực, độ trễ, phục hồi, kiểm tra DNS trong trình duyệt và thu dữ liệu M1–M6 theo [kế hoạch kiểm thử](TEST_PLAN.md).
 
 ### Nghiệm thu Tailscale ngoài mạng nhà
 
@@ -26,13 +30,13 @@ Ngày lập: 2026-11-12. Đây là thiết kế giai đoạn 0 cho toàn bộ s�
 
 ## Trạng thái triển khai ngày 2026-11-13
 
-Lượt backend nền tảng đã thực hiện P01 backend, phần server của P02 và phần Policy API/versioning/xác minh của P04 theo yêu cầu. P03 vẫn là dependency tiếp theo cho quota và grants. Tại mốc đó, giao nhận outbox, heartbeat/WS/commands, fallback polling, SID/Tray, pinning và DPAPI vẫn chưa triển khai. Xem [kết quả thực tế](PROGRESS.md), [API](API.md) và [giao thức policy](POLICY_PROTOCOL.md).
+Lượt backend nền tảng đã thực hiện P01 backend, phần server của P02 và phần Policy API/versioning/xác minh của P04 theo yêu cầu. P03 vẫn là dependency tiếp theo cho quota và grants. Tại mốc đó, giao nhận outbox, heartbeat/WS/commands, fallback polling, SID/Tray, pinning và DPAPI vẫn chưa triển khai. Xem [kết quả thực tế](PROGRESS.md), [API](API.md) và [giao thức policy](API.md#phiên-bản-và-xác-nhận-chính-sách).
 
 Lượt Windows Agent đã triển khai code P07 và các điểm nối P04 cần để điều khiển thiết bị thật: HTTPS/WSS pinning, heartbeat/HTTP fallback, policy cache/ACK, event queue, SCM/Tray/IPC và khóa khẩn. Tại mốc P07, SCM/desktop vẫn chờ nghiệm thu VM và quota/counter chưa triển khai; mốc F1 dưới đây thay thế trạng thái quota/counter. Xem [Windows Agent](WINDOWS_AGENT.md) và [PROGRESS](PROGRESS.md).
 
-Lượt F2 đã triển khai luồng lọc ứng dụng, DNS, SafeSearch, DoH và HTTPS lab ở P09/P10. Bằng chứng kiểm thử và các bài Windows còn lại xem [PROGRESS](PROGRESS.md) và [F2](F2_FILTERING.md).
+Lượt F2 đã triển khai luồng lọc ứng dụng, DNS, SafeSearch, DoH và HTTPS lab ở P09/P10. Bằng chứng kiểm thử và các bài Windows còn lại xem [PROGRESS](PROGRESS.md) và [F2](TEST_PLAN.md#nghiệm-thu-lọc-web).
 
-Lượt F1: **F1 IMPLEMENTATION COMPLETE – WINDOWS E2E PENDING**, 56 PASS / 0 FAIL / 0 SKIPPED (30 F1), hoàn thiện P03, phần task/reward/pause P05, counter/offline P08 và UI F1. Các phần P07/SCM đã có được tái sử dụng. F2/P09/DNS/P10 và dashboard toàn bộ không thuộc lượt này. Trạng thái kiểm thử cuối, giới hạn Windows E2E và điều kiện chuyển bước xem [PROGRESS](PROGRESS.md) và [F1_TIME_QUOTA](F1_TIME_QUOTA.md).
+Lượt F1: **F1 IMPLEMENTATION COMPLETE – WINDOWS E2E PENDING**, 56 PASS / 0 FAIL / 0 SKIPPED (30 F1), hoàn thiện P03, phần task/reward/pause P05, counter/offline P08 và UI F1. Các phần P07/SCM đã có được tái sử dụng. F2/P09/DNS/P10 và dashboard toàn bộ không thuộc lượt này. Trạng thái kiểm thử cuối, giới hạn Windows E2E và điều kiện chuyển bước xem [PROGRESS](PROGRESS.md) và [ca kiểm thử hạn mức trên Windows](TEST_PLAN.md#nghiệm-thu-trên-windows).
 
 ## 1. Phạm vi và điều kiện hoàn thành
 
@@ -385,7 +389,7 @@ P00 tương ứng phần phân tích và kiến trúc của M XXXII. P01–P14 c
 | P13 Nghiệm thu tích hợp và đo | P08–P12 | tests windows_e2e/network/security/performance, evidence scripts, M1–M6/D1 checklist | ≥15 unit/5 integration tối thiểu và mọi 28/12 topics M; cả hai OS; ≥30 mẫu mỗi đo; 9 bypass; fault recovery; actual logs |
 | P14 Cài sạch và bàn giao kỹ thuật | P13 | README/setup/cleanup/AI_USAGE/docs freeze, final acceptance matrix | Rehearsal install≤15m theo prerequisites, rollback/uninstall; all allowed requirements verified; no critical unresolved hidden; ghi giới hạn; chưa FNL files |
 
-Task 5 tích hợp P05/P06/P11 và các phần retention, xóa, bảo mật, gỡ của P12 trên Bright. Các bài Windows của P07/P13 và diễn tập backup/restore vẫn chờ. Xem [tiến độ](PROGRESS.md) và [checklist Windows](WINDOWS_E2E_CHECKLIST.md).
+Task 5 tích hợp P05/P06/P11 và các phần retention, xóa, bảo mật, gỡ của P12 trên Bright. Các bài Windows của P07/P13 và diễn tập backup/restore vẫn chờ. Xem [tiến độ](PROGRESS.md) và [checklist Windows](TEST_PLAN.md#nghiệm-thu-trên-windows).
 
 Lịch tham khảo sáu tuần: W1 P00–P02 và spike VM feasibility; W2 P03–P06; W3 P07–P09; W4 P10 và chuẩn bị UI; W5 P11–P12; W6 P13–P14/fix. Đây là ước lượng cho ba sinh viên, chưa đo velocity. Spike P07 về Session0/tray và P10 về port53/CA được phép thử sớm sau P01 để phát hiện blocker, nhưng không đánh dấu phase hoàn thành trước dependency. Thiếu VM/giấy phép/ủy quyền thì ghi BLOCKED và tiếp tục phần không phụ thuộc; không bỏ requirement.
 
@@ -415,17 +419,17 @@ Hoàn tất sản phẩm đợt phát triển chỉ khi tất cả hạng mục 
 
 ## 11. Tài liệu cần duy trì ở các phase sau
 
-P01–P04 tách thiết kế trong tài liệu này thành ARCHITECTURE.md, API.md, POLICY_PROTOCOL.md có schema thực/OpenAPI; P06/P12 PRIVACY.md và child version; P12 THREATMODEL.md/ASVS; P13 TEST_PLAN.md/evidence manifest/demo_checklist; P14 README.md, agent README, AI_USAGE.md và setup/uninstall troubleshooting. Không tạo chúng ở P00 vì người dùng chỉ yêu cầu bốn file kế hoạch.
+P01–P04 tách thiết kế trong tài liệu này thành ARCHITECTURE.md và API.md có schema thực, OpenAPI và giao thức chính sách; P06/P12 PRIVACY.md và child version; P12 THREATMODEL.md/ASVS; P13 TEST_PLAN.md và hồ sơ bằng chứng; P14 README.md, agent README, AI_USAGE.md và setup/uninstall troubleshooting. Không tạo chúng ở P00 vì người dùng chỉ yêu cầu bốn file kế hoạch.
 
 Mỗi phase ghi trong PROGRESS: đầu vào/dependency, files changed, tests command/môi trường/actual, bugs/limits, matrix rows cập nhật và next step. Mọi thay đổi quyết định thêm ADR trong DECISIONS, không âm thầm đổi N=3/fail-open/shared quota/180s/lab-only. Các căn cứ kỹ thuật và điểm giới hạn đã đối chiếu nằm ở cuối DECISIONS; đây là thiết kế cần thử nghiệm, không chứng nhận sản phẩm đã hoạt động.
 
 ## Trạng thái sau Task 6 (2026-11-14)
 
-P01–P12 đã hiện thực và có kiểm thử tự động; P13 (đo lường/đường vòng) và P14 (cài trên máy sạch, nghiệm thu) còn **BLOCKED** vì chưa có VM Windows. Task 6 không đổi kiến trúc hay schema; các bản sửa và quyết định D44–D51 ở [DECISIONS](DECISIONS.md), danh sách việc còn lại ở [WINDOWS_E2E_CHECKLIST](WINDOWS_E2E_CHECKLIST.md).
+P01–P12 đã hiện thực và có kiểm thử tự động; P13 (đo lường/đường vòng) và P14 (cài trên máy sạch, nghiệm thu) còn **BLOCKED** vì chưa có VM Windows. Task 6 không đổi kiến trúc hay schema; các bản sửa và quyết định D44–D51 ở [DECISIONS](DECISIONS.md), danh sách việc còn lại ở [các ca nghiệm thu Windows](TEST_PLAN.md#nghiệm-thu-trên-windows).
 
 ## Cập nhật giao diện và chính sách (2026-11-22)
 
-Mức kiểm soát, danh mục web và báo cáo dùng luồng chính sách và dữ liệu của P04, P06, P09–P11. Kiểm tra hồ sơ cũ, tạo và đổi mức, chữ ký bản chính sách, quyền truy cập báo cáo và giao diện ở hai vai trò. Khi nghiệm thu trên guest, cập nhật Windows Agent rồi kiểm tra chặn theo danh mục, theo lịch và các quy tắc riêng qua DNS Proxy. [Tiến độ giao diện](UI_PROGRESS.md#mức-kiểm-soát-danh-mục-và-báo-cáo)
+Mức kiểm soát, danh mục web và báo cáo dùng luồng chính sách và dữ liệu của P04, P06, P09–P11. Kiểm tra hồ sơ cũ, tạo và đổi mức, chữ ký bản chính sách, quyền truy cập báo cáo và giao diện ở hai vai trò. Khi nghiệm thu trên guest, cập nhật Windows Agent rồi kiểm tra chặn theo danh mục, theo lịch và các quy tắc riêng qua DNS Proxy. [Tiến độ giao diện](PROGRESS.md#cập-nhật-mức-kiểm-soát-và-báo-cáo-2026-11-22)
 
 Hai giao diện dùng cùng dữ liệu báo cáo để hiển thị danh mục website theo trạng thái được phép và không được phép. Các ca kiểm tra gồm nhóm rỗng, khung giờ, tạm dừng giới hạn và bố cục trên điện thoại. [Kết quả kiểm tra](PROGRESS.md#bố-cục-danh-mục-website-hôm-nay-2026-11-23)
 
@@ -487,3 +491,7 @@ Bước tiếp theo của P13 là nghiệm thu gói mới trên hai máy Windows
 ## Điều khiển từ xa và lọc web (21/12/2026)
 
 Đã kiểm tra UI-4 và UI-5 theo D102 trên trình duyệt và API. Bước tiếp theo trên VM được phép là đối chiếu thời điểm Máy Con áp dụng, hủy và hết hạn mở giới hạn với trạng thái nút trên dashboard.
+
+## Đồng bộ tài liệu và bản nộp (28/12/2026)
+
+Đối chiếu [thao tác trên dashboard](API.md#thao-tác-trên-dashboard) với [các bước nghiệm thu](TEST_PLAN.md#nghiệm-thu-dashboard). Khi đóng gói, kiểm tra liên kết, đối chiếu mã nguồn với Bright và loại dữ liệu do máy chủ tạo. Xem [kết quả](PROGRESS.md#đồng-bộ-bản-nộp-28122026).

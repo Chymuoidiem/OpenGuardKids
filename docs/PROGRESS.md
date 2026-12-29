@@ -1,5 +1,13 @@
 # Tiến độ OpenGuard Kids
 
+## Kiểm tra lại sau khi sửa WebSocket (đợt chạy bắt đầu 28/12/2026)
+
+Đã cập nhật `README.md`, `agent/transport.py` và `tests/test_windows_agent.py` trong Bright và bản nộp. Đã ghi kết quả vào [kế hoạch kiểm thử](TEST_PLAN.md), cập nhật quyết định kỹ thuật, kế hoạch triển khai và ma trận yêu cầu.
+
+Bản nộp đạt 396/396 ca trên Python 3.13.12. Bright đạt 49/49 ca Windows Agent, TLS và trình cài đặt trên Python 3.14.3. Mỗi gói trong hai gói Máy Con xuất riêng đều nhận thông báo sau 10 lần kết nối lại trên loopback. Cần kiểm tra dịch vụ trên hai máy Windows sau khi mất mạng và kết nối lại.
+
+Đã thêm [ảnh kết quả chạy lại trên bản nộp](../tests/pytest-results.png) vào Bright và cập nhật kế hoạch kiểm thử. Lượt chạy này đạt 396/396 ca trên Python 3.14.3 trong 354,12 giây.
+
 ## Xóa bỏ hoàn toàn vỏ UI Launcher Tkinter cũ trong `start_openguardkids.py` (18/12/2026)
 
 - Xóa sạch ~1.740 dòng giao diện Launcher Tkinter tím cũ (`Đơn máy`, `Máy Mẹ`, `Nâng cao`, `Hyper-V`, `Log`, `Xuất .zip` bằng Tk) trong `start_openguardkids.py::launch_tk_gui()` vì toàn bộ tính năng đã tích hợp hoàn chỉnh trong UI Desktop WebView2 (`ui/index.html`).
@@ -118,7 +126,7 @@
 
 ## Tinh gọn tài liệu và kiểm thử dashboard (27/11/2026)
 
-- Gộp phương pháp báo cáo và các mục nghiệm thu vào [API](API.md#cách-tổng-hợp-báo-cáo), [kế hoạch kiểm thử](TEST_PLAN.md#nghiệm-thu-dashboard) và [checklist Windows](WINDOWS_E2E_CHECKLIST.md). Dọn hai tài liệu cũ và cập nhật liên kết.
+- Gộp phương pháp báo cáo và các mục nghiệm thu vào [API](API.md#cách-tổng-hợp-báo-cáo), [kế hoạch kiểm thử](TEST_PLAN.md#nghiệm-thu-dashboard) và [checklist Windows](TEST_PLAN.md#nghiệm-thu-trên-windows). Dọn hai tài liệu cũ và cập nhật liên kết.
 - Hợp nhất năm ca kiểm tra HTML trùng lượt tải vào [nhóm kiểm thử dashboard](../tests/test_dashboard_shell.py). Một ca kiểm tra HTML của `/` và `/f1` giống nhau. Các kiểm tra điều khiển và trợ năng chạy trên bản HTML chung.
 - Pytest thu thập **220 ca**. Cả **23 ca** liên quan đến dashboard, báo cáo và hạn mức Học tập đều đạt. Kiểm tra liên kết Markdown đã sửa và `git diff --check` đạt.
 - Nghiệm thu Tray và thao tác hệ điều hành trên guest theo checklist Windows.
@@ -127,21 +135,21 @@
 
 - Dọn 10 thư mục cache Python và pytest. Bỏ cú pháp chú thích ở 44 tệp mã, kiểm thử và cấu hình. Giữ chỉ thị thực thi và kiểm tra mã. Giấy phép Lucide vẫn đi cùng dashboard trong phần tử `template`.
 - Toàn bộ **225 ca pytest** đều đạt trên bản kiểm thử. Đã đối chiếu cấu trúc mã Python, JavaScript, token PowerShell, các bản ghim và hàm băm dependency. Kiểm tra cú pháp JavaScript và `git diff --check` đạt.
-- Nghiệm thu Agent thực tế trên Windows vẫn theo [checklist hiện có](WINDOWS_E2E_CHECKLIST.md).
+- Nghiệm thu Agent thực tế trên Windows vẫn theo [checklist hiện có](TEST_PLAN.md#nghiệm-thu-trên-windows).
 
 ## Hồi quy hạn mức và đường khởi chạy Máy Con (26/11/2026)
 
 - Sửa trường hợp hai thiết bị cùng hồ sơ. Khi server nhận lại hạn mức chưa dùng, Agent cho phép yêu cầu cấp lại theo ngày và phiên bản policy. Hạn mức nhóm có nhịp thử lại giới hạn.
 - Mục Máy Con mở trình cài Windows Service và ghép đôi qua Tray. Launcher mô phỏng ghi rõ phạm vi và báo lệnh khóa thất bại. Mở cài đặt mô phỏng xác minh vai trò phụ huynh và quyền đối với thiết bị được ghép đôi.
 - Kiểm thử `python -m pytest -q -o junit_family=xunit1` đạt **222 ca**, gồm năm ca hồi quy mới. Chrome headless xác minh ảnh Tổng quan phụ huynh và giao diện trẻ trùng `main` ở 1366×900 và 390×844 với cùng dữ liệu thử.
-- Còn nghiệm thu Windows Service, WTS, DNS và độ trễ thực tế trên guest Windows. Xem [quy trình nghiệm thu](WINDOWS_E2E_CHECKLIST.md).
+- Còn nghiệm thu Windows Service, WTS, DNS và độ trễ thực tế trên guest Windows. Xem [quy trình nghiệm thu](TEST_PLAN.md#nghiệm-thu-trên-windows).
 
 ## Cập nhật thời gian thực SSE cho Web phụ huynh (26/11/2026)
 
 - Bổ sung hub thông báo nhẹ trong tiến trình [`LiveHub`](../server/app/live.py) gắn vào `app.state.live` và đánh thức khi thay đổi quota/usage, lệnh cộng giờ, tạm dừng, nhiệm vụ, yêu cầu, heartbeat, policy hoặc xóa hồ sơ.
 - Bổ sung hai endpoint chỉ đọc [`GET /api/v1/reports/{child_id}/live`](../server/app/reports.py) và SSE [`GET /api/v1/reports/{child_id}/stream`](../server/app/reports.py) (`text/event-stream`), phát `event: snapshot` ngay khi trạng thái thay đổi (tối đa mỗi 1 giây theo mốc thời gian) và phát `unauthorized`/`close` nếu phiên hết hạn hoặc hồ sơ bị xóa.
 - Cập nhật [`dashboard.js`](../dashboard/dashboard.js) và [`index.html`](../dashboard/index.html) để Web phụ huynh kết nối `EventSource` tự động (tạm đóng khi ẩn tab/ngoại tuyến/đổi hồ sơ, kết nối lại có backoff), cập nhật liên tục thẻ thời gian còn lại, vòng tiến trình, bảng số dư, trạng thái danh mục, thiết bị và biểu đồ tuần hiện tại trong khi giữ nguyên định dạng `HH:MM` theo `D54`.
-- Tệp thay đổi: `server/app/live.py`, `server/app/main.py`, `server/app/quota.py`, `server/app/agent_control.py`, `server/app/resources.py`, `server/app/devices.py`, `server/app/privacy.py`, `server/app/reports.py`, `dashboard/dashboard.js`, `dashboard/index.html`, `tests/test_live_sse.py`, `docs/API.md`, `docs/UI_API_MAPPING.md`, `docs/PROGRESS.md`.
+- Tệp thay đổi: `server/app/live.py`, `server/app/main.py`, `server/app/quota.py`, `server/app/agent_control.py`, `server/app/resources.py`, `server/app/devices.py`, `server/app/privacy.py`, `server/app/reports.py`, `dashboard/dashboard.js`, `dashboard/index.html`, `tests/test_live_sse.py`, `docs/API.md`, `docs/PROGRESS.md`.
 - Kiểm thử chạy sau chỉnh sửa mã: `.\.venv\Scripts\python.exe -B -m pytest -q -p no:cacheprovider -o faulthandler_timeout=300` đạt **217 passed in 368.59s** (gồm [`test_live_sse.py`](../tests/test_live_sse.py) kiểm tra quyền P/C, đối soát số liệu với `/reports` và `/quota`, luồng SSE TLS thật cùng `EmbeddedChildRunner` tăng từng 1 giây, cộng 15 phút tức thời và đóng stream sau logout).
 - Giới hạn: môi trường hiện tại không cài `node` hay `playwright`, nên chưa chạy kiểm thử trình duyệt Chrome trực tiếp cho `EventSource` phía DOM; kiểm tra mới chạy ở lớp HTTP/TLS SSE và phân tích DOM/JS tĩnh.
 
@@ -157,7 +165,7 @@
 - Khi cả hai mốc dùng lịch tuần, số phút Học tập bỏ trống lưu theo hạn mức chung. Nếu có số phút và bật hạn mức riêng, Học tập dùng hạn mức riêng theo lịch tuần. Khung giờ riêng vẫn cần số phút và hai mốc giờ hợp lệ.
 - Thay đổi ở [HTML](../dashboard/index.html), [JavaScript](../dashboard/dashboard.js) và [kiểm thử UI-3](../tests/test_dashboard_ui3.py).
 - Pytest đạt 55 ca hồi quy trên Bright. Kiểm tra cú pháp JavaScript và git diff --check đều đạt.
-- Chrome với HTTPS thử nghiệm xác nhận lưu và tải lại hạn mức chung, hạn mức riêng bằng 0, khung giờ riêng và danh sách cổng trường. Bảng số dư và danh mục được kiểm tra trên cả hai chế độ màu ở 320, 390, 768, 1024 và 1440 CSS px. Nghiệm thu Agent xem [checklist Windows](WINDOWS_E2E_CHECKLIST.md).
+- Chrome với HTTPS thử nghiệm xác nhận lưu và tải lại hạn mức chung, hạn mức riêng bằng 0, khung giờ riêng và danh sách cổng trường. Bảng số dư và danh mục được kiểm tra trên cả hai chế độ màu ở 320, 390, 768, 1024 và 1440 CSS px. Nghiệm thu Agent xem [checklist Windows](TEST_PLAN.md#nghiệm-thu-trên-windows).
 
 ## Chế độ sáng tối và giao diện trẻ (25/11/2026)
 
@@ -165,7 +173,7 @@
 - Child-view có thẻ số liệu và biểu đồ báo cáo, lịch theo ngày, nhật ký so sánh quy tắc trước và sau khi đổi, cùng các thẻ giải thích dữ liệu ghi nhận. Yêu cầu và phản hồi của ba mẹ có mục riêng, truy cập từ thao tác nhanh. Biểu mẫu báo chặn nhầm gửi qua API của hồ sơ trẻ như trước.
 - Thay đổi ở [HTML](../dashboard/index.html), [JavaScript](../dashboard/dashboard.js) và [kiểm thử child-view](../tests/test_dashboard_ui6.py).
 - Pytest đạt 46 ca hồi quy trên Bright. Kiểm tra cú pháp JavaScript và git diff --check đều đạt.
-- Kiểm tra trên Chrome với FastAPI HTTPS và SQLite thử nghiệm. Đã thử chọn chế độ bằng bàn phím, tải lại, chuyển vai trò, gửi báo chặn nhầm, xem lịch sử và phản hồi, đọc lịch, báo cáo và nhật ký. Các mục trẻ được kiểm tra ở cả hai chế độ tại 320, 390, 768, 1024 và 1440 CSS px. Bước nghiệm thu Agent trên máy Windows theo [checklist](WINDOWS_E2E_CHECKLIST.md).
+- Kiểm tra trên Chrome với FastAPI HTTPS và SQLite thử nghiệm. Đã thử chọn chế độ bằng bàn phím, tải lại, chuyển vai trò, gửi báo chặn nhầm, xem lịch sử và phản hồi, đọc lịch, báo cáo và nhật ký. Các mục trẻ được kiểm tra ở cả hai chế độ tại 320, 390, 768, 1024 và 1440 CSS px. Bước nghiệm thu Agent trên máy Windows theo [checklist](TEST_PLAN.md#nghiệm-thu-trên-windows).
 
 ## Thiết kế lại giao diện phụ huynh (25/11/2026)
 
@@ -173,7 +181,7 @@
 - Thời gian và Lịch tuần dùng bố cục hạn mức và chú giải ô lịch. Lọc website trình bày danh mục theo thẻ. Báo cáo tách thẻ số liệu, biểu đồ và bảng xếp hạng. Yêu cầu và nhiệm vụ được chia theo tiến độ. Hồ sơ tách thông tin khỏi mức kiểm soát. Nhật ký phân biệt loại thao tác và dữ liệu trước/sau. Bảo mật tách xác thực, thiết bị và thao tác xóa dữ liệu.
 - Thay đổi ở [HTML](../dashboard/index.html), [JavaScript](../dashboard/dashboard.js) và [kiểm thử dashboard](../tests/test_dashboard_shell.py).
 - Pytest đạt 46 ca trên Bright cho dashboard, báo cáo, hồ sơ và bảo mật. Cú pháp JavaScript và git diff --check đều đạt.
-- Kiểm tra Chrome trên máy chủ HTTPS thử nghiệm với 12 màn hình ở 320, 390, 768, 1024 và 1440 CSS px. Đã thử lưu lịch, đặt lịch lọc website, xuất CSV, duyệt yêu cầu, giao và thưởng nhiệm vụ, sửa biệt danh, mở chi tiết nhật ký, gọi xác thực lại để thiết lập TOTP và chuyển sang chế độ xem của trẻ. Bước nghiệm thu Agent trên máy Windows tiếp tục theo [checklist](WINDOWS_E2E_CHECKLIST.md).
+- Kiểm tra Chrome trên máy chủ HTTPS thử nghiệm với 12 màn hình ở 320, 390, 768, 1024 và 1440 CSS px. Đã thử lưu lịch, đặt lịch lọc website, xuất CSV, duyệt yêu cầu, giao và thưởng nhiệm vụ, sửa biệt danh, mở chi tiết nhật ký, gọi xác thực lại để thiết lập TOTP và chuyển sang chế độ xem của trẻ. Bước nghiệm thu Agent trên máy Windows tiếp tục theo [checklist](TEST_PLAN.md#nghiệm-thu-trên-windows).
 
 ## Nhóm ứng dụng và giao diện phụ huynh (25/11/2026)
 
@@ -181,7 +189,7 @@
 - Thay đổi nằm trong [HTML](../dashboard/index.html), [JavaScript](../dashboard/dashboard.js) và [kiểm thử UI-3](../tests/test_dashboard_ui3.py).
 - Trên Chrome với FastAPI HTTPS và SQLite thử nghiệm, đã kiểm tra chọn nhóm bằng bàn phím, bộ lọc, tạo quy tắc, chuyển nhóm, focus sau khi lưu và kết quả sau khi tải lại. Hai màn hình không tràn ngang ở 320, 390, 768, 1024 và 1440 CSS px. Đã xem ảnh màn hình Ứng dụng ở 390 và 1440 px.
 - Pytest đạt 67 ca hồi quy giao diện, hạn mức và chính sách trên bản kiểm thử. Chạy lại 18 ca dashboard trên Bright sau khi áp dụng, cả 18 đều đạt. Kiểm tra cú pháp JavaScript và git diff --check đều đạt.
-- Bước tiếp theo trong kế hoạch dự án là nghiệm thu hạn mức với Agent đã ghép đôi trên Windows. [Kế hoạch nghiệm thu](WINDOWS_E2E_CHECKLIST.md)
+- Bước tiếp theo trong kế hoạch dự án là nghiệm thu hạn mức với Agent đã ghép đôi trên Windows. [Kế hoạch nghiệm thu](TEST_PLAN.md#nghiệm-thu-trên-windows)
 
 ## Trình cài đặt và file `.bat` riêng cho máy trẻ (25/11/2026)
 
@@ -193,14 +201,14 @@
 ## Task UI-4 · Lọc website, báo cáo, yêu cầu và thưởng giờ (22/11/2026)
 
 - Nâng cấp bốn màn hình phụ huynh trên API hiện hành. Lọc web lưu chính sách F2. Báo cáo dùng sổ quota F1 cho thời lượng, đếm truy vấn DNS theo tên miền và xuất CSV cho tuần đang xem. Duyệt yêu cầu và nhiệm vụ đọc kết quả giao dịch thưởng F1.
-- API còn thiếu xin mở ứng dụng và tín hiệu trạng thái DNS Proxy trực tiếp. Kết quả trình duyệt, hồi quy và hạng mục Windows chưa nghiệm thu được ghi trong tiến độ UI. [Chi tiết UI-4](UI_PROGRESS.md#ui-4--lọc-website-báo-cáo-yêu-cầu-và-thưởng-giờ)
+- API còn thiếu xin mở ứng dụng và tín hiệu trạng thái DNS Proxy trực tiếp. Xem [kế hoạch kiểm thử dashboard](TEST_PLAN.md#nghiệm-thu-dashboard).
 
 ## Task UI-3 · Tổng quan, thời gian, lịch tuần và ứng dụng (22/11/2026)
 
 - Nâng cấp ba màn hình phụ huynh từ design system UI-2. Tổng quan đọc dữ liệu thật theo hồ sơ. Thời gian có quota, giờ thưởng và lịch 7×48. Ứng dụng có quản lý allowlist/blocklist, quy tắc theo tên tệp hoặc SHA-256, quota học tập và trò chơi.
 - Lưu qua API policy hiện có với CSRF, ETag và khóa idempotency. Trạng thái Agent dựa trên dữ liệu máy chủ. Backend, Agent và cơ chế điều phối F1 giữ nguyên.
 - Playwright đạt các luồng dashboard, quyền child-view, ghi policy, lỗi validation, trạng thái tải/lỗi, tranh chấp phiên bản và retry. Ba màn hình đạt kiểm tra responsive ở năm kích thước từ 320 đến 1440 px. Pytest trên Bright đạt **35 ca liên quan** và **5 ca trong lượt smoke riêng**. **Hồi quy F1 đạt 30/30 ca trong 274,54 giây**.
-- Phạm vi tiếp theo là UI-4. Nghiệm thu Windows Agent trên thiết bị thật theo checklist hiện có. [Chi tiết UI-3](UI_PROGRESS.md#ui-3--tổng-quan-thời-gian-lịch-tuần-và-ứng-dụng) · [Checklist Windows](WINDOWS_E2E_CHECKLIST.md)
+- Phạm vi tiếp theo là UI-4. Nghiệm thu Windows Agent trên thiết bị thật theo checklist hiện có. [Checklist Windows](TEST_PLAN.md#nghiệm-thu-trên-windows)
 
 ## Task 6 — Tổng kiểm tra, sửa lỗi và hoàn thiện (2026-11-14)
 
@@ -280,7 +288,7 @@ Quét mã thực thi, data flow, schema và log: không có hook bàn phím, đ�
 
 ### Windows E2E và M1–M6
 
-**BLOCKED.** Máy làm việc không có VirtualBox; VM `OGK-F1-A/B` của phiên trước không có trên máy này (không xóa/sửa VM). Danh sách hợp nhất các bài cần Windows thật, kể cả bài mới W-T6-01…06: [WINDOWS_E2E_CHECKLIST.md](WINDOWS_E2E_CHECKLIST.md). Công cụ M4 mới `scripts/benchmark_m4.py` ghi mẫu thô (≥ 30) cho DNS p50/p95, CPU/RAM, độ trễ policy và lệnh; chưa có số đo thật. M1/M3/M5/M6 có quy trình trong checklist; chưa có capture hay số liệu. Không tạo số liệu hay ảnh minh chứng.
+**BLOCKED.** Máy làm việc không có VirtualBox; VM `OGK-F1-A/B` của phiên trước không có trên máy này (không xóa/sửa VM). Danh sách hợp nhất các bài cần Windows thật, kể cả bài mới W-T6-01…06: [kế hoạch nghiệm thu Windows](TEST_PLAN.md#nghiệm-thu-trên-windows). Công cụ M4 mới `scripts/benchmark_m4.py` ghi mẫu thô (≥ 30) cho DNS p50/p95, CPU/RAM, độ trễ policy và lệnh; chưa có số đo thật. M1/M3/M5/M6 có quy trình trong checklist; chưa có capture hay số liệu. Không tạo số liệu hay ảnh minh chứng.
 
 ### Triển khai
 
@@ -292,7 +300,7 @@ Mã: `server/app/{config,main,privacy,quota,resources}.py`, `agent/{activity_win
 
 ### Bước tiếp theo
 
-Chuẩn bị một máy có hypervisor và hai guest Windows cài xong, rồi chạy [WINDOWS_E2E_CHECKLIST.md](WINDOWS_E2E_CHECKLIST.md) theo thứ tự: W-T5-01 → W-F1-01/06 → W-T5-02/03 (≥ 30 mẫu) → F2 → hai VM → gỡ cài đặt → M1–M6. Nhóm bổ sung thông tin công cụ AI các phiên trước vào AI_USAGE.md. Chưa viết báo cáo chính, phụ lục PDF hay video.
+Chuẩn bị một máy có hypervisor và hai guest Windows cài xong, rồi chạy [kế hoạch nghiệm thu Windows](TEST_PLAN.md#nghiệm-thu-trên-windows) theo thứ tự: W-T5-01 → W-F1-01/06 → W-T5-02/03 (≥ 30 mẫu) → F2 → hai VM → gỡ cài đặt → M1–M6. Nhóm bổ sung thông tin công cụ AI các phiên trước vào AI_USAGE.md. Chưa viết báo cáo chính, phụ lục PDF hay video.
 
 ## Task 5 — F3, F4 và F5 (2026-11-13)
 
@@ -306,7 +314,7 @@ Chuẩn bị một máy có hypervisor và hai guest Windows cài xong, rồi ch
 
 Chrome với API và SQLite thật xác minh đăng nhập, tạo hồ sơ, CSV, mã ghép đôi, QR TOTP, child-view gửi yêu cầu, phụ huynh duyệt và cộng 900 giây, xóa có xác thực lại và hiển thị một thiết bị offline đang chờ. Parent/child đều vừa chiều rộng 390 px. Chrome dùng cầu nối HTTP chỉ trên localhost cho CA tạm. Kết nối từ cầu nối đến backend xác minh CA/hostname. HTTPS/WSS và pinning của agent được kiểm thử riêng trong pytest.
 
-**Windows E2E BLOCKED.** W-T5-01…06 và các ca F1/F2 trước đây vẫn chờ hai VM. Chưa có phép đo thực dashboard → agent cho policy ≤60 giây/lệnh <5 giây, WTS, ACL/LocalSystem, gỡ và hoàn nguyên mạng trong guest, hoặc xóa hai VM. Backup/restore theo runbook quyền riêng tư chưa diễn tập. Mã và regression sẵn sàng cho bước tiếp theo khi được yêu cầu. [Ma trận yêu cầu](REQUIREMENTS_MATRIX.md) · [Danh sách bài Windows](WINDOWS_E2E_CHECKLIST.md)
+**Windows E2E BLOCKED.** W-T5-01…06 và các ca F1/F2 trước đây vẫn chờ hai VM. Chưa có phép đo thực dashboard → agent cho policy ≤60 giây/lệnh <5 giây, WTS, ACL/LocalSystem, gỡ và hoàn nguyên mạng trong guest, hoặc xóa hai VM. Backup/restore theo runbook quyền riêng tư chưa diễn tập. Mã và regression sẵn sàng cho bước tiếp theo khi được yêu cầu. [Ma trận yêu cầu](REQUIREMENTS_MATRIX.md) · [Danh sách bài Windows](TEST_PLAN.md#nghiệm-thu-trên-windows)
 
 ## F2 IMPLEMENTATION COMPLETE – WINDOWS E2E BLOCKED (2026-11-13)
 
@@ -318,7 +326,7 @@ Regression toàn kho trên snapshot Bright dùng để phát triển và kiểm 
 
 Bộ 50 chính đạt **50/50**, gồm 37/37 ca cho phép và 13/13 ca chặn. Dương tính giả giáo dục **0/20**. Bộ bổ sung đạt **10/10**, gồm năm DoH và năm domain mô phỏng. Các ca thực sự gửi DNS qua loopback đến resolver thử nghiệm, với danh mục 226 mục được lưu riêng. [Kết quả từng ca](evidence/f2-domain-results.csv) · [Danh mục](../agent/domain_catalog.csv)
 
-Đã kiểm tra khóa dependency, tương thích package, cú pháp JavaScript/PowerShell và git diff. Windows E2E **BLOCKED** vì chưa có guest ổn định. Notepad thật đổi tên, SCM/Tray, SafeSearch/Secure DNS trong browser, 8.8.8.8 từ Standard User, rollback DNS và cấu hình HTTPS/CA trên guest đều chờ nghiệm thu. [Hướng dẫn và checklist Windows](F2_FILTERING.md)
+Đã kiểm tra khóa dependency, tương thích package, cú pháp JavaScript/PowerShell và git diff. Windows E2E **BLOCKED** vì chưa có guest ổn định. Notepad thật đổi tên, SCM/Tray, SafeSearch/Secure DNS trong browser, 8.8.8.8 từ Standard User, rollback DNS và cấu hình HTTPS/CA trên guest đều chờ nghiệm thu. [Hướng dẫn và checklist Windows](TEST_PLAN.md#nghiệm-thu-lọc-web)
 
 ## F1 IMPLEMENTATION COMPLETE – WINDOWS E2E PENDING (2026-11-13)
 
@@ -359,7 +367,7 @@ Coverage thực tế: transaction với independent SQLite connections, concurre
 
 ### Giới hạn và điều kiện chuyển bước
 
-Không còn test tự động thất bại hoặc lỗi F1 đã biết chưa sửa trong các đường kiểm thử trên. **Chưa nghiệm thu F1 Windows E2E**: chưa cài/chạy SCM LocalSystem + Tray Standard User trong VM, chưa quan sát khóa phiên180s hoặc SLA≤5s, chưa kill game lab, chưa chạy hai VM offline/reboot, chưa đo một giờ Windows thật, sleep/hibernate/lock-unlock/RTC rollback/72h thật, ACL/DPAPI LocalSystem hoặc UI Tray task/pause/eye nhiều chu kỳ. Các ca bắt buộc còn lại W-F1-01…07 ở [runbook](F1_TIME_QUOTA.md).
+Không còn test tự động thất bại hoặc lỗi F1 đã biết chưa sửa trong các đường kiểm thử trên. **Chưa nghiệm thu F1 Windows E2E**: chưa cài/chạy SCM LocalSystem + Tray Standard User trong VM, chưa quan sát khóa phiên180s hoặc SLA≤5s, chưa kill game lab, chưa chạy hai VM offline/reboot, chưa đo một giờ Windows thật, sleep/hibernate/lock-unlock/RTC rollback/72h thật, ACL/DPAPI LocalSystem hoặc UI Tray task/pause/eye nhiều chu kỳ. Các ca bắt buộc còn lại W-F1-01…07 ở [runbook](TEST_PLAN.md#nghiệm-thu-trên-windows).
 
 Giới hạn kỹ thuật đã ghi nhận: escrow chưa đối soát không tự hoàn nên có thể tạm giữ tiền khi máy mất; không thu hồi ngay ngân sách đã phát cho máy offline khi giảm policy; reboot không có trusted anchor thì fail-open; crash có thể giữ charge prepaid tối đa một giây mỗi pool còn credit; offline cảnh báo chỉ dedup tại thiết bị, không bảo đảm một thông báo duy nhất xuyên partition; sampling không xác định chính xác thời điểm đổi foreground giữa hai mẫu. Ledger usage bền qua crash, nhưng đoạn app event đang mở chưa flush có thể thiếu duration khi tiến trình chết (báo cáo F3 không thay thế ledger).
 
@@ -506,11 +514,11 @@ A dừng ở 42% sau reboot và B dừng ở 23%. Đĩa không có lần ghi m�
 
 Đã tắt A bằng `shutdown /s /t 0` từ console guest và giữ đĩa cũ trong snapshot `stalled-unattended-preserved`. Lần cài tiếp theo dùng ISO Microsoft gốc, chỉ gắn đĩa mới `OGK-F1-A-manual.vdi` 80 GiB và tạm ngắt NIC ảo A. Đã qua kiểm tra phần cứng, chọn đĩa chưa phân vùng duy nhất và bắt đầu cài thủ công. B giữ nguyên cấu hình và đĩa. SHA-256 ISO khớp bản đã ghi, kích thước 8.225.329.152 byte. Backend host loopback vẫn HTTP 200.
 
-**E2E BLOCKED** trong lúc chờ Windows guest sử dụng được. Chưa có SCM/Tray, log WTS, sai số khóa thực hay bài một giờ. 48 hash mã/test còn khớp và giữ kết quả regression 56 PASS / 0 FAIL / 0 SKIPPED. [Bằng chứng khôi phục](evidence/f1-vm-recovery.json), [điểm tiếp tục](F1_TIME_QUOTA.md#tiếp-tục-từ-lần-cài-thủ-công-vm-a).
+**E2E BLOCKED** trong lúc chờ Windows guest sử dụng được. Chưa có SCM/Tray, log WTS, sai số khóa thực hay bài một giờ. 48 hash mã/test còn khớp và giữ kết quả regression 56 PASS / 0 FAIL / 0 SKIPPED. [Bằng chứng khôi phục](evidence/f1-vm-recovery.json), [các bước nghiệm thu](TEST_PLAN.md#nghiệm-thu-trên-windows).
 
 ## Cập nhật mức kiểm soát và báo cáo (2026-11-22)
 
-Đã cập nhật dashboard, API sửa hồ sơ/chính sách và báo cáo, cùng logic lọc ứng dụng/DNS của Agent. Ba danh mục nhạy cảm có dữ liệu thử bằng tên miền dành riêng. Đã kiểm tra API, chữ ký chính sách, luồng dashboard và bố cục báo cáo trong Chrome với dữ liệu giả. Tiếp tục nghiệm thu trên Windows guest với Agent cùng bản. [Kết quả giao diện](UI_PROGRESS.md#mức-kiểm-soát-danh-mục-và-báo-cáo) · [Quyết định](DECISIONS.md#mức-kiểm-soát-và-báo-cáo-2026-11-22)
+Đã cập nhật dashboard, API sửa hồ sơ/chính sách và báo cáo, cùng logic lọc ứng dụng/DNS của Agent. Ba danh mục nhạy cảm có dữ liệu thử bằng tên miền dành riêng. Đã kiểm tra API, chữ ký chính sách, luồng dashboard và bố cục báo cáo trong Chrome với dữ liệu giả. Tiếp tục nghiệm thu trên Windows guest với Agent cùng bản. [Kiểm thử giao diện](TEST_PLAN.md#nghiệm-thu-dashboard) · [Quyết định](DECISIONS.md#mức-kiểm-soát-và-báo-cáo-2026-11-22)
 
 Toàn bộ bộ kiểm thử trên Bright đạt **174 ca** trong 347,56 giây. Có 60 cảnh báo định dạng khi xuất JUnit cho các thuộc tính của bộ F2.
 
@@ -740,6 +748,16 @@ Sau khi gộp `main` (28/12/2026): 394/394 ca đạt (4 nhóm song song). Edge v
 
 Giới hạn còn lại: chưa thử khóa Windows thật và chưa đo lại bộ đếm trên VM; Máy Con cần cài lại gói để nhận thay đổi của Agent.
 
+## Đồng bộ bản nộp (28/12/2026)
+
+- Đồng bộ mã nguồn và kiểm thử từ `09323d9`. Giữ riêng hướng dẫn chạy từ thư mục nộp bài, kịch bản demo và bằng chứng 381 ca của bản cũ.
+- D112. Gộp hướng dẫn giao diện vào [API](API.md#thao-tác-trên-dashboard) và [kế hoạch kiểm thử](TEST_PLAN.md#nghiệm-thu-dashboard). Bỏ ba tài liệu UI cũ, sửa README và loại ghi chú cài VM cá nhân khỏi tài liệu F1.
+- Đã chạy 394 ca trên bản sao nộp bài. Lượt đầu thiếu thư viện ở thư mục khởi động Agent. Sandbox cũng hạn chế ghi bộ nhớ đệm uv, mở named pipe và đọc trạng thái phiên Windows. Chạy lại các nhóm liên quan trong môi trường riêng đã đạt. Phép thử khóa thật và đo thời gian trên VM vẫn cần máy được phép.
+
+## Dọn tài liệu Bright theo bản nộp (28/12/2026)
+
+Đã gộp phần giao thức chính sách vào API, chuyển các ca nghiệm thu Windows sang kế hoạch kiểm thử và bỏ checklist demo khỏi mã nguồn. Đã kiểm tra liên kết Markdown và đối chiếu nội dung thư mục kiểm thử. Các ca nghiệm thu Windows và video demo được theo dõi riêng.
+
 ## Đo lại trên VM (28/12/2026)
 
 Agent `97d8878`, máy chủ `50f96cd`, VM OGK-Child-A. Không đổi mã nguồn. Bằng chứng: worktree báo cáo, `docs/evidence/vm/2026-12-28/`.
@@ -779,3 +797,9 @@ Giới hạn còn lại: Safe Mode vượt được kiểm soát từ tài kho�
 - Lần đo đầu cho thấy tạo luật firewall trước làm khoảng hở lọc web dài hơn; đã cho chạy song song và đo lại.
 
 Giới hạn còn lại: sau khi khởi động lại, lọc web fail-open cho tới khi liên lạc được với máy chủ (D16). Safe Mode, proxy và VPN vẫn là đường vòng. Bước tiếp theo: commit, mở PR; điền trang bìa báo cáo.
+
+## Gộp main vào nhánh sửa lỗi (29/12/2026)
+
+- Gộp `origin/main` (`d9b4419`) vào `fix/dns-offline-boot-db-locked`. Mã nguồn tự gộp được. Xung đột chỉ nằm ở tài liệu: `docs/DECISIONS.md`, `docs/PROGRESS.md`, `docs/THREATMODEL.md` và `docs/WINDOWS_E2E_CHECKLIST.md`. Tệp cuối đã bỏ theo `main`, tiêu chí W-F2-MANUAL được chuyển sang `docs/TEST_PLAN.md`.
+- Hai bên cùng dùng số D109. Quyết định gộp tài liệu của `main` đổi thành D112. D109–D111 giữ nguyên vì mã nguồn, báo cáo kỹ thuật và bằng chứng đo đã nhắc tới.
+- Kiểm thử sau khi gộp: 406/406 ca đạt (6 nhóm song song, Windows 11).
