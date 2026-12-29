@@ -1,5 +1,9 @@
 # Kế hoạch kiểm thử
 
+## Chạy lại sau D115–D119 (29/12/2026)
+
+Bộ kiểm thử trên Windows 11, Python 3.14.3, đạt **417/417 ca trong 357,60 giây** theo JUnit, không bỏ qua ca nào. [Kết quả từng ca](evidence/windows/2026-12-29/pytest.csv). [Các phép đo riêng](evidence/windows/2026-12-29/README.md) dùng cùng ngưỡng trước và sau sửa. Tệp `tests/measure_windows.py` chạy theo yêu cầu, không cộng các phép đo vào số ca mặc định.
+
 ## Kết quả ngày 29/12/2026
 
 Sau hai thay đổi D113 và D114, một lượt chạy đầy đủ `python -m pytest` trên mã nộp đạt **409/409 ca trong 340,20 giây** (Windows 11, Python 3.14.0, một cảnh báo khi dọn biến Tkinter). [Ảnh kết quả](../tests/pytest-results.png). Ba ca mới nằm trong `tests/test_request_events.py`; chúng hỏng trên mã trước khi sửa và đạt trên mã mới. D113 và D114 chưa được đo trên máy ảo.

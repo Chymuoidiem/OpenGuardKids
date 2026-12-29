@@ -44,6 +44,7 @@ Thời hạn hiệu lực của mã hoặc phiên cho biết lúc hệ thống n
 | Yêu cầu thêm giờ, tên miền báo chặn nhầm, trạng thái, phản hồi | Để trẻ trao đổi với phụ huynh về giới hạn | 90 ngày từ khi tạo yêu cầu | Trẻ và phụ huynh cùng hồ sơ, máy chủ |
 | Nhiệm vụ, hạn hoàn thành, thưởng và khoảng tạm dừng | Ghi nhận nhiệm vụ, cộng giờ, cho phép nghỉ | Nhiệm vụ được dọn 90 ngày sau hạn, khoảng tạm dừng được dọn 90 ngày sau khi kết thúc | Trẻ và phụ huynh cùng hồ sơ, máy chủ |
 | Lệnh, người gửi, thiết bị đích, hạn thực hiện, kết quả và xác nhận | Phân biệt lệnh đang chờ, đã áp dụng hoặc hết hạn | 90 ngày từ khi tạo lệnh | Phụ huynh, máy chủ và thiết bị đích |
+| Nhật ký đăng nhập và xác thực gỡ cài đặt thất bại gồm thời điểm, IP mã hóa, mã đích nội bộ hoặc unknown. Không ghi nội dung xác thực | Điều tra sự cố xác thực | 90 ngày | Máy chủ, theo quyền quản trị |
 | Nhật ký thay đổi gồm người thao tác, đối tượng, thời điểm, IP mã hóa và giá trị đã lược bớt | Đối chiếu thay đổi và sự cố | 90 ngày từ lúc ghi | Máy chủ và phụ huynh theo quyền. Trẻ chỉ xem phần thay đổi quy tắc, không nhận IP hay thông tin đăng nhập |
 | Thông báo chờ gửi, bản băm thao tác, biên nhận và bộ đếm tần suất | Đồng bộ, tránh tính trùng, giới hạn số lần gửi | Thông báo 90 ngày, biên nhận tới mốc hết hạn riêng, bộ đếm tới cuối khoảng giới hạn | Máy chủ |
 | Mã việc xóa, mã chủ tài khoản, số thứ tự thiết bị, dấu xác minh và mốc xác nhận | Theo dõi máy còn chờ xóa và nhận diện bản cài cũ | Bảng theo dõi xóa chưa có lịch tự dọn riêng | Phụ huynh xem tiến độ theo số thứ tự. Máy chủ giữ dấu xác minh |

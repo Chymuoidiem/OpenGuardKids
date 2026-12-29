@@ -1,5 +1,9 @@
 # Kế hoạch triển khai OpenGuard Kids
 
+## Đo bổ sung và kiểm tra lại dịch vụ (29/12/2026)
+
+Đã hoàn thành [đợt đo trên Windows cục bộ](evidence/windows/2026-12-29/README.md). Tiếp theo, cài bản `bc6cc59` trên máy ảo sạch, bấm giờ từ các điều kiện tiên quyết trong README và chạy lại Z2, Z8, NT4, F3, P8, P9. Ghi nhận riêng thời gian gỡ, thư mục còn sót, trạng thái DNS, tường lửa và thu hồi thiết bị. Đo thêm với hai máy riêng, VPN được phép dùng, phiên ngủ/thức và đồng hồ thực.
+
 ## Kết nối WebSocket của Máy Con (28/12/2026)
 
 Đã cập nhật hướng dẫn chạy trên một máy và ghép đôi qua LAN. Đã sửa thứ tự đọc và ghi khi mở WSS, kiểm tra kết nối lại trên loopback và thử hai gói Máy Con riêng biệt. Bước tiếp theo là xuất lại gói cài, cập nhật Agent trên máy ảo và kiểm tra kết nối lại sau khi ngắt rồi khôi phục mạng.

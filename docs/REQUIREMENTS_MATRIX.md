@@ -1,5 +1,9 @@
 # Ma trận yêu cầu OpenGuard Kids
 
+## Đo lại trên Windows cục bộ ngày 29/12/2026
+
+[Bản kê, mẫu thô và điều kiện thử](evidence/windows/2026-12-29/README.md). NT04 và F301 đạt trong phép thử tích hợp cục bộ. F402 đạt 90/90 mẫu. F405 đạt bước dọn tệp đang bận, còn phải kiểm tra lại toàn bộ lệnh gỡ trong VM. Các bảng theo ngày bên dưới giữ kết quả lịch sử.
+
 ## Nghiệm thu trên máy ảo Windows 11 (từ 20 đến 29/12/2026)
 
 Máy ảo Hyper-V Windows 11 Pro, Agent cài dưới dạng dịch vụ, tài khoản trẻ là Standard User, máy chủ chạy trên máy thật cùng mạng. Dữ liệu thô nằm trong [docs/evidence/vm](evidence/vm/README.md), mỗi ngày đo có một bản kê. Kết quả đã điền vào cột **Nghiệm thu** của [bảng truy vết tổng hợp](#task-6--bảng-truy-vết-tổng-hợp-2026-11-14). Các mục ghi mốc tháng 11 phía dưới giữ nguyên làm lịch sử.
@@ -20,7 +24,7 @@ Máy ảo Hyper-V Windows 11 Pro, Agent cài dưới dạng dịch vụ, tài kh
 | Xin thêm giờ, báo chặn nhầm | Trẻ gửi từ bảng, thấy câu trả lời; tên miền mở được sau 0,49 s ([Z10](evidence/vm/2026-12-29/manifest.md)) | PASS |
 | Tạm nghỉ 2 giờ | Hiệu lực sau 0,25 s, không trừ giờ, hủy sau 0,44 s ([Z9](evidence/vm/2026-12-29/manifest.md)) | PASS |
 
-Chưa đo trên Windows thật: hết hạn chính sách sau 72 giờ, hai thiết bị cùng ngoại tuyến, lọc đường dẫn HTTPS trong lab, xoay pin chứng chỉ, ngủ/thức, VPN, nhiệm vụ thưởng giờ.
+Đợt VM trên chưa đo hết hạn sau 72 giờ, hai thiết bị ngoại tuyến, lọc đường dẫn HTTPS, xoay pin, ngủ/thức, VPN và thưởng nhiệm vụ. Xem phạm vi đo bổ sung ở đầu tài liệu.
 
 ## Kết nối WebSocket của Máy Con (28/12/2026)
 
@@ -383,7 +387,7 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | NT01 | B | Icon, thông báo, màn hình giải thích, không ẩn | tray.py, notices.py, runtime.TrayBridge | test_windows_agent.py::test_freshness_and_tray_loss_suppress_lock | PASS | PASS ([VM 20/12](evidence/vm/2026-12-20/manifest.md), [29/12](evidence/vm/2026-12-29/manifest.md)) | — |
 | NT02 | B | Chỉ metadata | protocol.Event, models.events, filter_policy.event_domain | test_foundation.py, test_windows_agent.py, test_task5.py | PASS | PASS (schema/DB/log rà soát) | Log agent chỉ ghi loại lỗi (Task 6) |
 | NT03 | B | Xin giờ, báo chặn nhầm, phản hồi | agent_control.py, tray.py, dashboard | test_task5.py, test_f2.py | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/manifest.md): xin giờ và báo chặn nhầm) | Xin giờ luôn là 15 phút, không chọn số phút |
-| NT04 | B | Giải thích khi chặn | filter_policy.Decision, runtime.record_block, lab_https.py, policy.build_payload | test_f2.py, test_request_events.py | PASS | PARTIAL ([VM 29/12](evidence/vm/2026-12-29/manifest.md)) | Lỗi hiện lý do cũ sau khi đổi quy tắc đã sửa (D114), chưa đo lại trên VM. NXDOMAIN không tạo trang chặn trong browser. Lời giải thích hiện ở thông báo Windows và bảng của trẻ |
+| NT04 | B | Giải thích khi chặn | filter_policy.Decision, runtime.record_block, lab_https.py, policy.build_payload | test_f2.py, test_request_events.py, test_windows_recheck.py | PASS | PASS trên Windows cục bộ, [trang chặn trong Chrome](evidence/windows/2026-12-29/D114.png) | Đã kiểm tra D114 qua agent và khay thử. Chưa lặp lại toàn bộ phiên Edge trong VM |
 | NT05 | B | Trẻ xem cùng báo cáo và nhật ký luật | reports.py, resources.audit_history (mở rộng Task 6) | test_task5.py, test_task6.py | PASS | PASS (API) | — |
 | NT06 | B | Miễn chặn trường/111/khẩn cấp | filter_policy (SAFETY_DOMAINS, verified_schools) | test_f2.py | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/Z5-domains/Z5-safety.log): 111 và cảnh sát PCCC mở được, 20/20 miền giáo dục) | Không mở trình duyệt từ màn hình khóa Windows |
 
@@ -394,13 +398,13 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | F101 | B | Quota thường/cuối tuần; quota 3 phút khóa đúng hạn | server/app/quota.py, agent/quota.py | test_f1.py::test_exact_deadline_warnings_grace | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/manifest.md): khóa sau 181,33 s với hạn mức 180 s, 660,57 s với 660 s) | — |
 | F102 | B | Lịch 7×48, ngoài lịch khóa ≤ 5 s | quota.Counter.step, dashboard | test_f1.py::test_all_336_schedule_slots_and_pause_expiry | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/manifest.md): khóa sau 0,38 s khi hết khung giờ, đăng nhập lại bị khóa 5/5, tối đa 0,43 s) | — |
 | F103 | B | Đếm dùng thật, idle > 5 phút, khóa | quota.py, activity_windows.py | test_f1.py (idle, giờ mô phỏng 14.400 khoảng) | PASS | PASS ([VM 28/12](evidence/vm/2026-12-28/WF102-full/): lệch −9,5 s sau một giờ) | Chưa thử ngủ/thức vì máy ảo không có chế độ ngủ |
-| F104 | B | Cảnh báo 10/5/1 phút, ân hạn 60 s | quota.py (warnings, grace_mode) | test_f1.py::test_exact_deadline_warnings_grace | PASS | PASS về thời điểm ([VM 29/12](evidence/vm/2026-12-29/Z2-warnings/run3.log): đúng lúc còn 10, 5 và 1 phút) | Lỗi hiển thị: ở mốc sau, thông báo cũ hiện lại khoảng 5 s rồi mới tới nội dung đúng. Dedup cảnh báo offline chỉ trên từng máy |
+| F104 | B | Cảnh báo 10/5/1 phút, ân hạn 60 s | quota.py (warnings, grace_mode) | test_f1.py::test_exact_deadline_warnings_grace | PASS | PASS về thời điểm ([VM 29/12](evidence/vm/2026-12-29/Z2-warnings/run3.log): đúng lúc còn 10, 5 và 1 phút) | D116 đã sửa nội dung cũ và kiểm tra thẻ nhắc bằng Tk trên Windows. Cần lặp lại Z2 trong VM |
 | F105 | B | Chống chỉnh đồng hồ | quota.Counter.alert, runtime.now | test_f1.py::test_reboot_no_refund_rollback_and_sleep_fail_open | PASS | PASS ([VM 21/12](evidence/vm/2026-12-21/manifest.md), [28/12](evidence/vm/2026-12-28/manifest.md)) | C04 |
 | F106 | N | Ngân sách nhóm, hai bộ đếm | quota (pool group:*) | test_f1.py (các test group) | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/Z6-app/Z6-group-run2.log): đóng sau 61,13 s với ngân sách 60 s, Windows không khóa) | Quy tắc nhóm theo tên có thể bị đổi tên (#24). Agent không đóng tệp của Windows trong C:\Windows |
 | F106 (giờ học website) | Theo yêu cầu | Chỉ dùng pool học khi tab HTTPS học tập ở tiền cảnh hoặc ứng dụng học đã duyệt | agent/browser_study.py, agent/study_extension, agent/quota.py, agent/runtime.py | test_study_time.py, test_profile_presets.py | PASS | Chrome với hồ sơ tạm, hai trang HTTPS local, kiểm tra SID | Còn nghiệm thu SCM và Edge trên guest |
 | F106 (nhóm trên dashboard) | Theo yêu cầu | Quy tắc mới chọn Học tập hoặc Giải trí, quy tắc cũ vẫn chỉnh được | dashboard/index.html, dashboard/dashboard.js | test_dashboard_ui3.py và Chrome | PASS | Chrome trên 5 kích thước viewport | Kết quả về thực thi hạn mức trên Agent ở dòng F106 |
 | F106 (lịch chung trên dashboard) | Theo yêu cầu | Lưu hạn mức chung khi để trống số phút và hai mốc giờ học, giữ giá trị 0 và xác thực khung giờ riêng | dashboard/index.html, dashboard/dashboard.js | test_dashboard_ui3.py và Chrome | PASS | Chrome trong hồ sơ thử nghiệm | Không đổi định dạng chính sách và lịch tuần |
-| F107 | T | Thưởng giờ theo nhiệm vụ | quota.py tasks/reward | test_f1.py::test_tasks_pause_scope_and_reward_concurrent | PASS | NOT TESTED trên VM | — |
+| F107 | T | Thưởng giờ theo nhiệm vụ | quota.py, runtime | test_f1.py, test_windows_recheck.py | PASS | PASS trên Windows cục bộ. Hai lần duyệt, một lần cộng 900 giây | Chưa chạy với khay của Standard User trong VM |
 | F108 | B | Quota chung, lease online/offline, chống double spend | quota.reserve/settle, Counter.renew | test_f1.py và test_sync_fixes.py | PASS | NOT TESTED trên hai máy thật | Hai thiết bị trong bài API nhận lại hạn mức chung hoặc nhóm sau đối soát |
 | F109 | B | Reset theo múi giờ, tách nửa đêm | quota.local_day, day_bounds | test_f1.py::test_midnight_weekday_weekend_and_offline_grants | PASS | NOT TESTED trên VM | — |
 | F110 | B | Không giới hạn, UI quota/lịch | schemas.Quota (null), dashboard | test_f1.py::test_multi_pool_atomic_decrease_and_unlimited | PASS | PASS (API + Chrome Task 5) | — |
@@ -420,7 +424,7 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | F206 | B | SafeSearch bằng DNS | filter_policy.SAFE_SEARCH, DNSProxy.rewrite | test_f2.py::test_dns_safesearch_warm_cache | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/manifest.md): nslookup và trang trạng thái trong Edge) | Chỉ Google/Bing/YouTube |
 | F207 | N | DoH: endpoint, canary, chính sách browser | filter_policy.DOH_*, Set-F2LabNetwork.ps1 | test_f2.py | PASS | PASS với Edge ([VM 23/12](evidence/vm/2026-12-23/manifest.md)) và Chrome ([28/12](evidence/vm/2026-12-28/manifest.md)) | DoH tùy chỉnh trong ứng dụng khác, proxy và VPN |
 | F208 | N | Chặn đổi DNS thủ công | Set-F2LabNetwork.ps1, connection_cutter.py, Standard User | test_connection_cutter.py | PASS | PASS (VM 28/12/2026) | Đã thêm luật firewall cổng 53/853 theo SID của trẻ (D111); đo trên VM 28/12/2026: trẻ vượt được 0/8 đường (trước 8/8), đổi DNS card bị từ chối |
-| F209 | T | Proxy HTTPS lọc đường dẫn (lab) | agent/lab_https.py | test_f2.py::test_lab_https_connect_tls_and_privacy | PASS | NOT TESTED trên VM | Proxy/CA cấu hình và gỡ thủ công |
+| F209 | T | Proxy HTTPS lọc đường dẫn | agent/lab_https.py | test_f2.py::test_lab_https_connect_tls_and_privacy | PASS | PASS trên Windows cục bộ qua hai kết nối TLS, 200 và 403 đúng đường dẫn | Chưa cài CA vào hồ sơ trình duyệt VM |
 | F210 | B | Thứ tự an toàn > hash > tên > nhóm > mặc định | filter_policy, activity_windows (Task 6: chủ sở hữu tệp) | test_f2.py::test_app_priority_and_safety, test_task6.py | PASS | PASS với luật mã băm ([VM 29/12](evidence/vm/2026-12-29/Z6-app/Z6-rename.log)) | Các mức ưu tiên còn lại kiểm bằng ca tự động |
 | F211 | B | Khôi phục DNS, giới hạn DoH | Set-F2LabNetwork.ps1, Install (RemoveService) | Kiểm tra cú pháp PowerShell | NOT TESTED | PASS một phần ([VM 29/12](evidence/vm/2026-12-29/manifest.md)): mật khẩu sai bị từ chối, DNS và tường lửa trả về như cũ; lần chạy đầu còn sót thư mục chương trình | Máy khởi động khi chưa có mạng tự lấy lại DNS sau khoảng 2 s (D110) |
 | F2-TTL | B (từ F106/F204) | Quota trò chơi web hết khi đã có cache DNS | dns_proxy.clamp_ttl (Task 6) | test_task6.py::test_budgeted_categories_get_short_dns_ttl | PASS | NOT TESTED trên VM | Có xử lý TCP IPv4 theo D68, cần đo trên VM |
@@ -430,7 +434,7 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 
 | ID | Mức | Yêu cầu | Mã hiện thực | Test | Tự động | Nghiệm thu | Hạn chế còn tồn tại |
 |---|---|---|---|---|---|---|---|
-| F301 | B | Event đúng 7 trường, 9 loại, subject tên app hoặc eTLD+1 | models.events, protocol.Event, migration 0005 | test_foundation.py, test_windows_agent.py, test_task5.py, test_request_events.py | PASS | PARTIAL ([VM 29/12](evidence/vm/2026-12-29/manifest.md)) | `unlock_request` và `override_granted` được bổ sung sau đợt đo (D113), chưa đo trên VM. Đã kiểm migration, chuẩn hóa subject cũ và retry lô giữ nguyên ID. |
+| F301 | B | Event đúng 7 trường và 9 loại | models.events, protocol.Event, runtime | test_request_events.py, test_windows_recheck.py, test_task5.py | PASS | PASS trên Windows cục bộ. D113 ghi đúng hai loại bổ sung và không lặp khi đồng bộ | Chưa chạy lại D113 trong dịch vụ của VM |
 | F302 | B | Dashboard ngày/tuần, top 10, số lần chặn, yêu cầu | reports.py, dashboard | test_task5.py | PASS | PASS (API + Chrome Task 5) | Top app cập nhật muộn khi máy offline |
 | F303 | B | "Hôm nay em đã dùng gì" cùng dữ liệu | reports.report, dashboard chế độ trẻ, tray | test_task5.py | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/Z10-request/Z10-3-child-report.png)) | — |
 | F303 (danh mục hôm nay) | Theo yêu cầu | Hai nhóm trạng thái website và nguồn thời gian còn lại ở giao diện phụ huynh và trẻ | server/app/reports.py, dashboard/index.html, dashboard/dashboard.js | test_dashboard_shell.py, test_profile_presets.py | PASS | Chrome với dữ liệu thử ở 320 và 1440 px | — |
@@ -439,10 +443,10 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | F306 | N | Xuất báo cáo tuần CSV | reports.weekly_csv | test_task5.py | PASS | PASS | — |
 | F307 | T | Nhắc mắt 20-20-20 | xem F1-EYE | xem F1-EYE | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/Z10-request/Z10-eye-reminder-board.png)) | — |
 | F401 | B | 1 phụ huynh : n trẻ : m thiết bị | models.py | test_policy_device_integration.py | PASS | PASS | — |
-| F402 | B | Policy ≤ 60 s; lệnh khẩn ≤ 5 s | agent_control (WSS hint + poll 2 s), runtime | test_windows_agent.py; công cụ benchmark_m4.py | PASS (chức năng) | PASS ([VM 28/12](evidence/vm/2026-12-28/manifest.md)): chính sách 30/30, tối đa 4,19 s; khóa máy 30/30, tối đa 1,53 s | Mở giới hạn và cộng 15 phút: mỗi loại 1/30 mẫu vượt 5 s |
+| F402 | B | Chính sách ≤ 60 s và lệnh khẩn ≤ 5 s | agent_control, runtime | measure_windows.py, test_windows_recheck.py | PASS | PASS trên Windows cục bộ, 30/30 mỗi loại cho đổi chính sách, mở giới hạn và cộng giờ. Khóa máy đạt 30/30 trên VM | Kết quả đo cục bộ không đại diện cho mạng LAN |
 | F403 | B | Version + HMAC, từ chối sửa đổi/rollback | policy.py, runtime.verify | test_foundation.py, test_windows_agent.py | PASS | PASS (logic). Chưa thử sửa cache trên VM | — |
 | F404 | B | Audit ai/lúc nào/IP/cũ-mới, trẻ xem | http.audit, resources.audit_history | test_foundation.py, test_task5.py, test_task6.py | PASS | PASS | — |
-| F405 | N | Gỡ bằng mật khẩu phụ huynh tại máy, có log | devices.authorize_uninstall, agent/uninstall.py | test_task5.py | PASS | PASS một phần ([VM 29/12](evidence/vm/2026-12-29/manifest.md)): mật khẩu sai bị từ chối, DNS và tường lửa trả về như cũ; lần chạy đầu còn sót thư mục chương trình | Gỡ offline bằng Admin không thu hồi token ngay |
+| F405 | N | Gỡ bằng mật khẩu phụ huynh tại máy, có log | devices.authorize_uninstall, agent/uninstall.py, Install-WindowsAgent.ps1 | test_task5.py, test_child_installer.py | PASS | PARTIAL trên [VM](evidence/vm/2026-12-29/manifest.md). Hàm dọn tệp bận mới đạt trên thư mục tạm | Chưa lặp Z8 sau D117 |
 | F406 | T | Tạm nghỉ 2 giờ có log | xem F1-PAUSE | xem F1-PAUSE | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/Z9-pause/Z9-pause.log)) | — |
 | F407 | B | unlock 15 phút, vòng đời yêu cầu, chống lặp lệnh | agent_control, runtime._command | test_windows_agent.py | PASS | PASS ([VM 28/12](evidence/vm/2026-12-28/manifest.md): đăng nhập lại bị khóa 30/30, hủy khóa 30/30) | — |
 | F501 | B | Argon2id, ≥ 10 ký tự, khóa 15 phút/5 lần, rate limit IP | security.py, auth.py | test_auth_integration.py | PASS | PASS | — |

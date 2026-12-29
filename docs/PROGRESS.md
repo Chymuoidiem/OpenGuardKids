@@ -1,5 +1,12 @@
 # Tiến độ OpenGuard Kids
 
+## Đo lại trên Windows cục bộ (29/12/2026)
+
+- Bản `bc6cc59` trên nền `4af93f2`. Bộ kiểm thử trên Windows 11, Python 3.14.3, đạt **417/417 ca trong 357,60 giây** theo JUnit, không bỏ qua ca nào.
+- `agent/runtime.py` tách thời gian chờ của bảng báo cáo khỏi lệnh khẩn và gửi cảnh báo kèm đúng nội dung. `agent/tray.py` hiện thẻ nhắc khi bảng bị ẩn. `scripts/Install-WindowsAgent.ps1` thử lại khi tệp bận. `server/app/auth.py` ghi lần xác thực bị từ chối. `agent/domain_catalog.csv` bổ sung tài nguyên Khan Academy.
+- `tests/measure_windows.py`, `tests/test_windows_recheck.py` và các ca hồi quy kiểm tra 90 mẫu điều khiển, DNS, hiệu năng, hai bộ đếm, thưởng nhiệm vụ, khóa ghim, giới hạn thời gian và gỡ tệp bận. [Kết quả và cách chạy lại](evidence/windows/2026-12-29/README.md). Đã cập nhật báo cáo Word, ma trận yêu cầu, kế hoạch, quyền riêng tư, mô hình đe dọa và khai báo AI.
+- Cần máy ảo Windows để cài, gỡ toàn bộ dịch vụ, đo lại với Standard User, kiểm tra VPN và ngủ/thức thật. Không thay bằng kết quả của thư mục tạm.
+
 ## Sửa theo góp ý báo cáo (29/12/2026)
 
 - Mã nguồn:

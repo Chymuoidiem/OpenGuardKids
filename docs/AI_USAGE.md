@@ -14,10 +14,11 @@ Nhóm kiểm chứng các đề xuất bằng cách đối chiếu với đề b
 | 19–29/12/2026 | Sửa lỗi theo ghi chú kiểm thử, launcher, khóa máy theo thời gian, sửa bộ đếm giờ, lỗi SQLite bị khóa, chặn DNS trực tiếp | Claude Code | Pytest cho từng lỗi, sau đó đo lại trên máy ảo Windows 11 với bản Agent đã sửa |
 | 20–29/12/2026 | Kịch bản đo tự động, chạy phép đo trên máy ảo và soạn bản nháp báo cáo kỹ thuật mạng M1–M6 | Claude Code | Dữ liệu thô, nhật ký và ảnh trong [docs/evidence/vm](evidence/vm/README.md). Mỗi con số trong báo cáo dẫn về một tệp ở đó |
 | 29/12/2026 | Soạn bản nháp báo cáo chính `BaoCao.docx`, sửa theo góp ý, bổ sung hai loại sự kiện và sửa lời giải thích chặn (D113, D114) | Claude Code | Đối chiếu với mã nguồn, nhật ký đo và lịch sử Git, chạy lại toàn bộ pytest |
+| 29/12/2026 | Đo lại trên Windows, sửa lỗi D115–D119 và cập nhật báo cáo | OpenAI Codex | [Mẫu trước và sau, kiểm thử, ảnh trang chặn](evidence/windows/2026-12-29/README.md) |
 
 ## Cách dùng kết quả của AI
 
-- Số đo do kịch bản ghi trực tiếp từ máy ảo. Phép đo hỏng được giữ lại và ghi `INVALID` hoặc `NOT TESTED`, không thay bằng số ước lượng.
+- Số đo do kịch bản ghi trực tiếp trên máy ảo hoặc Windows cục bộ, có ghi rõ môi trường. Phép đo hỏng được giữ lại và ghi `INVALID` hoặc `NOT TESTED`, không thay bằng số ước lượng.
 - Lỗi do phép đo phát hiện được ghi trong [tiến độ](PROGRESS.md) và [quyết định kỹ thuật](DECISIONS.md) trước khi sửa.
-- AI chỉ làm việc với tài khoản, hồ sơ trẻ và máy ảo thử nghiệm. Không đưa dữ liệu của trẻ thật vào công cụ AI.
+- Các phép đo dùng tài khoản và hồ sơ giả lập, máy ảo hoặc thư mục thử nghiệm riêng trên Windows. Không đưa dữ liệu của trẻ thật vào công cụ AI.
 - Từng thành viên phải giải thích được phần mã mình phụ trách, kể cả phần AI viết nháp.
