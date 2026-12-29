@@ -1,5 +1,6 @@
 domain,category,source,verification,updated_on
-khanacademy.org,education,https://khanacademy.org/,review_pending,2026-11-13
+khanacademy.org,education,https://support.khanacademy.org/hc/en-us/articles/203580580,official,2026-12-29
+kastatic.org,education,https://support.khanacademy.org/hc/en-us/articles/203580580,official,2026-12-29
 wikipedia.org,education,https://wikipedia.org/,review_pending,2026-11-13
 britannica.com,education,https://britannica.com/,review_pending,2026-11-13
 nationalgeographic.org,education,https://nationalgeographic.org/,review_pending,2026-11-13

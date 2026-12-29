@@ -65,6 +65,26 @@ def tk_app():
         root.destroy()
 
 
+def test_time_warning_replaces_hidden_board_reminder(tk_app):
+    from types import SimpleNamespace
+    import sys
+    if sys.platform != "win32":
+        pytest.skip("Windows tray")
+    from agent.tray import Tray
+
+    tray = SimpleNamespace(root=tk_app)
+    Tray.time_warning(tray, "Còn 5 phút.")
+    first = tray._time_warning
+    try:
+        Tray.time_warning(tray, "Còn 1 phút.")
+        tk_app.update_idletasks()
+        assert not first.winfo_exists()
+        assert tray._time_warning.winfo_viewable()
+        assert "Còn 1 phút." in tray._time_warning.winfo_children()[0].cget("text")
+    finally:
+        tray._time_warning.destroy()
+
+
 def test_wide_window_keeps_the_board_centred(tk_app):
     window = tk.Toplevel(tk_app)
     try:

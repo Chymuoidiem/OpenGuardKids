@@ -20,6 +20,8 @@ def test_presets_create_and_switch_using_the_same_signed_revision(client, clock)
     assert decide_app(strict, "steam.exe", None, stamp=clock()).action == "block"
     filter_ = DomainFilter(load_catalog())
     assert filter_.decide(strict, "khanacademy.org", clock(), lambda _: True).action == "allow"
+    assert filter_.decide(strict, "cdn.kastatic.org", clock(), lambda _: True).action == "allow"
+    assert filter_.decide(strict, "notkastatic.org", clock(), lambda _: True).action == "block"
     assert filter_.decide(strict, "www.youtube.com", clock(), lambda _: True).action == "block"
 
     body = draft(strict)

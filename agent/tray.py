@@ -177,6 +177,24 @@ class Tray:
             except pywintypes.error:
                 self.visible.clear()
 
+    def time_warning(self, message):
+        """A short in-app reminder even when Windows balloons are disabled."""
+        old = getattr(self, "_time_warning", None)
+        if old is not None and old.winfo_exists():
+            old.destroy()
+        window = self._time_warning = tk.Toplevel(self.root, bg=INK)
+        window.withdraw()
+        window.overrideredirect(True)
+        window.attributes("-topmost", True)
+        label = tk.Label(window, text=TITLE + "\n" + message, bg=SURFACE, fg=INK,
+                         font=("Segoe UI", 11, "bold"), justify="left", padx=16, pady=12,
+                         wraplength=min(380, self.root.winfo_screenwidth() - 80))
+        label.pack(padx=2, pady=2)
+        label.bind("<Button-1>", lambda _: window.destroy())
+        window.geometry("-18-80")
+        window.deiconify()
+        window.after(10000, window.destroy)
+
     def window_proc(self, hwnd, message, wparam, lparam):
         if message == self.taskbar_created:
             self.visible.clear()
@@ -495,7 +513,10 @@ class Tray:
                 self.banner.set(friendly_notice(notice))
                 if not (response_changed and notice == "Em có câu trả lời mới từ phụ huynh."):
                     self.board.add_log(self.banner.get(), "notice")
-                    self.balloon(self.banner.get())
+                    if notice.startswith("Còn ") and not self.root.winfo_viewable():
+                        self.time_warning(self.banner.get())
+                    else:
+                        self.balloon(self.banner.get())
                 self.last_notice = notice_key
             blocked = reply.get("block")
             if blocked and blocked["id"] != self.last_block:

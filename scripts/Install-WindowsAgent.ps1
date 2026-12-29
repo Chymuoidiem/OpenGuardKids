@@ -94,6 +94,30 @@ function Write-Trust([string]$Sid, $Existing = $null) {
     [IO.File]::WriteAllText((Join-Path $data 'config.json'), $configuration, $utf8)
 }
 
+function Remove-AgentDirectory([string]$Path) {
+    if ($Path -notin @($data, $install)) { throw "Unexpected installation path: $Path" }
+    # SCM can report Stopped before Windows releases the last loaded .pyd.
+    # Only retry our two fixed directories, rechecking them on every attempt.
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while (Test-Path -LiteralPath $Path -ErrorAction Stop) {
+        $resolved = (Resolve-Path -LiteralPath $Path -ErrorAction Stop).Path
+        if ($resolved -ine $Path) { throw "Unexpected installation path: $resolved" }
+        Assert-PlainDirectory $resolved
+        try {
+            Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Stop
+        } catch {
+            if ($timer.Elapsed.TotalSeconds -ge 30 -or
+                !($_.Exception -is [IO.IOException] -or $_.Exception -is [UnauthorizedAccessException])) {
+                throw
+            }
+            Start-Sleep -Milliseconds 500
+        }
+        if ($timer.Elapsed.TotalSeconds -ge 30 -and (Test-Path -LiteralPath $Path -ErrorAction Stop)) {
+            throw "Removal incomplete: $Path"
+        }
+    }
+}
+
 if ($Action -eq 'RemoveService') {
     foreach ($path in @($install, $data)) {
         if (Test-Path -LiteralPath $path) { Assert-PlainDirectory $path }
@@ -131,15 +155,8 @@ if ($Action -eq 'RemoveService') {
         & sc.exe delete $name
         Assert-NativeSuccess 'Service removal'
     }
-    foreach ($path in @($data, $install)) {
-        if (Test-Path -LiteralPath $path) {
-            $resolved = (Resolve-Path -LiteralPath $path).Path
-            if ($resolved -ine $path -or (Get-Item -LiteralPath $resolved -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                throw "Unexpected installation path: $resolved"
-            }
-            Remove-Item -LiteralPath $resolved -Recurse -Force
-        }
-    }
+    Remove-AgentDirectory $data
+    Remove-AgentDirectory $install
     Write-Output "OpenGuard Kids was removed."
     return
 }

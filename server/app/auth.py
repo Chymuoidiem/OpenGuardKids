@@ -187,6 +187,11 @@ def verify_login(body, request, response=None, *, uninstall_proof=None):
                 if user.failed_count == 5:
                     user.locked_until = timestamp + 900
                     audit(db, request, user.id, "auth.locked", user.id)
+        if result is None:
+            # No authenticated actor. Keep only the internal target ID, never
+            # the supplied login, password, OTP or recovery code.
+            action = "auth.login_failed" if uninstall_proof is None else "auth.uninstall_failed"
+            audit(db, request, "anonymous", action, user.id if user else "unknown")
     if result is None:
         raise unauthorized()
     return result

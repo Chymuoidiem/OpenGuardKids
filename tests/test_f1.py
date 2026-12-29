@@ -227,6 +227,24 @@ def test_idle_lock_pause_schedule_and_eye(app, client, clock, family, tmp_path):
     assert step(c, devices[0], policy, clock()+33,33, pause_until=clock()+7200)["reason"] is None
 
 
+def test_pause_two_hours_then_resume_and_skip_sleep_gap(app, client, clock, family, tmp_path):
+    kid, devices, policy = family
+    start = clock()
+    pause = expect(mutation(client, "POST", f"/children/{kid['id']}/pause",
+                            {"operation_id": str(uuid4())}), 200)
+    assert pause["ends_at"] == start + 7200
+    counter = Counter(Store(tmp_path, DPAPI()))
+    counter.ready = True
+    policy["schedule"]["days"] = [[False] * 48 for _ in range(7)]
+    for t in range(7201):
+        state = step(counter, devices[0], policy, start + t, t, pause_until=pause["ends_at"])
+        assert state["reason"] == (None if t < 7200 else "schedule")
+    assert not counter.data["daily_consumed"]
+    state = step(counter, devices[0], policy, start + 10800, 10800)
+    assert state["elapsed_gap"] and state["time_uncertain"] and not state["reason"]
+    assert not counter.data["daily_consumed"]
+
+
 def test_unlock_waits_for_fresh_online_grant_before_quota_lock(app, client, clock, family, tmp_path):
     kid, devices, policy = family
     tokens = devices[0]

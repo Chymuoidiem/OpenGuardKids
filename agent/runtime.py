@@ -28,6 +28,8 @@ from .transport import HTTPError
 LOG = logging.getLogger("ogk.agent")
 HEARTBEAT_SECONDS = 60
 POLL_SECONDS = 2
+# Coalesce dashboard changes below the server's 20 transparency reads/minute.
+VIEW_MIN_SECONDS = 3.2
 FRESH_SECONDS = 259200
 TRAY_LEASE_SECONDS = 3
 # The extension reports every 0.7 s, but only while the browser is the child's foreground app.
@@ -201,8 +203,7 @@ class Agent:
         self.counter = Counter(store)
         self.activity_adapter, self.sid = activity, sid
         self.quota_view = {}
-        self.quota_notice = ""
-        self.quota_notice_id = None
+        self.quota_notice = ("", None)
         self.quota_lock_sent = False
         self.study_verification = (None, 0)
         self.browser_verification = (None, 0, 0)
@@ -279,7 +280,7 @@ class Agent:
         self.recent_blocks.clear()
         self.website_balances = None
         self.quota_view = {}
-        self.quota_notice = ""
+        self.quota_notice = ("", None)
         self.tasks = []
         self.anchor = self.policy = self.snapshot = self.history = self.lock_attempt = None
         self.snapshot_local_consumed = {}
@@ -421,9 +422,10 @@ class Agent:
         agent_state = ("waiting_tray" if not present else "fail_open" if not fresh else
                        "waiting_policy" if not self.policy else "locked" if locked else "active")
         policy = self.policy if fresh and present else None
+        message, notice_id = self.quota_notice
         self.bridge.publish({
-            "enrolled": bool(self.credentials), "state": agent_state, "notice": self.quota_notice or self.notice,
-            "notice_id": self.quota_notice_id if self.quota_notice else None,
+            "enrolled": bool(self.credentials), "state": agent_state, "notice": message or self.notice,
+            "notice_id": notice_id,
             "version": policy["version"] if policy else 0,
             "quota": [policy["quota"]["weekday_sec"], policy["quota"]["weekend_sec"]] if policy else [None, None],
             "exceptions": policy["permanent_exceptions"] if policy else [],
@@ -994,8 +996,25 @@ class Agent:
                                   Decision("block", message, "Lịch và hạn mức ứng dụng", "Phụ huynh"))
             else:
                 self.counter.event(self.policy, stamp, "blocked_app", name)
-        self.quota_notice = message
+        self.quota_notice = (message, None)
         self.bridge.set_quota_action(None)
+
+    def _quota_notices(self, notices):
+        # Publish a new ID together with its text. Online warnings wait for
+        # the shared claim, otherwise the tray repeats the previous message.
+        for kind, amount in notices:
+            if kind == "eye":
+                self.quota_notice = ("Em hãy nhìn một vật ở xa khoảng 6 mét trong 20 giây nhé!", str(uuid4()))
+            elif not self.ws_ready.is_set():
+                with self.counter.guard:
+                    for pending in self.counter.data["warning_outbox"]:
+                        if pending["threshold"] == amount and not pending["delivered"]:
+                            pending["delivered"] = True
+                    self.counter.save()
+                self._warn_remaining(amount)
+
+    def _warn_remaining(self, seconds):
+        self.quota_notice = (f"Còn {seconds // 60} phút. Em hãy lưu bài trước khi hết giờ.", str(uuid4()))
 
     def quota_loop(self):
         """Deadline enforcement never waits on a blocked HTTPS request."""
@@ -1110,25 +1129,13 @@ class Agent:
                 self.bridge.set_quota_view(self.quota_view)
                 offline_allowance = bool(result.get("offline_allowance"))
                 if offline_allowance and not self.offline_notice_shown:
-                    self.quota_notice_id = str(uuid4())
-                    self.quota_notice = DISCONNECTED_NOTICE
+                    self.quota_notice = (DISCONNECTED_NOTICE, str(uuid4()))
                     self.offline_notice_shown = True
                 elif not offline_allowance and self.offline_since is None:
-                    if self.offline_notice_shown and self.quota_notice == DISCONNECTED_NOTICE:
-                        self.quota_notice_id = str(uuid4())
-                        self.quota_notice = RECONNECTED_NOTICE
+                    if self.offline_notice_shown and self.quota_notice[0] == DISCONNECTED_NOTICE:
+                        self.quota_notice = (RECONNECTED_NOTICE, str(uuid4()))
                     self.offline_notice_shown = False
-                for kind, amount in result["notices"]:
-                    self.quota_notice_id = str(uuid4())
-                    if kind == "eye":
-                        self.quota_notice = "Em hãy nhìn một vật ở xa khoảng 6 mét trong 20 giây nhé!"
-                    elif not self.ws_ready.is_set():
-                        with self.counter.guard:
-                            for pending in self.counter.data["warning_outbox"]:
-                                if pending["threshold"] == amount and not pending["delivered"]:
-                                    pending["delivered"] = True
-                            self.counter.save()
-                        self.quota_notice = f"Còn {amount // 60} phút. Em hãy lưu bài trước khi hết giờ."
+                self._quota_notices(result["notices"])
                 if locked and self.quota_lock_sent and stamp is not None and self.policy:
                     self.counter.event(self.policy, stamp, "locked")
                     self.quota_lock_sent = False
@@ -1148,14 +1155,14 @@ class Agent:
                             "notice": self._lock_text(held["expires_at"]),
                             "deadline": time.monotonic()+2, "immediate": True})
                 elif signal and tab_blocked:
-                    self.quota_notice = "Tab hiện tại đã hết giờ hoặc nằm ngoài khung giờ được phép."
+                    self.quota_notice = ("Tab hiện tại đã hết giờ hoặc nằm ngoài khung giờ được phép.", None)
                     self.bridge.set_quota_action(None)
                 elif sample and tab_blocked:
                     self.enforce_app_quota(sample, stamp, session, f2, reason, web_available=web_available)
                 elif reason and stamp is not None and present and not active_lock:
                     message = ("Đã hết khung giờ được phép sử dụng." if reason == "schedule" else
                                "Đã hết ngân sách trên máy này. Em hãy lưu bài và kết nối để cập nhật thời gian.")
-                    self.quota_notice = message
+                    self.quota_notice = (message, None)
                     if locked:
                         if self.quota_lock_sent:
                             self.counter.event(self.policy, stamp, "locked")
@@ -1173,7 +1180,7 @@ class Agent:
             except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
                 self.counter.ready = False
                 self.bridge.set_quota_action(None)
-                self.quota_notice = "Ứng dụng tạm dừng kiểm soát vì chưa xác minh được bộ đếm."
+                self.quota_notice = ("Ứng dụng tạm dừng kiểm soát vì chưa xác minh được bộ đếm.", None)
                 LOG.error("F1 counter safely stopped: %s", type(exc).__name__)
             self.stop.wait(max(0.001, next_check - (time.monotonic()-tick_started)))
 
@@ -1239,8 +1246,7 @@ class Agent:
                 stored["synced"] = stored["delivered"] = True
                 self.counter.save()
             if deliver:
-                self.quota_notice_id = str(uuid4())
-                self.quota_notice = f"Còn {row['threshold']//60} phút. Em hãy lưu bài trước khi hết giờ."
+                self._warn_remaining(row["threshold"])
 
     def run(self):
         self._set_identity()
@@ -1249,7 +1255,7 @@ class Agent:
         counter_worker = Thread(target=self.quota_loop, name="ogk-counter", daemon=True)
         counter_worker.start()
         heartbeat_due = poll_due = flush_due = view_due = 0
-        reanchor_due = quota_due = 0
+        reanchor_due = quota_due = view_not_before = 0
         errors = 0
         retry_due = prune_due = deletion_due = 0
         busy = False
@@ -1277,7 +1283,7 @@ class Agent:
                         except WORK_ERRORS:
                             deletion_due = current + 5
                     if current >= retry_due and self.process_job():
-                        heartbeat_due = poll_due = view_due = 0
+                        heartbeat_due = poll_due = view_due = view_not_before = 0
                         retry_due = 0
                     if not self.credentials or current < retry_due:
                         self.stop.wait(0.1)
@@ -1310,10 +1316,19 @@ class Agent:
                             quota_due = current + 0.25
                             if self.credentials:
                                 self.sync_quota()
-                        if self.credentials and self.bridge.presence()[0] and (self._view_dirty or current >= view_due):
-                            self.refresh_view()
-                            self._view_dirty = False
-                            view_due = current + 12
+                        if (self.credentials and self.bridge.presence()[0] and current >= view_not_before
+                                and (self._view_dirty or current >= view_due)):
+                            try:
+                                self.refresh_view()
+                            except HTTPError as exc:
+                                if exc.status != 429:
+                                    raise
+                                # A throttled report must not back off controls, ACKs or quota.
+                                view_not_before = self.clock() + 12
+                            else:
+                                self._view_dirty = False
+                                view_not_before = self.clock() + VIEW_MIN_SECONDS
+                                view_due = self.clock() + 12
                         errors = 0
                         busy = False
                     except StoreBusy:

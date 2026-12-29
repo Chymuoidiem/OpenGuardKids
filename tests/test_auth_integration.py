@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from server.app.db import transaction
-from server.app.models import AuthSession, RecoveryCode, Totp, User
+from server.app.models import Audit, AuthSession, RecoveryCode, Totp, User
 from server.app.security import COOKIE, secret_hash, passwords
 
 from conftest import API, ORIGIN, PASSWORD, child, expect, login, mutation, parent
@@ -50,6 +50,13 @@ def test_login_lockout_generic_response_and_ip_rate(client, clock, app):
         user = db.scalar(select(User).where(User.login_normalized == "parent.one"))
         assert user.failed_count == 5 and user.locked_until == clock() + 900
         assert user.password_hash.startswith("$argon2id$") and PASSWORD not in user.password_hash
+        failures = db.scalars(select(Audit).where(Audit.action == "auth.login_failed")).all()
+        assert len(failures) == 7
+        assert sum(entry.target == user.id for entry in failures) == 6
+        assert sum(entry.target == "unknown" for entry in failures) == 1
+        assert all(entry.actor == "anonymous" and entry.old_redacted is None
+                   and entry.new_redacted is None and entry.source_ip_cipher for entry in failures)
+        assert len(db.scalars(select(Audit).where(Audit.action == "auth.locked")).all()) == 1
     for index in range(2):
         expect(login(client, f"unknown.{index}"), 401)
     limited = login(client, "unknown.more")

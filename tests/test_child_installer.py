@@ -8,6 +8,7 @@ import socket
 import ssl
 import subprocess
 import sys
+from threading import Event, Thread
 import time
 from uuid import uuid4
 
@@ -22,6 +23,45 @@ import install_child_agent as installer
 from agent.transport import spki_pin
 from conftest import API, ROOT, child, create_code, expect, mutation, parent
 from test_windows_agent import tls_server
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell and Windows file sharing")
+def test_uninstall_retries_a_busy_module_in_one_invocation(tmp_path):
+    # Execute only the two real cleanup functions, without touching SCM or Program Files.
+    script = (ROOT / "scripts" / "Install-WindowsAgent.ps1").read_text(encoding="utf8")
+    functions = "\n".join(script[script.index("function " + name + "("):].split("\n}", 1)[0] + "\n}"
+                          for name in ("Assert-PlainDirectory", "Remove-AgentDirectory"))
+    check = functions + r"""
+$ErrorActionPreference = 'Stop'
+$install = Join-Path (Get-Location).Path 'fixture'
+$data = Join-Path (Get-Location).Path 'fixture-data'
+$timer = [Diagnostics.Stopwatch]::StartNew()
+New-Item -ItemType File -Path 'ready' | Out-Null
+Remove-AgentDirectory $install
+if ($timer.ElapsedMilliseconds -lt 450) { throw 'No retry observed.' }
+"""
+    fixture = tmp_path / "fixture"
+    fixture.mkdir()
+    (fixture / "_rust.pyd").write_bytes(b"inert")
+    with (fixture / "_rust.pyd").open("rb") as module:
+        stop = Event()
+
+        def release_when_ready():
+            while not (tmp_path / "ready").exists():
+                if stop.wait(0.05):
+                    return
+            if not stop.wait(1.2):
+                module.close()
+
+        release = Thread(target=release_when_ready)
+        release.start()
+        try:
+            code, out = installer.run_ps_encoded(check, cwd=tmp_path, timeout=45)
+        finally:
+            stop.set()
+            release.join()
+    assert code == 0, out
+    assert not fixture.exists()
 
 
 def test_installer_uses_only_stdlib_imports():
