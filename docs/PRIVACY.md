@@ -1,61 +1,72 @@
-# Quyền riêng tư của OpenGuard Kids
+# OpenGuard Kids và quyền riêng tư của trẻ
 
-OpenGuard Kids hỗ trợ phụ huynh quản lý thời gian dùng máy của trẻ 6–11 tuổi trên thiết bị được ghép đôi. Chỉ cài đặt trên máy được phép quản lý, với sự đồng ý phù hợp và thông báo rõ ràng cho người dùng. Không dùng sản phẩm để theo dõi người lớn, nhân viên hoặc thiết bị của người khác. Tray hiển thị công khai trong phiên trẻ. Khi không xác nhận được Tray, agent ngừng ghi nhận và kiểm soát phiên.
+OpenGuard Kids giúp gia đình thống nhất giờ dùng máy, giới hạn ứng dụng và lọc website cho trẻ 6–11 tuổi. Phụ huynh cần giải thích cho trẻ trước khi ghép đôi, chỉ cài trên máy được phép quản lý và chọn đúng tài khoản Windows của trẻ. Không dùng ứng dụng để theo dõi người lớn, nhân viên hoặc người khác khi họ không biết.
 
-## Sự kiện hoạt động
+**Trẻ có thể đọc [bản giải thích ngắn](PRIVACY_CHILD.md)** tại mục **Đọc thêm về quyền riêng tư**. Trên Máy Con, biểu tượng chiếc khiên hiện cạnh đồng hồ Windows. Sau 3 giây mất tín hiệu từ ứng dụng ở khay hệ thống, dịch vụ tạm ngừng cả việc ghi nhận hoạt động lẫn việc áp dụng giới hạn cho phiên trẻ.
 
-Bảng và payload sự kiện có đúng bảy trường. Mỗi batch có ID vận chuyển riêng. Báo cáo DNS đếm câu hỏi tên miền qua proxy, kể cả truy vấn từ ứng dụng nền. Truy vấn DNS không chứng minh trẻ đã mở hoặc xem một trang.
+## Gia đình nhìn thấy gì?
 
-| Dữ liệu | Mục đích | Thời hạn lưu | Người được xem | Cách xóa |
-|---|---|---|---|---|
-| `ts` | Phân ngày và tuần theo múi giờ hồ sơ | 90 ngày | Phụ huynh và trẻ trong phạm vi hồ sơ, agent của hồ sơ | Tác vụ định kỳ hoặc xóa hồ sơ |
-| `device_id` | Gắn nguồn thiết bị và kiểm tra scope | 90 ngày trong event | Backend và agent, phụ huynh xem trạng thái thiết bị | Như trên |
-| `child_id` | Cách ly dữ liệu và cộng thời lượng nhiều máy của cùng hồ sơ | 90 ngày trong event | Backend và agent, phiên được cấp quyền hồ sơ | Như trên |
-| `type` | Phân biệt dùng ứng dụng, hỏi DNS, chặn, cảnh báo và khóa | 90 ngày | Phụ huynh và trẻ theo hồ sơ | Như trên |
-| `subject` | Tên tệp thực thi, tên miền theo Public Suffix List, hoặc tên ứng dụng OpenGuard Kids đối với sự kiện do chính ứng dụng tạo | 90 ngày | Phụ huynh và trẻ theo hồ sơ | Như trên |
-| `duration_sec` | Thời lượng đoạn foreground, chỉ ở `app_stop` | 90 ngày | Phụ huynh và trẻ theo hồ sơ | Như trên |
-| `policy_id` | Đối chiếu phiên bản quy tắc lúc ghi nhận | 90 ngày trong event | Backend và agent | Như trên |
+Phụ huynh xem báo cáo của các hồ sơ mình quản lý. Trẻ xem thời gian, ứng dụng, tên miền và thay đổi quy tắc của chính mình. Ví dụ, khi một phần mềm chạy nền hỏi địa chỉ `school.example`, tên miền này có thể xuất hiện trong báo cáo dù trẻ chưa mở trang. **Số truy vấn DNS không chứng minh trẻ đã xem nội dung trang web.**
 
-Ứng dụng không thu thập URL đầy đủ, tiêu đề cửa sổ, phím gõ, hình ảnh màn hình, microphone, camera, tin nhắn hoặc nội dung tài liệu. Proxy HTTPS chỉ dùng với origin lab đã cấu hình. Đường dẫn được xử lý trong bộ nhớ để quyết định lọc. Danh mục website và Public Suffix List được đóng gói cục bộ. Không có dịch vụ phân tích bên thứ ba.
+Máy Con không ghi phím, chụp màn hình, thu âm, quay phim hay đọc tin nhắn, email và tài liệu. Nhật ký hoạt động không lưu tiêu đề cửa sổ, đường dẫn tệp hoặc URL đầy đủ. Khi thử nghiệm lọc đường dẫn HTTPS, chỉ máy chủ thử nghiệm đã cấu hình nằm trong phạm vi xử lý.
 
-Khi bật hạn mức học riêng và cài tiện ích trên hồ sơ Chrome hoặc Edge của trẻ, tiện ích đọc địa chỉ tab đang xem để tách tên miền. Chỉ tên miền được truyền qua loopback đến Agent trên cùng máy và giữ tạm trong bộ nhớ để chọn hạn mức. Tín hiệu này không được xuất thành lịch sử tab, ghi vào sự kiện hoặc gửi lên server. Tiện ích không chạy trong cửa sổ ẩn danh.
+## Bảy trường của một sự kiện hoạt động
 
-## Hồ sơ, bảo mật và nghiệp vụ
+Máy Con gửi các sự kiện qua HTTPS về Máy Mẹ. Mã lô `batch_id` dùng để nhận diện lần gửi lại, nằm ngoài bảy trường bên dưới. Cột người xem phân biệt dữ liệu kỹ thuật với phần gia đình thấy trên báo cáo.
 
-| Dữ liệu | Mục đích | Thời hạn lưu | Người được xem | Cách xóa |
-|---|---|---|---|---|
-| Tên đăng nhập, tên hiển thị, vai trò, thời điểm tạo và bộ đếm khóa | Định danh phụ huynh, phân quyền, chống đoán mật khẩu | Suốt vòng đời tài khoản | Chủ tài khoản và backend | Quản trị xóa tài khoản theo quy trình vận hành |
-| Hash Argon2id, TOTP mã hóa, mốc OTP đã dùng, hash mã khôi phục | Xác thực, chống phát lại | Suốt vòng đời credential, TOTP chưa kích hoạt hết hiệu lực sau 5 phút | Backend, phụ huynh thấy mã thiết lập/khôi phục lúc cấp | Tắt TOTP bằng xác thực lại hoặc xóa tài khoản |
-| Hash session và CSRF, vai trò, scope, thời điểm tạo/hết hạn/thu hồi, capability mục đích hẹp | Đăng nhập, chống CSRF, xác thực lại | Parent 12 giờ, child-view 30 phút, capability 5 phút. Dọn bản ghi hết hạn trong tác vụ server | Backend | Logout thu hồi, xóa hồ sơ xóa phiên child-view |
-| Biệt danh, nhóm tuổi, múi giờ, parent ID, trạng thái và epoch | Chọn hồ sơ, giới hạn, phân ngày | Đến khi xóa hồ sơ | Phụ huynh và trẻ theo scope, agent dùng scope và chính sách | Nút xóa hồ sơ |
-| Device ID, hash fingerprint, mốc ghép đôi/heartbeat, phiên bản, trạng thái và epoch | Nhận diện thiết bị, hiển thị đồng bộ, thu hồi | Đến khi xóa hồ sơ hoặc xử lý theo vòng đời thiết bị | Phụ huynh theo scope và backend | Gỡ ghép đôi thu hồi quyền, xóa hồ sơ dọn bản ghi |
-| Số giây hạn mức chung đã dùng của thiết bị trong heartbeat gần nhất | Đối chiếu thiết bị có cập nhật mức sử dụng | Ghi đè mỗi heartbeat và xóa khi xóa hồ sơ | Phụ huynh, trẻ trong phạm vi hồ sơ và backend | Xóa cùng bản ghi trạng thái thiết bị |
-| Hash mã ghép đôi, mốc hết hạn/lần thử, phiên bản đồng ý và mốc sử dụng | Ghép đôi một lần, ghi đồng ý | Mã hiệu lực 10 phút, ghép thành công giữ bằng chứng đến khi xóa hồ sơ | Phụ huynh nhận mã lúc tạo, backend giữ hash | Tự dọn mã hết hạn chưa dùng, xóa hồ sơ |
-| Hash access/refresh, thời điểm phát/hết hạn/xoay, họ token, khóa HMAC mã hóa | Xác thực thiết bị, chống phát lại, ký policy | Access 15 phút, refresh 30 ngày, khóa HMAC đến khi đổi hoặc xóa | Backend và agent được cấp | Gỡ thiết bị thu hồi, xóa hồ sơ dọn dữ liệu server |
-| Policy, revision, chữ ký và scope | Áp dụng quy tắc, xem lịch sử, xác thực cache và grant | Policy hiện hành đến khi xóa hồ sơ. Lịch sử cần cho tham chiếu kỹ thuật, màn hình audit giữ 90 ngày | Phụ huynh, trẻ và agent theo scope | Xóa hồ sơ |
-| Ledger, lease, phân bổ, ngày, số giây, receipt | Tính quota chính xác và đối soát giữa các thiết bị | Báo cáo giới hạn 90 ngày. Server dọn tài khoản và lease cũ với biên UTC bảo thủ tối đa thêm hai ngày để bao phủ các múi giờ. Grant đã dọn không còn được đối soát | Phụ huynh theo scope, agent xem lease của mình | Tác vụ định kỳ, xóa hồ sơ |
-| Yêu cầu, miền rút gọn, trạng thái, phản hồi, nhiệm vụ, thưởng và pause | Để trẻ gửi yêu cầu và phụ huynh phản hồi hoặc cộng giờ | 90 ngày, nhiệm vụ đang hoạt động giữ đến hạn | Phụ huynh, trẻ và agent cùng hồ sơ | Tác vụ định kỳ, xóa hồ sơ |
-| Lệnh, ID, loại, hạn, kết quả và ACK | Truyền lệnh và xác nhận từ đúng thiết bị | 90 ngày | Phụ huynh và agent đích | Tác vụ định kỳ, xóa hồ sơ |
-| Audit gồm người thao tác, đối tượng, mốc giờ, IP mã hóa, giá trị cũ/mới | Kiểm toán thay đổi, giới hạn và gỡ thiết bị | 90 ngày | Phụ huynh theo scope, trẻ xem thay đổi luật với trường bảo mật đã ẩn | Tác vụ định kỳ, xóa hồ sơ |
-| Dấu vết giao nhận, digest, ID xử lý, hạn và bucket rate limit | Chống đếm lặp, chống spam và thông báo đồng bộ | Receipt từ 24 giờ đến tối đa tuổi dữ liệu tương ứng. Bucket đến hết cửa sổ | Backend | Tác vụ định kỳ hoặc xóa hồ sơ |
-| ID việc xóa, chủ yêu cầu, mốc xóa/ACK, thứ tự thiết bị và HMAC fingerprint | Báo đúng tiến độ và chặn cài đặt cũ gửi lại | Giữ tối thiểu để theo dõi thiết bị chưa xác nhận và chặn phát lại | Phụ huynh chỉ thấy trạng thái và số thứ tự, backend giữ HMAC | Xử lý theo vòng đời tài khoản và chính sách backup |
-| Nhật ký xóa (`*.deletions.jsonl`): ID việc xóa, ID phụ huynh, ID hồ sơ đã xóa, mốc yêu cầu/ACK, HMAC fingerprint và thứ tự thiết bị. Không có biệt danh, múi giờ hay hoạt động | Áp lại việc xóa khi khôi phục backup cũ để dữ liệu đã xóa không xuất hiện lại | 90 ngày kể từ mốc yêu cầu/ACK (bằng giới hạn tuổi backup); server tự dọn | Backend và người vận hành server | Tự dọn định kỳ; không phục hồi tệp này từ backup |
-| Đoạn ứng dụng đang mở trong ví quota cục bộ (tên tệp thực thi, mốc bắt đầu, số giây) | Ghi lại `app_stop` nếu agent bị dừng đột ngột | Đến khi đoạn kết thúc hoặc lần khởi động kế tiếp | Windows Service LocalSystem | Tự xóa khi đoạn kết thúc; xóa hồ sơ/gỡ cài đặt xóa cả kho |
-| SQLite local, policy, hàng đợi và credential DPAPI | Hoạt động khi offline và đối soát | Event 90 ngày, credential/policy theo vòng đời ghép đôi | Windows Service LocalSystem | Tự dọn định kỳ khi chạy, xóa qua lệnh khi kết nối lại hoặc gỡ cài đặt hợp pháp |
-| Dấu vết chẩn đoán agent, cấu hình mạng và bản sao phục hồi | Vận hành và phục hồi thiết lập do ứng dụng thay đổi | Log giới hạn dung lượng, cấu hình đến khi gỡ hoặc khôi phục | Quản trị viên cục bộ | Gỡ cài đặt hoặc khôi phục trong lab |
+| Trường dữ liệu | Mục đích | Thời hạn lưu trên Máy Mẹ | Ai xem hoặc xử lý |
+|---|---|---|---|
+| `ts` | Xác định thời điểm xảy ra sự kiện, phân ngày và tuần theo múi giờ hồ sơ | 90 ngày từ lúc xảy ra | Máy Con và máy chủ xử lý. Phụ huynh và trẻ xem theo kỳ báo cáo |
+| `device_id` | Phân biệt các máy dùng chung một hồ sơ và kiểm tra nguồn gửi | 90 ngày trong sự kiện | Máy Con và máy chủ. Phụ huynh xem thiết bị đã ghép |
+| `child_id` | Gắn sự kiện với đúng trẻ, tách dữ liệu giữa các gia đình | 90 ngày trong sự kiện | Máy Con và máy chủ. Gia đình chỉ thấy hồ sơ thuộc quyền mình |
+| `type` | Phân loại sử dụng, chặn ứng dụng hoặc website, cảnh báo và yêu cầu | 90 ngày | Máy Con và máy chủ. Phụ huynh và trẻ xem thống kê liên quan |
+| `subject` | Xác định tên tệp `.exe`, tên miền đã rút gọn hoặc tên `OpenGuard Kids` cho sự kiện hệ thống | 90 ngày | Phụ huynh và trẻ xem tên ứng dụng, tên miền trong báo cáo của hồ sơ |
+| `duration_sec` | Tính số giây ứng dụng ở phía trước màn hình. Chỉ `app_stop` có thể khác 0 | 90 ngày | Máy chủ tổng hợp cho phụ huynh và trẻ |
+| `policy_id` | Đối chiếu với phiên bản quy tắc có hiệu lực khi phát sinh sự kiện | 90 ngày trong sự kiện | Máy Con và máy chủ. Gia đình xem lịch sử thay đổi quy tắc |
 
-## Báo cáo và yêu cầu xóa
+Chín giá trị hợp lệ của `type` gồm `app_start`, `app_stop`, `domain_query`, `blocked_app`, `blocked_domain`, `quota_warning`, `locked`, `unlock_request` và `override_granted`. Báo cáo lấy thời gian từ sổ hạn mức đã đồng bộ và cộng cả giờ học khi gia đình bật hạn mức học riêng. Nếu trẻ dùng hai máy cùng lúc trong 10 phút, hệ thống tính 20 phút. Xếp hạng ứng dụng có thể cập nhật muộn khi một phiên chưa kết thúc.
 
-Báo cáo dùng tổng đã đối soát trong quota chung. Hai máy dùng đồng thời 10 phút tạo 20 phút sử dụng. Xếp hạng ứng dụng dùng các đoạn foreground đã tải lên, khử chồng lấn trên cùng máy và giới hạn bởi số giây đã đối soát của máy đó. Một phiên đang mở hoặc máy offline có thể khiến xếp hạng cập nhật muộn. Tên miền trong CSV đã được bảo vệ trước cách Excel đọc ô công thức. Phụ huynh quản lý các bản CSV đã tải xuống.
+## Hồ sơ và dữ liệu vận hành trên Máy Mẹ
 
-Nút **Xóa toàn bộ dữ liệu của con tôi** yêu cầu xác thực lại, xóa hồ sơ và dữ liệu liên quan trên server, thu hồi quyền thiết bị và chờ agent xóa cache. Dashboard báo số thiết bị đang chờ xác nhận. Agent offline xử lý khi kết nối lại. Thiết bị vĩnh viễn không kết nối sẽ tiếp tục hiện đang chờ. SQLite dùng secure delete và checkpoint. Việc này không bảo đảm xóa pháp chứng trên mọi thiết bị lưu trữ.
+Thời hạn hiệu lực của mã hoặc phiên cho biết lúc hệ thống ngừng chấp nhận mã đó. Máy chủ dọn bản ghi hết hạn khi khởi động và lặp lại sau mỗi 15 phút trong lúc chạy. Nếu máy tắt hoặc lần dọn gặp lỗi, dữ liệu chờ lần dọn thành công tiếp theo.
 
-Bản sao lưu do đơn vị triển khai tạo cần được mã hóa và giới hạn tối đa 90 ngày. Server ghi mỗi yêu cầu xóa và mỗi ACK của thiết bị vào **nhật ký xóa** (mặc định `<database>.deletions.jsonl`, đổi bằng `OGK_DELETION_JOURNAL`) *trước khi* commit. Mỗi lần khởi động, server áp lại nhật ký này trước khi phục vụ yêu cầu; người vận hành cũng có thể chạy `python -m server.app.privacy` ngay sau khi khôi phục. Vì vậy:
+| Dữ liệu | Mục đích | Thời hạn lưu hoặc hiệu lực | Ai xem hoặc xử lý |
+|---|---|---|---|
+| Tài khoản, tên hiển thị, vai trò, thời điểm tạo, số lần đăng nhập sai và hạn khóa | Xác định người dùng và bảo vệ đăng nhập | Đến khi xóa tài khoản. Bộ đếm cập nhật theo lần đăng nhập | Chủ tài khoản, máy chủ và người quản lý tài khoản trên Máy Mẹ |
+| Mật khẩu đã băm, bí mật TOTP đã mã hóa, bước thời gian đã dùng, mã khôi phục đã băm | Xác thực và ngăn dùng lại mã | Theo vòng đời thông tin đăng nhập. Thiết lập TOTP chưa xác nhận hết hạn sau 5 phút | Máy chủ. Người dùng nhận thông tin thiết lập và mã khôi phục khi cấp |
+| Bản băm mã phiên và mã chống CSRF, vai trò, hồ sơ được phép xem, mốc hết hạn, quyền xác thực lại | Giữ phiên, kiểm tra thao tác ghi và xác nhận thao tác nhạy cảm | Phiên phụ huynh 12 giờ, phiên xem của trẻ 30 phút, quyền xác thực lại 5 phút và dùng một lần. Có thể thu hồi sớm | Trình duyệt giữ cookie, máy chủ kiểm tra |
+| Biệt danh, nhóm tuổi, múi giờ, mã phụ huynh, trạng thái và phiên bản dữ liệu | Chọn đúng hồ sơ và tính ngày sử dụng | Đến khi xóa hồ sơ | Phụ huynh quản lý, trẻ xem thông tin của mình, máy chủ |
+| Mã ghép đôi đã băm, số lần thử, phiên bản và thời điểm đồng ý | Gắn máy với đúng hồ sơ và ghi nhận sự đồng ý | Mã dùng một lần trong 10 phút. Bản ghi đã ghép giữ đến khi xóa hồ sơ | Phụ huynh nhận mã để nhập trên Máy Con, máy chủ kiểm tra |
+| Mã thiết bị, dấu nhận diện bản cài đã băm, tình trạng, mốc ghép, phiên bản quy tắc, nhịp kết nối và số giây đã dùng | Hiển thị trạng thái kết nối và kiểm tra đồng bộ | Cập nhật trạng thái theo nhịp kết nối. Bản ghi thiết bị được xóa cùng hồ sơ, kể cả máy đã thu hồi | Máy chủ, Máy Con và phụ huynh quản lý. Trẻ xem thông tin sử dụng của mình |
+| Bản băm mã truy cập và làm mới, nhóm mã, khóa HMAC đã mã hóa | Xác thực thiết bị, thu hồi quyền và kiểm tra quy tắc | Mã truy cập 15 phút, mã làm mới 30 ngày. Thu hồi có thể sớm hơn. Khóa được quản lý theo lần đổi khóa và hồ sơ | Máy chủ và thiết bị được cấp |
+| Lịch, hạn mức, danh sách ứng dụng và miền, ngoại lệ, lý do, phiên bản và dấu kiểm tra | Áp dụng và đối chiếu quy tắc | Các phiên bản có thể được giữ tới khi xóa hồ sơ. Lịch sử hiển thị cho trẻ giới hạn trong 90 ngày | Phụ huynh, máy chủ và Máy Con. Trẻ xem các quy tắc áp dụng cho mình |
+| Sổ hạn mức, khoản giữ chỗ, phân bổ, số giây đã dùng, cảnh báo và biên nhận | Trừ thời gian một lần và đối soát nhiều máy | Báo cáo 90 ngày. Dọn sổ theo ngày với phần đệm múi giờ có thể thêm gần 2 ngày | Máy chủ, phụ huynh và trẻ xem số liệu của hồ sơ. Máy Con nhận phần được cấp |
+| Yêu cầu thêm giờ, tên miền báo chặn nhầm, trạng thái, phản hồi | Để trẻ trao đổi với phụ huynh về giới hạn | 90 ngày từ khi tạo yêu cầu | Trẻ và phụ huynh cùng hồ sơ, máy chủ |
+| Nhiệm vụ, hạn hoàn thành, thưởng và khoảng tạm dừng | Ghi nhận nhiệm vụ, cộng giờ, cho phép nghỉ | Nhiệm vụ được dọn 90 ngày sau hạn, khoảng tạm dừng được dọn 90 ngày sau khi kết thúc | Trẻ và phụ huynh cùng hồ sơ, máy chủ |
+| Lệnh, người gửi, thiết bị đích, hạn thực hiện, kết quả và xác nhận | Phân biệt lệnh đang chờ, đã áp dụng hoặc hết hạn | 90 ngày từ khi tạo lệnh | Phụ huynh, máy chủ và thiết bị đích |
+| Nhật ký thay đổi gồm người thao tác, đối tượng, thời điểm, IP mã hóa và giá trị đã lược bớt | Đối chiếu thay đổi và sự cố | 90 ngày từ lúc ghi | Máy chủ và phụ huynh theo quyền. Trẻ chỉ xem phần thay đổi quy tắc, không nhận IP hay thông tin đăng nhập |
+| Thông báo chờ gửi, bản băm thao tác, biên nhận và bộ đếm tần suất | Đồng bộ, tránh tính trùng, giới hạn số lần gửi | Thông báo 90 ngày, biên nhận tới mốc hết hạn riêng, bộ đếm tới cuối khoảng giới hạn | Máy chủ |
+| Mã việc xóa, mã chủ tài khoản, số thứ tự thiết bị, dấu xác minh và mốc xác nhận | Theo dõi máy còn chờ xóa và nhận diện bản cài cũ | Bảng theo dõi xóa chưa có lịch tự dọn riêng | Phụ huynh xem tiến độ theo số thứ tự. Máy chủ giữ dấu xác minh |
+| Nhật ký xóa ngoài cơ sở dữ liệu gồm mã việc, chủ tài khoản, mã hồ sơ, dấu xác minh và thời điểm yêu cầu hoặc xác nhận | Áp lại yêu cầu xóa nếu khôi phục bản sao lưu cũ | 90 ngày tính riêng từ mỗi yêu cầu hoặc xác nhận | Máy chủ và người vận hành được cấp quyền |
 
-1. Không đưa tệp nhật ký vào cùng bộ backup với database và không bao giờ khôi phục nó từ backup.
-2. Quy trình khôi phục: dừng server → chép database từ backup → giữ nguyên nhật ký hiện tại → khởi động server (hoặc chạy lệnh trên) → kiểm tra trang xóa dữ liệu.
-3. Nếu nhật ký hỏng ở giữa, server từ chối khởi động thay vì phục vụ dữ liệu có thể đã bị xóa.
+## Dữ liệu trên thiết bị và bản xuất
 
-Đã có kiểm thử tự động cho quy trình này trên SQLite; chưa diễn tập trên máy chủ triển khai. Triển khai lab không tự tạo hoặc gửi backup ra ngoài.
+| Dữ liệu | Mục đích | Thời hạn | Ai xem hoặc xử lý |
+|---|---|---|---|
+| Hàng đợi sự kiện, quy tắc, mã thiết bị, số dư và đoạn dùng ứng dụng chưa kết thúc | Dùng khi mất mạng, phục hồi sau gián đoạn | Xóa lô khi máy chủ xác nhận. Loại sự kiện từ 90 ngày tuổi khi dọn theo giờ tin cậy. Trạng thái được cập nhật hoặc xóa khi hủy liên kết và xử lý yêu cầu xóa | Dịch vụ Windows bảo vệ nội dung bằng DPAPI |
+| Tên máy chủ của tab đang mở trong Chrome hoặc Edge | Tính giờ học và áp dụng quy tắc chặn cho tab đang xem | Tín hiệu trong bộ nhớ hết hiệu lực sau 1,6 giây nếu không được cập nhật | Tiện ích và dịch vụ trên cùng Máy Con. Chỉ gửi tên máy chủ qua `127.0.0.1`, không gửi URL của tab về Máy Mẹ |
+| Câu trả lời DNS, ánh xạ tên miền với IPv4 công cộng, thông tin kết nối TCP | Trả lời truy vấn và ngắt kết nối của phiên trẻ khi quy tắc đổi | Bộ nhớ đệm DNS tối đa 5 phút. Bảng ánh xạ giữ tối đa 1.024 miền, loại mục quá 15 phút khi quét. Cửa sổ ngắt kết nối 90 giây | Bộ lọc trên Máy Con. Máy phân giải DNS phía trên nhận truy vấn cần chuyển tiếp |
+| Nội dung thông báo và thời điểm | Để trẻ đọc lại lý do chặn, nhiệm vụ và phản hồi | Tối đa 200 mục trong bộ nhớ của cửa sổ trẻ | Người dùng phiên Windows của trẻ |
+| Cấu hình mạng dự phòng, thông tin chẩn đoán và tùy chọn giao diện, âm lượng | Phục hồi mạng, xử lý lỗi và giữ lựa chọn cá nhân | Theo vòng đời cấu hình, giới hạn nhật ký hoặc đến khi người dùng xóa dữ liệu cục bộ | Dịch vụ, quản trị viên máy hoặc người dùng trình duyệt tương ứng |
+| Báo cáo tuần đã tải dạng CSV | Cho gia đình xem lại số liệu ngoài ứng dụng | Đến khi người giữ tệp xóa | Bất kỳ ai có quyền đọc tệp. Phụ huynh cần lưu ở nơi riêng tư |
 
-Server không bật telemetry của framework: FastAPI được cấu hình tắt OpenTelemetry, nên biến môi trường không thể làm request hoặc nội dung bị gửi tới collector bên ngoài. Dashboard có Content-Security-Policy chỉ cho phép kết nối cùng origin. [Phiên bản dành cho trẻ](PRIVACY_CHILD.md)
+Khi duyệt một báo cáo chặn nhầm, phụ huynh đồng thời cho phép tên miền và tên miền con. Quy tắc mới có thể còn hiệu lực sau khi yêu cầu cũ đã được dọn. Phụ huynh có thể sửa lại trong **Lọc website**.
+
+## Xóa dữ liệu của một trẻ
+
+1. Trên Máy Mẹ, kiểm tra biệt danh tại **Hồ sơ đang xem**. Chọn **Quyền riêng tư → Xóa dữ liệu hồ sơ này** và xác thực lại.
+2. Máy chủ xóa hồ sơ cùng dữ liệu liên quan, thu hồi quyền truy cập và ghi nhận các thiết bị cần xác nhận. Xóa hồ sơ không xóa tài khoản phụ huynh hoặc hồ sơ anh chị em.
+3. Máy Con kiểm tra yêu cầu khi kết nối, dọn dữ liệu cục bộ rồi gửi xác nhận. Kiểm tra số máy còn chờ trên bảng điều khiển. Máy không kết nối lại có thể vẫn còn dữ liệu. Phụ huynh cần xử lý trực tiếp trên máy đó trước khi chuyển giao.
+4. Xóa riêng các tệp CSV đã tải. Nếu có sao lưu, hãy mã hóa, giới hạn tuổi bản sao trong 90 ngày và giữ nhật ký xóa `*.deletions.jsonl` tách khỏi bản sao. Khi phục hồi, giữ nhật ký hiện tại để máy chủ áp lại các yêu cầu xóa.
+
+Có thể đối chiếu nội dung trên với [lược đồ sự kiện](../agent/protocol.py), [kho cục bộ](../agent/storage.py), [xử lý xóa](../server/app/privacy.py), [tác vụ định kỳ](../server/app/main.py) và [kiểm thử quyền riêng tư](../tests/test_task5.py).

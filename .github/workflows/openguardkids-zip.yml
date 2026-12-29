@@ -1,0 +1,65 @@
+name: Cập nhật OpenGuardKids.zip
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: openguardkids-main-zip
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Đóng gói mã nguồn đã commit và kiểm tra ZIP
+        shell: bash
+        run: |
+          set -euo pipefail
+          git archive --format=zip --prefix=OpenGuardKids/ \
+            --output="$RUNNER_TEMP/OpenGuardKids.zip" HEAD -- . \
+            ':(exclude).github' ':(exclude)OpenGuardKids.zip' \
+            ':(exclude)OpenGuardKids-ChildInstaller' ':(exclude)OpenGuardKids-ChildPC.zip' \
+            ':(exclude)data' ':(exclude).env' ':(exclude).venv' ':(exclude).ogk-child-runtime'
+          unzip -tq "$RUNNER_TEMP/OpenGuardKids.zip"
+          for file in run_app.bat run_app.ps1 start_openguardkids.py install_child_agent.py pyproject.toml uv.lock README.md; do
+            unzip -p "$RUNNER_TEMP/OpenGuardKids.zip" "OpenGuardKids/$file" > "$RUNNER_TEMP/check-file"
+            test -s "$RUNNER_TEMP/check-file"
+          done
+
+      - name: Tạo hoặc cập nhật bản phát hành tự động
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha="$(git rev-parse HEAD)"
+          current="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
+          if [[ "$current" != "$sha" ]]; then
+            echo "Đã có commit mới hơn trên main. Bỏ qua bản này."
+            exit 0
+          fi
+
+          tag=auto-main
+          asset="$RUNNER_TEMP/OpenGuardKids.zip"
+          title="OpenGuard Kids · main"
+          notes="Tải OpenGuardKids.zip để cài đặt. Mã nguồn tương ứng với commit $sha."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$asset" --clobber
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$tag" -f sha="$sha" -F force=true --silent
+            gh release edit "$tag" --title "$title" --notes "$notes" --draft=false --latest
+          else
+            gh release create "$tag" "$asset" --target "$sha" --title "$title" --notes "$notes" --latest
+          fi

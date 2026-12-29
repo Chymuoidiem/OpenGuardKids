@@ -14,6 +14,7 @@ from threading import Event, Thread
 import time
 from urllib.parse import urlsplit
 
+import psutil
 import pywintypes
 import win32api
 import win32con
@@ -30,7 +31,7 @@ from server.app.json_input import parse_json
 from . import ipc
 from .ipc import TRAY_START_TIMEOUT
 from .browser_study import BrowserStudy, StudySignalServer
-from .connection_cutter import ConnectionCutter, allow_quic, block_quic
+from .connection_cutter import ConnectionCutter, allow_direct_dns, allow_quic, block_direct_dns, block_quic
 from .dns_proxy import DNSListeners, DNSProxy, Resolver, flush_system_cache
 from .filter_policy import DomainFilter, load_catalog
 from .lab_https import LabHTTPS
@@ -45,6 +46,8 @@ WTS_LOCK, WTS_UNLOCK = 7, 8
 # this many times per window; after that the service stops as NT1 requires (D75).
 TRAY_RESTART_LIMIT = 5
 TRAY_RESTART_WINDOW = 600
+DNS_RETRY_SECONDS = (5, 15, 60)  # wait after the 1st, 2nd and every later failed attempt (D110)
+DNS_SCRIPT_TIMEOUT = 40
 WTS_SESSION_INFO_EX = 25
 WTS_SESSIONSTATE_LOCK, WTS_SESSIONSTATE_UNLOCK = 0, 1
 
@@ -255,12 +258,57 @@ def auto_dns_arguments(auto):
 
 def enable_auto_dns(auto):
     try:
-        run_network_script(auto_dns_arguments(auto), 40)
+        run_network_script(auto_dns_arguments(auto), DNS_SCRIPT_TIMEOUT)
     except (OSError, subprocess.SubprocessError) as exc:
         LOG.error("Could not point %s DNS at the agent: %s", auto["interface"], type(exc).__name__)
         return False
     LOG.info("Website filtering active on %s.", auto["interface"])
     return True
+
+
+def adapter_up(name):
+    stats = psutil.net_if_stats().get(name)
+    return stats is not None and stats.isup
+
+
+def keep_auto_dns(auto, stop):
+    """Turn the website filter on as soon as the adapter has a network, also after an offline boot.
+
+    One attempt at service start left filtering off until the next restart when the computer
+    started without network: a child only had to unplug the cable and restart (D110)."""
+    failures = 0
+    waiting = False
+    while not stop.is_set():
+        if not adapter_up(auto["interface"]):
+            if not waiting:
+                LOG.info("%s has no network; website filtering starts when it returns.", auto["interface"])
+            waiting = True
+            stop.wait(1)
+            continue
+        waiting = False
+        if enable_auto_dns(auto):
+            return
+        stop.wait(DNS_RETRY_SECONDS[min(failures, len(DNS_RETRY_SECONDS) - 1)])
+        failures += 1
+
+
+def guard_direct_dns(sid):
+    try:
+        block_direct_dns(sid)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        LOG.warning("Direct DNS (ports 53, 853) could not be blocked: %s", type(exc).__name__)
+
+
+def start_filtering(auto, sid, stop):
+    """Slow network setup, in its own thread so that quota and lock enforcement start at once.
+
+    The firewall rule is created alongside: doing it first left the adapter on the upstream
+    resolver about 2 s longer after a service restart (measured in the VM)."""
+    firewall = Thread(target=guard_direct_dns, args=(sid,), daemon=True, name="ogk-firewall")
+    firewall.start()
+    if auto:
+        keep_auto_dns(auto, stop)
+    firewall.join()
 
 
 class OpenGuardService(win32serviceutil.ServiceFramework):
@@ -298,7 +346,7 @@ class OpenGuardService(win32serviceutil.ServiceFramework):
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         LOG.setLevel(logging.INFO)
         LOG.addHandler(handler)
-        console = console_thread = dns = lab = browser = identity = auto_dns = None
+        console = console_thread = dns_thread = dns = lab = browser = identity = auto_dns = None
         quic_blocked = False
         try:
             settings = parse_json((path / "config.json").read_bytes(), max_bytes=8192)
@@ -349,8 +397,10 @@ class OpenGuardService(win32serviceutil.ServiceFramework):
                     except (OSError, subprocess.SubprocessError) as exc:
                         LOG.warning("QUIC could not be blocked; HTTP/3 tabs may stay open after a block: %s",
                                     type(exc).__name__)
-            if auto_dns and dns:
-                enable_auto_dns(auto_dns)
+            if dns:
+                dns_thread = Thread(target=start_filtering, args=(auto_dns, settings["sid"], self.stop),
+                                    daemon=True, name="ogk-dns")
+                dns_thread.start()
             lab_settings = settings.get("https_lab")
             if lab_settings:
                 try:
@@ -366,9 +416,18 @@ class OpenGuardService(win32serviceutil.ServiceFramework):
         finally:
             self.stop.set()
             self.bridge.attach(None)
+            if dns_thread and dns_thread.is_alive():
+                # Never restore DNS while the enable script may still be changing it.
+                self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING, waitHint=60000)
+                dns_thread.join(DNS_SCRIPT_TIMEOUT + 5)
             if (console and console.unavailable.is_set()) or auto_dns:
                 self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING, waitHint=30000)
                 restore_lab_network(path)
+            if dns_thread:
+                try:
+                    allow_direct_dns()
+                except (OSError, subprocess.SubprocessError) as exc:
+                    LOG.error("Could not remove the direct DNS firewall rule: %s", type(exc).__name__)
             if quic_blocked:
                 try:
                     allow_quic()

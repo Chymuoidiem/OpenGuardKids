@@ -6,6 +6,8 @@ Bộ kiểm thử của bản nộp đạt **396/396 ca** trong một lần ch�
 
 Trước khi sửa, 2 trong 40 lần mở WSS trên loopback hết thời gian chờ. Sau khi sửa, cả 6 lượt thử độc lập, mỗi lượt 50 kết nối, đều nhận đủ thông báo `control_changed`. Máy chủ vẫn giới hạn 60 lần mở WSS mỗi phút cho mỗi IP. Các phép thử dùng dữ liệu giả. [Nghiệm thu trên Windows](#nghiệm-thu-trên-windows) vẫn cần hai máy thử.
 
+Bản nộp cũng đạt **396/396 ca trong 354,12 giây** khi chạy lại trên Windows với Python 3.14.3. [Ảnh kết quả](../tests/pytest-results.png)
+
 ## Kết quả ngày 28/12/2026
 
 Bản nộp đồng bộ từ `09323d9` đã đạt **394/394 ca** sau khi chạy lại các nhóm cần môi trường Windows đầy đủ. Bốn nhóm dùng Python 3.13 đạt lần lượt 152, 65, 62 và 81 ca. Nhóm `test_f1.py` dùng Python 3.14 đạt 34 ca, gồm phép thử một giờ bằng đồng hồ mô phỏng. Việc khóa phiên Windows thật và thay đổi DNS vẫn cần [nghiệm thu trên máy thử](#nghiệm-thu-trên-windows).
@@ -95,7 +97,7 @@ Dùng VM được phép, tài khoản Standard User và hồ sơ thử. Các m�
 
 ### Nghiệm thu lọc web
 
-Trong VM, bật **Lọc website** từ trình cài Máy Con. Với tên miền thử, kiểm tra truy vấn DNS trên UDP và TCP, quy tắc gồm tên miền con, SafeSearch, Secure DNS và việc phục hồi cấu hình khi gỡ Agent. Kiểm tra luật theo mã băm khi đổi tên ứng dụng, hành vi khi hết hạn mức trò chơi và độ trễ áp dụng quy tắc (W-F2-APP, W-F2-DNS, W-F2-SAFE, W-F2-DOH, W-F2-MANUAL, W-T6-04–05). Kiểm tra hai đường dẫn cho phép và bị chặn trong môi trường HTTPS lab đã cấu hình (W-F2-HTTPS).
+Trong VM, bật **Lọc website** từ trình cài Máy Con. Với tên miền thử, kiểm tra truy vấn DNS trên UDP và TCP, quy tắc gồm tên miền con, SafeSearch, Secure DNS và việc phục hồi cấu hình khi gỡ Agent. Khi lọc web đang chạy, truy vấn DNS gửi thẳng ra ngoài qua cổng 53 và 853 từ tài khoản trẻ phải bị tường lửa chặn, còn tài khoản khác không bị ảnh hưởng (D111). Kiểm tra luật theo mã băm khi đổi tên ứng dụng, hành vi khi hết hạn mức trò chơi và độ trễ áp dụng quy tắc (W-F2-APP, W-F2-DNS, W-F2-SAFE, W-F2-DOH, W-F2-MANUAL, W-T6-04–05). Kiểm tra hai đường dẫn cho phép và bị chặn trong môi trường HTTPS lab đã cấu hình (W-F2-HTTPS).
 
 ## Bộ domain F2
 

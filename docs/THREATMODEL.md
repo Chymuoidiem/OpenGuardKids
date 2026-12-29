@@ -1,54 +1,59 @@
-# Mô hình mối đe dọa OpenGuard Kids
+# Mô hình mối đe dọa của OpenGuard Kids
 
-Cập nhật 2026-11-14 (Task 6) theo kết quả rà soát mã thực tế. Ranh giới tin cậy: trình duyệt phụ huynh, phiên child-view, API HTTPS/WSS, SQLite server và nhật ký xóa, agent LocalSystem, Tray Standard User, named pipe, DNS proxy loopback, proxy HTTPS lab. Kho cục bộ nằm trong ProgramData có ACL riêng. Mọi kiểm thử dùng người dùng giả trên thiết bị được ủy quyền.
+## Phạm vi và ranh giới tin cậy
 
-Likelihood: **C** cao, **TB** trung bình, **T** thấp (đánh giá cho bối cảnh gia đình có trẻ 6–11 tuổi). Cột kiểm thử ghi test tự động đã chạy; mục Windows ghi ID trong [danh sách E2E](TEST_PLAN.md#nghiệm-thu-trên-windows) (đều **BLOCKED**).
+Mục tiêu là bảo vệ dữ liệu của trẻ, giữ đúng hạn mức và bảo đảm trẻ biết khi nào ứng dụng hoạt động. Mô hình giả định trẻ dùng tài khoản Windows tiêu chuẩn, phụ huynh quản lý Máy Mẹ và người cài đặt có quyền quản trị hợp lệ. Người có toàn quyền quản trị máy có thể thay đổi chương trình hoặc đọc dữ liệu trên máy đó.
 
-## Mười bốn mối đe dọa bắt buộc
+| Luồng dữ liệu | Điểm cần kiểm soát |
+|---|---|
+| Trình duyệt phụ huynh hoặc phiên xem của trẻ → FastAPI | Máy chủ xác thực phiên, kiểm tra vai trò, chủ hồ sơ và yêu cầu thay đổi dữ liệu |
+| Máy Con ↔ Máy Mẹ qua HTTPS và WSS | Thiết bị kiểm tra chứng chỉ và khóa công khai. Máy chủ kiểm tra mã truy cập và phạm vi thiết bị. WSS báo có cập nhật, lệnh được lấy qua HTTPS |
+| Biểu tượng khay Windows ↔ dịch vụ LocalSystem | Hai tiến trình trao đổi qua named pipe. Dịch vụ phải xác minh đúng tiến trình, tài khoản và phiên Windows trước khi tin thông điệp |
+| Tiện ích trình duyệt và bộ lọc DNS → dịch vụ trên Máy Con | Giới hạn nguồn tín hiệu tab, thời gian hiệu lực, dữ liệu tên miền và phạm vi kết nối có thể ngắt |
+| Máy chủ → SQLite, nhật ký xóa và CSV | Tách hồ sơ khi truy vấn, dọn dữ liệu hết hạn, kiểm soát tệp xuất và xử lý yêu cầu xóa khi khôi phục |
 
-| # | STRIDE | Kẻ tấn công | Tài sản | Kịch bản | Tác động | Khả năng | Biện pháp | Rủi ro còn lại | Kiểm thử |
-|---|---|---|---|---|---|---|---|---|---|
-| 1 | T | Trẻ | Quota | Lùi đồng hồ Windows 3 giờ để có ngày mới | Thêm giờ dùng | C | Thời lượng đo bằng đồng hồ đơn điệu, ngày lấy từ mốc heartbeat đã xác thực, grant gắn ngày/phiên bản, lệch > 120 s ghi audit `agent.clock_tamper` | Reboot offline làm mất mốc → fail-open theo thiết kế (D16, C04) | `test_f1.py` (clock_tamper, reboot); W-F1-05 |
-| 2 | T/E | Trẻ | Lọc DNS | Đổi DNS adapter sang 8.8.8.8 | Vượt lọc web | TB | Trẻ là Standard User, script lab đặt DNS bằng quyền Admin, phục hồi khi gỡ | Truy vấn trực tiếp tới resolver ngoài (`nslookup x 8.8.8.8`, app tự chọn resolver) vẫn đi được vì chưa có firewall rule cổng 53 | `test_f2.py`; W-F2-MANUAL |
-| 3 | T | Trẻ | Lọc DNS | Bật DoH trong trình duyệt | Vượt lọc web | C | Chặn endpoint DoH phổ biến, canary `use-application-dns.net` NXDOMAIN, chính sách Chrome/Edge `DnsOverHttpsMode=off` | DoH tùy chỉnh/IP cứng, VPN, trình duyệt không theo chính sách | `test_f2.py` (10/10 bổ sung); W-F2-DOH |
-| 4 | D/E | Trẻ | Minh bạch, kiểm soát | Kết thúc Tray UI | Agent mất minh bạch | C | Lease Tray 3 s; mất Tray thì dừng kiểm soát và ghi nhận (NT1), Service khởi chạy lại Tray công khai | Trong lúc chưa có Tray, trẻ dùng máy không giới hạn (đúng NT1) | `test_windows_agent.py`; V-AG04 |
-| 5 | T | Trẻ | Policy cache | Sửa SQLite/policy cục bộ | Nới quy tắc | T | ACL chỉ SYSTEM/Administrators, DPAPI LocalSystem, HMAC từng thiết bị trên JSON canonical, chống rollback version/digest | Administrator máy có thể thay mã agent | `test_foundation.py`, `test_windows_agent.py`; V-AG01 |
-| 6 | S/E | Kẻ ngoài | Token thiết bị | Đánh cắp access/refresh token | Giả thiết bị | T | Access 15 phút, refresh xoay vòng, phát lại refresh thu hồi cả họ, server chỉ lưu hash, client lưu DPAPI | Kẻ có LocalSystem đọc được token đang dùng | `test_policy_device_integration.py` |
-| 7 | I/E | Phụ huynh khác | Dữ liệu trẻ | Đổi `child_id`/`device_id`/`job_id` trong URL (IDOR) | Lộ dữ liệu | TB | Mọi truy vấn lọc theo owner ở tầng SQL, trả 404 thống nhất | Tài khoản phụ huynh bị chiếm vẫn xem được hồ sơ của chính họ | `test_task5.py`, `test_policy_device_integration.py` |
-| 8 | I | Người lạm dụng | Quyền riêng tư người lớn | Dùng như stalkerware để theo dõi người lớn | Theo dõi trái phép | TB | Không chế độ ẩn: Tray bắt buộc, không ẩn tiến trình/service; SID trẻ cố định khi cài; dữ liệu tối thiểu (không URL, tiêu đề, phím, ảnh); trẻ xem cùng báo cáo; gỡ có xác thực | Người có quyền Admin có thể khai sai mục đích | `test_windows_agent.py` (Tray lease); V-AG01/02 |
-| 9 | T/R | Trẻ/thiết bị | Báo cáo, quota | Gửi lại event/usage để tăng hoặc giảm thời lượng | Sai báo cáo | TB | Receipt theo batch, usage cộng dồn đơn điệu theo sequence, xung đột nội dung trả 409 | Thiết bị bị chiếm có thể bịa dữ liệu trong scope của nó | `test_f1.py`, `test_task5.py` |
-| 10 | S/T | Kẻ ngoài | Lệnh khẩn | Lệnh giả qua WebSocket | Khóa/mở trái phép | T | WSS chỉ là tín hiệu đánh thức; lệnh lấy qua HTTPS có bearer, kiểm `device_id`/`child_id`/TTL, ID chống lặp, ACK bền | — | `test_windows_agent.py` |
-| 11 | T | Trang web độc | Phiên phụ huynh | CSRF đổi policy/xóa hồ sơ | Đổi luật trái phép | TB | Cookie `__Host-` Secure/HttpOnly/Lax, kiểm Origin + token CSRF mọi thao tác ghi, xác thực lại cho thao tác nguy hiểm | Mã JS cùng origin bị chiếm | `test_auth_integration.py`, `test_task5.py` |
-| 12 | T/I | Kẻ ngoài | Database | SQL injection / IDOR | Lộ/sửa dữ liệu | T | SQLAlchemy tham số hóa (không có SQL ghép chuỗi), schema Pydantic đóng, ownership ở truy vấn | — | `test_task6.py::test_sql_metacharacters...` |
-| 13 | D | Môi trường | Tính sẵn sàng | Service bị dừng, server sập, mất mạng | Mất kiểm soát | TB | SCM recovery restart, cache policy đã ký, ngân sách offline đã giữ chỗ, fail-open sau 72 giờ có thông báo | Không có phép đo thời gian phục hồi thật (M5) | `test_f1.py`; M5 BLOCKED |
-| 14 | S | Kẻ ngoài | Kênh agent–server | Thay chứng chỉ (MITM) | Đọc/sửa giao tiếp | T | TLS 1.2+, kiểm CA/hostname, SPKI pin trước khi gửi byte ứng dụng, không tắt verify | Lộ đồng thời private key và CA | `test_tls_integration.py`, `test_windows_agent.py`; V-AG06 |
+## Bảng STRIDE
 
-## Phát hiện thực tế trong Task 6
+Theo [mô hình STRIDE của Microsoft](https://learn.microsoft.com/en-us/azure/security/develop/threat-modeling-tool-threats), **S** là giả mạo danh tính, **T** là sửa đổi trái phép, **R** là chối bỏ hành động, **I** là tiết lộ thông tin, **D** là từ chối dịch vụ và **E** là nâng quyền.
 
-| # | STRIDE | Kẻ tấn công | Tài sản | Kịch bản | Khả năng | Xử lý | Trạng thái | Kiểm thử |
-|---|---|---|---|---|---|---|---|---|
-| 15 | E | Trẻ | Chặn ứng dụng | Đổi tên game bị chặn thành `explorer.exe`/`python.exe` để được miễn theo tên | C | Miễn chặn theo tên chỉ áp dụng khi tệp nằm dưới Windows hoặc trình thông dịch của agent **và** thuộc SYSTEM/Administrators/TrustedInstaller | Đã sửa | `test_task6.py`; W-T6-04 |
-| 16 | E | Trẻ | Chặn ứng dụng | Chép game vào `C:\Windows\Temp` (Standard User ghi được) — trước đây mọi tệp dưới `SystemRoot` không bao giờ bị kết thúc | TB | Chỉ bỏ qua ảnh hệ thống có chủ sở hữu tin cậy; tệp của trẻ dưới Windows vẫn bị xử lý | Đã sửa | `test_task6.py`; W-T6-04 |
-| 17 | I | Người vận hành | Dữ liệu đã xóa | Khôi phục backup cũ làm hồ sơ đã xóa xuất hiện lại (tombstone nằm cùng DB) | TB | Nhật ký xóa append-only ngoài DB, ghi trước commit, áp lại khi khởi động; từ chối khởi động nếu nhật ký hỏng | Đã sửa | `test_task6.py` (kiểm tra ngược: tắt bản sửa thì test thất bại) |
-| 18 | I | Cấu hình sai | Dữ liệu trẻ | Biến môi trường `FASTAPI_OTEL_AUTO_CONFIGURE` + OTLP endpoint làm FastAPI xuất request ra collector bên ngoài | T | Cố định tắt telemetry trong `create_app` | Đã sửa | `test_task6.py` |
-| 19 | D | Trẻ/thời gian | Kiểm soát offline | Duyệt web lâu khi offline làm đầy hàng đợi 20.000 event bằng `domain_query`, khiến bộ đếm quota dừng và lệnh khóa bị bỏ | TB | `domain_query` dừng ở 16.000, giữ 4.000 chỗ cho event sử dụng/chặn/khóa | Đã sửa | `test_task6.py` |
-| 20 | E | Trẻ | Quota trò chơi web | DNS cache/kết nối đang mở sau khi hết ngân sách trò chơi | C | TTL phản hồi cho nhóm giải trí/trò chơi rút xuống 30 s | Giảm nhẹ; kết nối TCP/QUIC đã mở vẫn có thể tiếp tục (giới hạn của lọc DNS) | `test_task6.py`; W-T6-05 |
-| 21 | R | Thiết bị | Audit | Spam tín hiệu bảo mật vào audit | T | Rate limit 20/phút/thiết bị | Đã sửa | `test_task6.py` |
-| 22 | I | Child-view | Ledger | `GET /quota/{id}?day=` ngày tùy ý tạo bản ghi ledger | T | Giới hạn ngày trong [hôm nay − 7, hôm nay + 2] | Đã sửa | `test_task6.py` |
-| 23 | T | Trẻ có kỹ năng | Bộ đếm | Can thiệp tiến trình Tray của chính mình (cùng SID) để báo idle/foreground giả | T | IPC kiểm PID/SID/session + HMAC; dữ liệu idle bắt buộc đến từ phiên người dùng | Còn tồn tại (giới hạn kiến trúc Session 0) | — |
-| 24 | E | Trẻ | Quota nhóm | Đổi tên game thành tên ứng dụng học tập để đổi nhóm khi quy tắc chỉ theo tên | TB | Khuyến nghị dùng quy tắc SHA-256 cho nhóm | Còn tồn tại | W-F1-03 |
-| 25 | E | Trẻ | Toàn bộ kiểm soát | Rút mạng rồi khởi động lại để mất mốc thời gian tin cậy | TB | Thiết kế fail-open (không khóa vô thời hạn khi không có thời gian tin cậy), có thông báo | Còn tồn tại, cần nêu trong M3/M6 | `test_f1.py`; W-F1-05 |
+Khả năng xảy ra là nhận định định tính trong môi trường gia đình. Mức cao ứng với thao tác thông thường, mức trung bình thường cần điều kiện bổ sung và mức thấp thường đòi hỏi quyền hoặc kiến thức chuyên biệt. Cột cuối dẫn tới tệp trong [tests](../tests/) hoặc mã kịch bản trong [danh sách thử trên Windows](TEST_PLAN.md#nghiệm-thu-trên-windows).
+
+| Mã | STRIDE | Tác nhân, tài sản và tình huống | Tác động | Khả năng | Biện pháp trong mã nguồn | Rủi ro còn lại | Cách kiểm tra |
+|---|---|---|---|---|---|---|---|
+| 01 | T | Trẻ đổi giờ Windows để làm sai thời lượng | Hạn mức hoặc lịch bị tính sai | Trung bình | Đo khoảng thời gian bằng đồng hồ đơn điệu, dùng mốc giờ máy chủ, ghi nhận độ lệch trên 120 giây | Sau khi khởi động lại khi mất mạng, máy có thể thiếu mốc giờ tin cậy | `test_f1.py`, W-F1-05 |
+| 02 | T, E | Trẻ thay cấu hình DNS của máy hoặc hỏi thẳng máy chủ DNS bên ngoài | Truy vấn không đi qua bộ lọc | Trung bình | Dùng tài khoản tiêu chuẩn, áp cấu hình mạng bằng quyền quản trị và lưu cấu hình để khôi phục. Khi lọc web chạy, tường lửa chặn cổng 53 và 853 ra ngoài với riêng tài khoản trẻ (D111) | DoH tùy chỉnh qua cổng 443, VPN và proxy vẫn có thể đi vòng | `test_f2.py`, `test_connection_cutter.py`, W-F2-MANUAL |
+| 03 | T | Trình duyệt của trẻ dùng DNS qua HTTPS ngoài chính sách | Quy tắc tên miền không được áp dụng đầy đủ | Trung bình | Bộ lọc xử lý các dịch vụ DoH đã biết và tên miền báo hiệu. Cấu hình lab đặt chính sách trình duyệt hỗ trợ | VPN hoặc trình duyệt không tuân theo chính sách có thể làm giảm hiệu quả | `test_f2.py`, W-F2-DOH |
+| 04 | D | Trẻ đóng biểu tượng khay hoặc giao diện bị treo | Mất thông báo và gián đoạn giới hạn | Cao | Khi quá 3 giây không có tín hiệu, dịch vụ tạm dừng ghi nhận và kiểm soát rồi thử mở lại giao diện công khai | Có khoảng trống khi giao diện chưa hoạt động lại | `test_windows_agent.py`, V-AG04 |
+| 05 | T | Người dùng sửa hoặc thay quy tắc đã lưu bằng bản cũ | Áp dụng sai giới hạn | Thấp | Quyền ghi thư mục bị giới hạn. Dịch vụ dùng DPAPI và kiểm tra HMAC, phiên bản, mã máy và hồ sơ | Quản trị viên có thể can thiệp trực tiếp vào dịch vụ | `test_foundation.py`, `test_windows_agent.py` |
+| 06 | S | Người ngoài lấy được mã truy cập thiết bị | Gửi dữ liệu dưới danh nghĩa Máy Con | Thấp | Mã truy cập 15 phút, mã làm mới xoay vòng, dùng lại mã cũ sẽ thu hồi cả nhóm mã. Máy chủ lưu bản băm | Mã còn hiệu lực có thể bị dùng trước khi bị thu hồi | `test_policy_device_integration.py` |
+| 07 | I, E | Phụ huynh yêu cầu báo cáo, thiết bị hoặc tiến độ xóa của gia đình khác | Lộ dữ liệu hoặc thay đổi hồ sơ ngoài quyền | Trung bình | Truy vấn ràng buộc với chủ sở hữu từ phiên. Quyền xem của trẻ bị giới hạn trong một hồ sơ | Người chiếm được phiên phụ huynh vẫn có quyền của phiên đó | `test_task5.py`, `test_auth_integration.py` |
+| 08 | I, E | Người cài đặt lạm dụng sản phẩm để theo dõi người lớn trái ý muốn (stalkerware) | Xâm phạm đời tư và an toàn cá nhân | Trung bình | Hiển thị biểu tượng công khai, ràng buộc tài khoản Windows, dừng khi mất giao diện, cho xem báo cáo và có cách gỡ hợp lệ | Phần mềm không tự xác minh được quan hệ gia đình hoặc sự đồng ý ngoài đời | `test_windows_agent.py`, V-AG01, V-AG02 và kiểm tra gỡ cài đặt |
+| 09 | T, R | Thiết bị gửi lại lô sự kiện hoặc bản ghi sử dụng sau mất kết nối | Báo cáo bị lặp, trừ giờ hai lần hoặc phát sinh tranh chấp | Cao | Kiểm tra mã lô và dấu kiểm nội dung, số thứ tự cùng tổng thời gian tích lũy. Từ chối nội dung xung đột | Thiết bị bị chiếm có thể tạo dữ liệu sai trong phạm vi được cấp | `test_f1.py`, `test_task5.py` |
+| 10 | S, T | Nguồn giả phát tín hiệu WebSocket hoặc gửi lệnh đã quá hạn | Khóa máy hay cộng giờ ngoài ý muốn | Thấp | WSS chỉ báo thay đổi. Dịch vụ lấy lệnh qua HTTPS, kiểm tra máy, hồ sơ, trạng thái, hạn và mã lệnh đã xử lý | Lệnh hợp lệ có thể tới muộn khi mạng chập chờn | `test_windows_agent.py`, `test_dashboard_ui5.py` |
+| 11 | T | Website khác lợi dụng phiên đang đăng nhập để yêu cầu đổi quy tắc hoặc xóa hồ sơ | Mất dữ liệu hoặc quyền kiểm soát | Trung bình | Kiểm tra Origin và mã CSRF, giới hạn cookie, yêu cầu xác thực lại trước khi xóa | Mã độc đã chạy cùng nguồn với dashboard vẫn là rủi ro | `test_auth_integration.py`, `test_task5.py` |
+| 12 | T, I | Người dùng nhập ký tự đặc biệt vào dữ liệu dùng trong truy vấn hoặc tệp xuất | Sai truy vấn, lộ dữ liệu hoặc kích hoạt công thức trong bảng tính | Thấp | Lược đồ đầu vào chặt, truy vấn tham số hóa qua SQLAlchemy, xử lý ô CSV dễ bị hiểu là công thức | Tệp đã tải có thể bị chia sẻ hoặc chỉnh sửa ngoài ứng dụng | `test_task6.py`, `test_task5.py` |
+| 13 | D | Máy Mẹ mất mạng, dịch vụ dừng hoặc không nhận được quy tắc mới | Mất đồng bộ, chậm áp dụng giới hạn | Cao | Máy Con dùng mức ngoại tuyến đã cấp hoặc số dư lần cuối nếu không có khoản riêng. Khi mốc giờ không còn tin cậy hoặc đủ 72 giờ, máy ngừng cưỡng chế theo quy tắc cũ | Nhiều máy ngoại tuyến có thể cùng dựa vào số dư cũ. Cần kiểm tra lại khi nối mạng | `test_note_fixes.py`, `test_f1.py` |
+| 14 | S, I | Người trên cùng mạng giả danh Máy Mẹ | Lộ thông tin đăng nhập hoặc nhận sai quy tắc | Thấp | Kênh của dịch vụ yêu cầu TLS 1.2 trở lên, kiểm tra CA, tên máy và dấu vân tay khóa công khai SPKI | Bước cài đặt ban đầu phụ thuộc vào nguồn cung cấp bộ cài và chứng chỉ | `test_tls_integration.py`, `test_windows_agent.py` |
+| 15 | R | Người thao tác phủ nhận đã đổi hạn mức hoặc thu hồi thiết bị | Khó giải thích thay đổi cho gia đình | Trung bình | Nhật ký lưu tác nhân, đối tượng, thời điểm và giá trị đã lược bớt. Trẻ chỉ nhận phần thay đổi quy tắc | Nhật ký hết hạn sau 90 ngày. Người có toàn quyền với cơ sở dữ liệu có thể sửa tệp | `test_task5.py`, `test_task6.py` |
+| 16 | I | Người vận hành khôi phục bản sao trước khi xóa hồ sơ | Dữ liệu đã yêu cầu xóa xuất hiện lại | Trung bình | Ghi yêu cầu và xác nhận vào nhật ký riêng trước khi hoàn tất giao dịch, áp lại khi khởi động | Mất nhật ký hoặc dùng bản sao quá cũ có thể làm mất căn cứ xóa | `test_task6.py`, diễn tập phục hồi riêng |
+| 17 | D | Ứng dụng nền tạo nhiều truy vấn DNS khi ngoại tuyến | Hàng đợi đầy, thiếu sự kiện cảnh báo | Trung bình | Khi hàng đợi đạt 16.000 mục, dừng thêm `domain_query` để còn 4.000 chỗ cho sự kiện khác | Hàng đợi vẫn có giới hạn 20.000 mục | `test_task6.py` |
+| 18 | S, I | Tiến trình khác gửi tín hiệu tab sai hoặc cố nhận tên trang | Tính sai giờ học, lộ hoạt động duyệt web | Thấp | Cổng cục bộ kiểm tra Origin, Host và tiến trình trình duyệt. Tín hiệu chỉ mang tên miền và hết hiệu lực sau 1,6 giây | Không có tín hiệu đáng tin cậy khi tiện ích tắt hoặc dùng cửa sổ ẩn danh | `test_study_time.py`, `test_extension_block.py` |
+| 19 | D | Hai website dùng chung IPv4, một trang vừa bị chặn | Phiên truy cập trang được phép có thể bị ngắt theo | Trung bình | Chỉ xét kết nối TCP cổng 80 và 443 trong phiên trẻ, giới hạn thời gian ngắt 90 giây và kiểm tra lại quy tắc | Địa chỉ IP dùng chung không định danh duy nhất một website | `test_connection_cutter.py` và thử hai miền dùng chung IP trong lab |
 
 ## Checklist OWASP ASVS 5.0.0
 
-Các mục áp dụng cho phạm vi đồ án ([OWASP ASVS 5.0.0](https://asvs.owasp.org/)).
+Các mã dưới đây tham chiếu [OWASP ASVS 5.0.0](https://asvs.owasp.org/) và [danh mục yêu cầu chính thức](https://github.com/OWASP/ASVS/blob/master/5.0/docs_en/OWASP_Application_Security_Verification_Standard_5.0.0_en.json). Dấu chọn ghi nhận phần đã đối chiếu với mã nguồn và ca kiểm thử tương ứng. Danh sách chỉ bao quát một số yêu cầu áp dụng cho đồ án, chưa đủ để kết luận đạt một cấp ASVS.
 
-- [x] V1/V2 — Schema đóng, kiểm tra ở server, escaping CSV, chỉ dùng DOM text (test quét dashboard không có sink HTML).
-- [x] V3/V4 — Origin + CSRF cho thao tác ghi, JSON giới hạn kích thước, API chỉ HTTPS, CSP cùng origin cho dashboard.
-- [x] V6 — Argon2id, khóa 15 phút sau 5 lần sai, rate limit IP/tài khoản, xác thực lại, TOTP, mã khôi phục một lần.
-- [x] V7 — Cookie bảo mật, xoay phiên khi đăng nhập, hạn 12 giờ, thu hồi phía server.
-- [x] V8 — Phân quyền theo tài khoản/hồ sơ/thiết bị ở tầng truy vấn; admin không đọc dữ liệu gia đình mặc định.
-- [x] V11/V12 — AES-GCM, HMAC, khóa ngoài repository, TLS 1.2+, SPKI pinning.
-- [x] V14/V16 — Tối thiểu dữ liệu, IP audit mã hóa, giới hạn lưu 90 ngày, xóa có xác nhận, nhật ký xóa chống phục hồi dữ liệu, không telemetry bên thứ ba, log agent chỉ ghi loại lỗi.
-- [ ] V13/V15 — Xác minh ACL LocalSystem, đường gỡ và cấu hình VM Windows sạch (BLOCKED).
-- [ ] V14 — Diễn tập backup/restore trên máy chủ triển khai (đã có test tự động; chưa diễn tập).
+- [x] **V1.2.4** Truy vấn thông qua SQLAlchemy. Kiểm tra chuỗi có ký tự SQL vẫn được xử lý như dữ liệu trong `test_task6.py`.
+- [x] **V1.2.10** Bảo vệ dữ liệu xuất CSV khỏi cách diễn giải công thức. Đối chiếu `server/app/reports.py` và `test_task5.py`.
+- [x] **V2.2.2** Máy chủ kiểm tra trường, loại sự kiện, phạm vi và hạn dữ liệu tại `agent/protocol.py` và `server/app/agent_control.py`. Kiểm tra lược đồ trong `test_windows_agent.py`.
+- [x] **V3.3.1–V3.3.4** Cookie phiên dùng tiền tố `__Host-`, Secure, HttpOnly và SameSite=Lax. Cookie CSRF riêng cho phép mã giao diện đọc. Kiểm tra trong `test_auth_integration.py`.
+- [x] **V6.5.1** Mã TOTP đã được chấp nhận và mã khôi phục đã dùng không được dùng lại. Kiểm tra trong `test_auth_integration.py`.
+- [x] **V7.4.1** Đăng xuất hoặc hết hạn làm phiên mất hiệu lực tại máy chủ. Kiểm tra cả thời điểm vừa hết hạn trong `test_auth_integration.py`.
+- [x] **V8.3.1** Máy chủ kiểm tra vai trò, quyền sở hữu và phạm vi thiết bị kể cả khi gọi thẳng API. Đối chiếu `test_policy_device_integration.py` và `test_task5.py`.
+- [x] **V12.1.1** Kênh HTTPS của dịch vụ đặt TLS tối thiểu 1.2. Kiểm tra kết nối, chứng chỉ và dấu vân tay trong `test_tls_integration.py` và `test_windows_agent.py`.
+- [ ] **V13, V14** Kiểm tra trên Windows sạch quyền đọc và ghi thư mục dịch vụ, việc khôi phục DNS sau khi gỡ và việc xóa dữ liệu trên máy từng ngoại tuyến.
+- [ ] **V14** Diễn tập khôi phục bản sao lưu cũ cùng nhật ký xóa hiện tại trên môi trường triển khai. Đảm bảo hồ sơ đã xóa không xuất hiện trở lại.
+- [ ] **V16.3.1** Kiểm tra độ đầy đủ của nhật ký xác thực. Mã hiện ghi đăng nhập thành công và khóa tài khoản, chưa xác nhận ghi từng lần thất bại riêng lẻ.
+
+Chi tiết về dữ liệu được lưu và quyền xem nằm trong [chính sách quyền riêng tư](PRIVACY.md). Khi nghiệm thu, dùng tài khoản giả và máy thử nghiệm được phép quản lý.
