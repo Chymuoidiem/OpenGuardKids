@@ -1,5 +1,15 @@
 # Tiến độ OpenGuard Kids
 
+## Sửa theo góp ý báo cáo (29/12/2026)
+
+- Mã nguồn:
+  - D113: agent ghi `unlock_request` khi yêu cầu của trẻ tới máy chủ và `override_granted` khi giới hạn được nới (`agent/runtime.py`).
+  - D114: bỏ lời giải thích cũ khi luật đổi hành động mà phụ huynh chưa viết lại lý do (`server/app/policy.py`, `dashboard/dashboard.js`).
+- Kiểm thử: thêm `tests/test_request_events.py` (3 ca, hỏng trên mã cũ). Một lượt đầy đủ đạt 409/409 ca trong 340,20 giây; ảnh ở `tests/pytest-results.png`.
+- Hồ sơ: thêm `docs/BaoCao.docx`; bỏ `docs/report/MISSING_KyThuatMang.md`; cập nhật `docs/AI_USAGE.md`, `docs/DECISIONS.md`, `docs/PRIVACY.md`, `docs/REQUIREMENTS_MATRIX.md`, `docs/TEST_PLAN.md`.
+- Bấm thử dashboard trong Edge với máy chủ chạy thử và dữ liệu giả: nút Chặn (tên miền, ứng dụng) và ô Hành động (tên miền) bỏ lý do cũ; lý do vừa gõ được giữ; không có lỗi JavaScript.
+- Còn lại: đo D113 và D114 trên máy ảo rồi mới đổi NT4 và F3 sang PASS; thêm video demo bản mới vào `demo/video.mp4`.
+
 ## Nghiệm thu trên máy ảo và hoàn thiện hồ sơ (29/12/2026)
 
 - Mã được đo: commit `9669fd3` (nhánh `fix/dns-offline-boot-db-locked` sau khi gộp `main`). Kiểm thử tự động đạt 406/406 ca.
@@ -20,7 +30,7 @@
 
 Bản nộp đạt 396/396 ca trên Python 3.13.12. Bright đạt 49/49 ca Windows Agent, TLS và trình cài đặt trên Python 3.14.3. Mỗi gói trong hai gói Máy Con xuất riêng đều nhận thông báo sau 10 lần kết nối lại trên loopback. Cần kiểm tra dịch vụ trên hai máy Windows sau khi mất mạng và kết nối lại.
 
-Đã thêm [ảnh kết quả chạy lại trên bản nộp](../tests/pytest-results.png) vào Bright và cập nhật kế hoạch kiểm thử. Lượt chạy này đạt 396/396 ca trên Python 3.14.3 trong 354,12 giây.
+Đã thêm ảnh kết quả chạy lại trên bản nộp (sau đó thay bằng ảnh ngày 29/12) vào Bright và cập nhật kế hoạch kiểm thử. Lượt chạy này đạt 396/396 ca trên Python 3.14.3 trong 354,12 giây.
 
 ## Xóa bỏ hoàn toàn vỏ UI Launcher Tkinter cũ trong `start_openguardkids.py` (18/12/2026)
 

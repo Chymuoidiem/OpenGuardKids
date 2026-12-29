@@ -383,7 +383,7 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | NT01 | B | Icon, thông báo, màn hình giải thích, không ẩn | tray.py, notices.py, runtime.TrayBridge | test_windows_agent.py::test_freshness_and_tray_loss_suppress_lock | PASS | PASS ([VM 20/12](evidence/vm/2026-12-20/manifest.md), [29/12](evidence/vm/2026-12-29/manifest.md)) | — |
 | NT02 | B | Chỉ metadata | protocol.Event, models.events, filter_policy.event_domain | test_foundation.py, test_windows_agent.py, test_task5.py | PASS | PASS (schema/DB/log rà soát) | Log agent chỉ ghi loại lỗi (Task 6) |
 | NT03 | B | Xin giờ, báo chặn nhầm, phản hồi | agent_control.py, tray.py, dashboard | test_task5.py, test_f2.py | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/manifest.md): xin giờ và báo chặn nhầm) | Xin giờ luôn là 15 phút, không chọn số phút |
-| NT04 | B | Giải thích khi chặn | filter_policy.Decision, runtime.record_block, lab_https.py | test_f2.py | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/manifest.md)) | NXDOMAIN không tạo trang chặn trong browser. Lời giải thích hiện ở thông báo Windows và bảng của trẻ |
+| NT04 | B | Giải thích khi chặn | filter_policy.Decision, runtime.record_block, lab_https.py, policy.build_payload | test_f2.py, test_request_events.py | PASS | PARTIAL ([VM 29/12](evidence/vm/2026-12-29/manifest.md)) | Lỗi hiện lý do cũ sau khi đổi quy tắc đã sửa (D114), chưa đo lại trên VM. NXDOMAIN không tạo trang chặn trong browser. Lời giải thích hiện ở thông báo Windows và bảng của trẻ |
 | NT05 | B | Trẻ xem cùng báo cáo và nhật ký luật | reports.py, resources.audit_history (mở rộng Task 6) | test_task5.py, test_task6.py | PASS | PASS (API) | — |
 | NT06 | B | Miễn chặn trường/111/khẩn cấp | filter_policy (SAFETY_DOMAINS, verified_schools) | test_f2.py | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/Z5-domains/Z5-safety.log): 111 và cảnh sát PCCC mở được, 20/20 miền giáo dục) | Không mở trình duyệt từ màn hình khóa Windows |
 
@@ -430,7 +430,7 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 
 | ID | Mức | Yêu cầu | Mã hiện thực | Test | Tự động | Nghiệm thu | Hạn chế còn tồn tại |
 |---|---|---|---|---|---|---|---|
-| F301 | B | Event đúng 7 trường, 9 loại, subject tên app hoặc eTLD+1 | models.events, protocol.Event, migration 0005 | test_foundation.py, test_windows_agent.py, test_task5.py | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/manifest.md)) | Đã kiểm migration, chuẩn hóa subject cũ và retry lô giữ nguyên ID. |
+| F301 | B | Event đúng 7 trường, 9 loại, subject tên app hoặc eTLD+1 | models.events, protocol.Event, migration 0005 | test_foundation.py, test_windows_agent.py, test_task5.py, test_request_events.py | PASS | PARTIAL ([VM 29/12](evidence/vm/2026-12-29/manifest.md)) | `unlock_request` và `override_granted` được bổ sung sau đợt đo (D113), chưa đo trên VM. Đã kiểm migration, chuẩn hóa subject cũ và retry lô giữ nguyên ID. |
 | F302 | B | Dashboard ngày/tuần, top 10, số lần chặn, yêu cầu | reports.py, dashboard | test_task5.py | PASS | PASS (API + Chrome Task 5) | Top app cập nhật muộn khi máy offline |
 | F303 | B | "Hôm nay em đã dùng gì" cùng dữ liệu | reports.report, dashboard chế độ trẻ, tray | test_task5.py | PASS | PASS ([VM 29/12](evidence/vm/2026-12-29/Z10-request/Z10-3-child-report.png)) | — |
 | F303 (danh mục hôm nay) | Theo yêu cầu | Hai nhóm trạng thái website và nguồn thời gian còn lại ở giao diện phụ huynh và trẻ | server/app/reports.py, dashboard/index.html, dashboard/dashboard.js | test_dashboard_shell.py, test_profile_presets.py | PASS | Chrome với dữ liệu thử ở 320 và 1440 px | — |
@@ -470,12 +470,12 @@ Lập lại từ mã nguồn hiện tại, không dựa vào báo cáo các phi�
 | DEL01 | B | Agent + requirements.txt + hướng dẫn | `agent/requirements.txt`, WINDOWS_AGENT.md, cài gói Máy Con bằng launcher trên VM ngày 28/12/2026 | PASS (VM) |
 | DEL02 | B | Server, migration, seed, tài khoản demo | Migration 0007 (`cancel_unlock`) qua upgrade → downgrade 0006 → upgrade trên DB sạch (19/12/2026). Tài khoản mặc định và tạo tài khoản trong launcher ghi trong README (D98) | PASS |
 | DEL03 | B | `/dashboard` dùng được trên điện thoại | Thư mục `/dashboard` (Task 6); 390 px ở Task 5 | PASS |
-| DEL04 | B | ≥ 15 unit + 5 tích hợp, ảnh kết quả | 406 ca tự động đạt ngày 29/12/2026, [ảnh kết quả](../tests/pytest-results.png), [lệnh chạy](TEST_PLAN.md#cách-chạy) | PASS |
+| DEL04 | B | ≥ 15 unit + 5 tích hợp, ảnh kết quả | 409 ca tự động đạt ngày 29/12/2026, [ảnh kết quả](../tests/pytest-results.png), [lệnh chạy](TEST_PLAN.md#cách-chạy) | PASS |
 | DEL05 | B | PRIVACY (+ bản trẻ), THREATMODEL, AI_USAGE | PRIVACY (có bản cho trẻ), THREATMODEL, [AI_USAGE](AI_USAGE.md) có bảng phần dùng AI, công cụ và cách kiểm chứng | PASS |
 | DEL06 | B | README cài trong 15 phút | Một launcher chung, tách dữ liệu vào data/, giữ launcher riêng trong gói Máy Con; chưa đo thời gian trên máy sạch | NOT TESTED |
 | DEL07 | B | ARCHITECTURE/API/POLICY_PROTOCOL/TEST_PLAN, .env.example | Có đủ (TEST_PLAN, .env.example thêm ở Task 6) | PASS |
-| DEL08 | B | Video demo D1 dài 5–7 phút | Kiểm tra video có phụ đề hoặc thuyết minh tiếng Việt | Bản mã nguồn chưa kèm video |
-| FNL01, FNL03 | B | BaoCao.docx, video | Làm ngoài đợt phát triển | NOT TESTED (hoãn) |
+| DEL08 | B | Video demo D1 dài 5–7 phút | Kiểm tra video có phụ đề hoặc thuyết minh tiếng Việt | Chưa kèm video; bản mới sẽ đặt ở `demo/video.mp4` |
+| FNL01, FNL03 | B | [BaoCao.docx](BaoCao.docx), video | Báo cáo chính và video demo | Đã có báo cáo chính, chưa kèm video |
 | FNL02 | B | [BaoCaoKyThuatMang.pdf](BaoCaoKyThuatMang.pdf), nguồn LaTeX trong `docs/report` | Đo trên máy ảo từ 20 đến 28/12/2026 | Đã có bản PDF |
 | BAN01–10 | C | Danh mục cấm | Quét mã/dependency Task 6: không có keylogger, chụp màn hình, đọc nội dung, ẩn tiến trình, URL đầy đủ, analytics; telemetry framework tắt cố định | PASS (rà soát mã); BAN05 phụ thuộc quy trình nhóm |
 

@@ -24,7 +24,7 @@ Máy Con gửi các sự kiện qua HTTPS về Máy Mẹ. Mã lô `batch_id` dù
 | `duration_sec` | Tính số giây ứng dụng ở phía trước màn hình. Chỉ `app_stop` có thể khác 0 | 90 ngày | Máy chủ tổng hợp cho phụ huynh và trẻ |
 | `policy_id` | Đối chiếu với phiên bản quy tắc có hiệu lực khi phát sinh sự kiện | 90 ngày trong sự kiện | Máy Con và máy chủ. Gia đình xem lịch sử thay đổi quy tắc |
 
-Chín giá trị hợp lệ của `type` gồm `app_start`, `app_stop`, `domain_query`, `blocked_app`, `blocked_domain`, `quota_warning`, `locked`, `unlock_request` và `override_granted`. Báo cáo lấy thời gian từ sổ hạn mức đã đồng bộ và cộng cả giờ học khi gia đình bật hạn mức học riêng. Nếu trẻ dùng hai máy cùng lúc trong 10 phút, hệ thống tính 20 phút. Xếp hạng ứng dụng có thể cập nhật muộn khi một phiên chưa kết thúc.
+Chín giá trị hợp lệ của `type` gồm `app_start`, `app_stop`, `domain_query`, `blocked_app`, `blocked_domain`, `quota_warning`, `locked`, `unlock_request` và `override_granted`. `unlock_request` cho biết trẻ vừa gửi một yêu cầu, `override_granted` cho biết phụ huynh vừa nới giới hạn. Hai loại này chỉ mang tên `OpenGuard Kids`, không chứa tên miền hay lời nhắn. Báo cáo lấy thời gian từ sổ hạn mức đã đồng bộ và cộng cả giờ học khi gia đình bật hạn mức học riêng. Nếu trẻ dùng hai máy cùng lúc trong 10 phút, hệ thống tính 20 phút. Xếp hạng ứng dụng có thể cập nhật muộn khi một phiên chưa kết thúc.
 
 ## Hồ sơ và dữ liệu vận hành trên Máy Mẹ
 

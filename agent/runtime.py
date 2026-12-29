@@ -515,10 +515,44 @@ class Agent:
                     self.counter.reset_funding_wait(seal_common_online=True, keep_credit=True)
                     self.quota_needed.set()
                     self._view_dirty = True
+            self._record_bonus(response)
+            if response.pause_until > max(old_pause, response.server_time):
+                self._record_request_event("override_granted")
             self._tick_lock()
             self._ack_policy()
         if heartbeat:
             self.last_heartbeat_state = sent_state
+
+    def _record_request_event(self, kind):
+        """Queue `unlock_request` or `override_granted` (D113).
+
+        The request or the parent's decision already took effect, so a full or locked queue is only logged."""
+        stamp = self.now()
+        if self.policy is None or stamp is None or not self.bridge.presence()[0]:
+            return False
+        try:
+            added = self.store.add_event({
+                "ts": stamp, "device_id": self.credentials["device_id"],
+                "child_id": self.credentials["child_id"], "policy_id": self.policy["policy_id"],
+                "type": kind, "subject": AGENT_APP_NAME, "duration_sec": 0,
+            })
+        except StoreBusy:
+            added = False
+        if not added:
+            LOG.warning("Could not queue the %s event.", kind)
+        return added
+
+    def _record_bonus(self, response):
+        """One `override_granted` when today's bonus grew: +15 minutes, an approved request or a rewarded task.
+
+        The amount already recorded is kept with its day, so a restart neither repeats nor loses the event."""
+        if self.policy is None:
+            return
+        day = datetime.fromtimestamp(response.server_time, ZoneInfo(self.policy["timezone"])).date().isoformat()
+        seen = self.state.get("bonus_seen") or {}
+        if response.bonus_seconds_today > (seen.get("seconds", 0) if seen.get("day") == day else 0):
+            if self._record_request_event("override_granted"):
+                self._save(bonus_seen={"day": day, "seconds": response.bonus_seconds_today})
 
     def _command(self, command):
         command_id = str(command.id)
@@ -531,6 +565,7 @@ class Agent:
             self.bridge.set_action(None)
             self._record_command(command_id, "applied", active_lock=None,
                                  override_until=(self.now() or command.created_at) + 900)
+            self._record_request_event("override_granted")
             self.notice = UNLOCK_NOTICE
         elif command.kind == "cancel_lock":
             # Opposite of lock_now only: stop re-locking. Schedule and quota limits stay in force,
@@ -721,6 +756,7 @@ class Agent:
             else:
                 draft = ChildRequestCreate(operation_id=UUID(job_id), kind=body["kind"], domain=body.get("domain"))
                 self._api("POST", "/agent/requests", draft.model_dump(mode="json"))
+                self._record_request_event("unlock_request")
                 self._view_dirty = True
                 try:
                     self.refresh_view()
