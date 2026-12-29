@@ -13,6 +13,7 @@ Nhóm kiểm chứng các đề xuất bằng cách đối chiếu với đề b
 | 13/12 và 17/12/2026 | Đọc nhật ký Tray và máy ảo, IP Tailscale, gộp launcher, đồng bộ báo cáo giữa API và dashboard | OpenAI Codex | Pytest, chạy thử trên máy phát triển và trình duyệt |
 | 19–29/12/2026 | Sửa lỗi theo ghi chú kiểm thử, launcher, khóa máy theo thời gian, sửa bộ đếm giờ, lỗi SQLite bị khóa, chặn DNS trực tiếp | Claude Code | Pytest cho từng lỗi, sau đó đo lại trên máy ảo Windows 11 với bản Agent đã sửa |
 | 20–29/12/2026 | Kịch bản đo tự động, chạy phép đo trên máy ảo và soạn bản nháp báo cáo kỹ thuật mạng M1–M6 | Claude Code | Dữ liệu thô, nhật ký và ảnh trong [docs/evidence/vm](evidence/vm/README.md). Mỗi con số trong báo cáo dẫn về một tệp ở đó |
+| 29/12/2026 | Soạn bản nháp báo cáo chính `BaoCao.docx`, sửa theo góp ý, bổ sung hai loại sự kiện và sửa lời giải thích chặn (D113, D114) | Claude Code | Đối chiếu với mã nguồn, nhật ký đo và lịch sử Git, chạy lại toàn bộ pytest |
 
 ## Cách dùng kết quả của AI
 

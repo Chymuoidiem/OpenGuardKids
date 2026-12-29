@@ -158,6 +158,11 @@ def build_payload(draft, child_id, policy_id, version, now, actor, previous=None
         for rule in rules:
             if "id" in rule:
                 old = old_by_id.get(rule["id"])
+                # A reason explains one decision. Unless the parent rewrote it, it must not survive the
+                # opposite one: the child would read why a site was allowed on the page that blocks it (D114).
+                if (old and rule.get("reason") and old["action"] != rule["action"]
+                        and old.get("reason") == rule["reason"]):
+                    rule["reason"] = None
                 rule["actor"] = old["actor"] if old and all(old[k] == v for k, v in rule.items()) else actor
         rules.sort(key=lambda item: item[keys[-1]])
     payload["safesearch"]["providers"] = sorted(set(payload["safesearch"]["providers"]))

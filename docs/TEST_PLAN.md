@@ -2,6 +2,10 @@
 
 ## Kết quả ngày 29/12/2026
 
+Sau hai thay đổi D113 và D114, một lượt chạy đầy đủ `python -m pytest` trên mã nộp đạt **409/409 ca trong 340,20 giây** (Windows 11, Python 3.14.0, một cảnh báo khi dọn biến Tkinter). [Ảnh kết quả](../tests/pytest-results.png). Ba ca mới nằm trong `tests/test_request_events.py`; chúng hỏng trên mã trước khi sửa và đạt trên mã mới. D113 và D114 chưa được đo trên máy ảo.
+
+Lượt trước đó trong ngày, trên commit `9669fd3`:
+
 Sau khi gộp `main` với nhánh sửa lỗi lọc web, bộ kiểm thử đạt **406/406 ca** trên Windows với Python 3.14.0, chạy thành sáu nhóm song song. Cùng ngày, các ca nghiệm thu Windows còn thiếu được đo trên máy ảo với đúng mã đó. Kết quả từng ca nằm trong [bản kê 29/12](evidence/vm/2026-12-29/manifest.md), bảng đối chiếu với đề nằm trong [ma trận yêu cầu](REQUIREMENTS_MATRIX.md#nghiệm-thu-trên-máy-ảo-windows-11-từ-20-đến-29122026).
 
 ## Kiểm tra lại sau khi sửa WebSocket (đợt chạy bắt đầu 28/12/2026)
@@ -10,7 +14,7 @@ Bộ kiểm thử của bản nộp đạt **396/396 ca** trong một lần ch�
 
 Trước khi sửa, 2 trong 40 lần mở WSS trên loopback hết thời gian chờ. Sau khi sửa, cả 6 lượt thử độc lập, mỗi lượt 50 kết nối, đều nhận đủ thông báo `control_changed`. Máy chủ vẫn giới hạn 60 lần mở WSS mỗi phút cho mỗi IP. Các phép thử dùng dữ liệu giả. [Nghiệm thu trên Windows](#nghiệm-thu-trên-windows) vẫn cần hai máy thử.
 
-Bản nộp cũng đạt **396/396 ca trong 354,12 giây** khi chạy lại trên Windows với Python 3.14.3. [Ảnh kết quả](../tests/pytest-results.png)
+Bản nộp cũng đạt **396/396 ca trong 354,12 giây** khi chạy lại trên Windows với Python 3.14.3. Ảnh của lượt này đã được thay bằng ảnh ngày 29/12.
 
 ## Kết quả ngày 28/12/2026
 

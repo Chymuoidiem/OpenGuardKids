@@ -4314,7 +4314,7 @@ function renderAppRule(rule) {
   const target = rule.action === 'allow' ? 'block' : 'allow';
   const toggle = button(actionName(target), () => {
     return saveEditor('appSaveState', draft => {
-      draft.application_rules.find(row => row.id === rule.id).action = target;
+      Object.assign(draft.application_rules.find(row => row.id === rule.id), {action:target, reason:null});
     }, renderApps).then(() => focusAppRule(rule.id));
   });
   toggle.setAttribute('aria-label', actionName(target) + ' ' + rule.name);
@@ -4541,6 +4541,14 @@ $('domainCategory').append(...webCategories.map(([key, label]) => new Option(lab
 $('domainAction').onchange = () => {
   $('domainCategoryField').hidden = $('domainAction').value !== 'category';
 };
+// Lời giải thích cũ thuộc về hành động cũ. Khi phụ huynh đổi hành động mà chưa viết lại thì bỏ trống.
+function clearStaleReason(rule, actionId, reasonId) {
+  if (rule?.reason && $(actionId).value !== rule.action && $(reasonId).value.trim() === rule.reason) $(reasonId).value = '';
+}
+$('domainAction').addEventListener('change', () =>
+  clearStaleReason(domainDraft.find(row => row.id === editingDomainId), 'domainAction', 'domainReason'));
+$('appAction').addEventListener('change', () =>
+  clearStaleReason(policy.application_rules.find(row => row.id === appEditingId), 'appAction', 'appReason'));
 
 function resetDomainForm() {
   editingDomainId = null;
@@ -4609,7 +4617,7 @@ function focusDomainRule(id, label) {
 function toggleDomainRule(rule, target) {
   const saved = policy.domain_rules.find(row => row.id === rule.id);
   if (!saved || saved.action !== rule.action) {
-    rule.action = target;
+    Object.assign(rule, {action:target, reason:null});
     renderDomains();
     setPolicyFeedback('filterSaveState', 'Đã cập nhật danh sách lọc. Bấm “Lưu thay đổi” để áp dụng.');
     focusDomainRule(rule.id, 'domainEditorLabel');
@@ -4617,12 +4625,12 @@ function toggleDomainRule(rule, target) {
   }
   const clean = JSON.stringify(domainDraft) === JSON.stringify(policy.domain_rules);
   return saveEditor('filterSaveState', draft => {
-    draft.domain_rules.find(row => row.id === rule.id).action = target;
+    Object.assign(draft.domain_rules.find(row => row.id === rule.id), {action:target, reason:null});
   }, () => {
     if (clean) domainDraft = structuredClone(policy.domain_rules);
     else {
       const pending = domainDraft.find(row => row.id === rule.id);
-      if (pending) pending.action = target;
+      if (pending) Object.assign(pending, {action:target, reason:null});
     }
     renderDomains();
   }).then(() => focusDomainRule(rule.id, 'domainEditorLabel'));
