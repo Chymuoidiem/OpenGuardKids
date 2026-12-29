@@ -6,6 +6,8 @@
 
 Bản nộp đạt 396/396 ca trên Python 3.13.12. Bright đạt 49/49 ca Windows Agent, TLS và trình cài đặt trên Python 3.14.3. Mỗi gói trong hai gói Máy Con xuất riêng đều nhận thông báo sau 10 lần kết nối lại trên loopback. Cần kiểm tra dịch vụ trên hai máy Windows sau khi mất mạng và kết nối lại.
 
+Đã thêm [ảnh kết quả chạy lại trên bản nộp](../tests/pytest-results.png) vào Bright và cập nhật kế hoạch kiểm thử. Lượt chạy này đạt 396/396 ca trên Python 3.14.3 trong 354,12 giây.
+
 ## Xóa bỏ hoàn toàn vỏ UI Launcher Tkinter cũ trong `start_openguardkids.py` (18/12/2026)
 
 - Xóa sạch ~1.740 dòng giao diện Launcher Tkinter tím cũ (`Đơn máy`, `Máy Mẹ`, `Nâng cao`, `Hyper-V`, `Log`, `Xuất .zip` bằng Tk) trong `start_openguardkids.py::launch_tk_gui()` vì toàn bộ tính năng đã tích hợp hoàn chỉnh trong UI Desktop WebView2 (`ui/index.html`).

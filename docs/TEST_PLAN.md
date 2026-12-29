@@ -6,6 +6,8 @@ Bộ kiểm thử của bản nộp đạt **396/396 ca** trong một lần ch�
 
 Trước khi sửa, 2 trong 40 lần mở WSS trên loopback hết thời gian chờ. Sau khi sửa, cả 6 lượt thử độc lập, mỗi lượt 50 kết nối, đều nhận đủ thông báo `control_changed`. Máy chủ vẫn giới hạn 60 lần mở WSS mỗi phút cho mỗi IP. Các phép thử dùng dữ liệu giả. [Nghiệm thu trên Windows](#nghiệm-thu-trên-windows) vẫn cần hai máy thử.
 
+Bản nộp cũng đạt **396/396 ca trong 354,12 giây** khi chạy lại trên Windows với Python 3.14.3. [Ảnh kết quả](../tests/pytest-results.png)
+
 ## Kết quả ngày 28/12/2026
 
 Bản nộp đồng bộ từ `09323d9` đã đạt **394/394 ca** sau khi chạy lại các nhóm cần môi trường Windows đầy đủ. Bốn nhóm dùng Python 3.13 đạt lần lượt 152, 65, 62 và 81 ca. Nhóm `test_f1.py` dùng Python 3.14 đạt 34 ca, gồm phép thử một giờ bằng đồng hồ mô phỏng. Việc khóa phiên Windows thật và thay đổi DNS vẫn cần [nghiệm thu trên máy thử](#nghiệm-thu-trên-windows).
