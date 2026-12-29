@@ -1,0 +1,2 @@
+Read-only query of parent LAN database data/lan.sqlite3 at 2026-12-20T20:48:09 (host time)
+device_id=5551861f-89df-416c-b040-1868e8d546e2 child_id=a838ab6d-4f76-4dce-895a-0a02a0a71673 child='Bé cu bự' parent=abc status=active enrolled=2026-12-20T19:56:35 last_heartbeat=2026-12-20T20:48:08 agent_state=active tray_present=1 applied_policy=v3

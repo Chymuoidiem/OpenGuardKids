@@ -1,0 +1,6 @@
+P8 policy (audit policy.updated -> policy.applied): n=30 p50=0 s p95=1 s max=1 s distribution={0: 15, 1: 15}
+P8 versions without policy.applied: []
+P9 unlock (agent_commands created_at -> applied_at): n=30 p50=1 s p95=2 s max=2 s distribution={0: 14, 1: 13, 2: 3}
+P9 unlock final status counts: {'applied': 30}
+P9 add15 (agent_commands created_at -> applied_at): n=30 p50=1 s p95=2 s max=2 s distribution={0: 12, 1: 16, 2: 2}
+P9 add15 final status counts: {'applied': 30}

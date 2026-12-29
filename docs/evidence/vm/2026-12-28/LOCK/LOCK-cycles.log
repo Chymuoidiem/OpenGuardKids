@@ -1,0 +1,35 @@
+[2026-12-28T17:55:48.377] session 2; guest-host offset -1.7 ms (min rtt 1.0 ms)
+[2026-12-28T17:56:04.483] {'cycle': 0, 'post_ms': 24.4, 'lock_ms': 1316.9, 'signin_visible_ms': 543.0, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T17:56:19.685] {'cycle': 1, 'post_ms': 11.5, 'lock_ms': 977.9, 'signin_visible_ms': 418.8, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T17:56:35.342] {'cycle': 2, 'post_ms': 9.7, 'lock_ms': 1071.7, 'signin_visible_ms': 447.8, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T17:56:51.570] {'cycle': 3, 'post_ms': 9.7, 'lock_ms': 1371.6, 'signin_visible_ms': 452.9, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T17:57:08.081] {'cycle': 4, 'post_ms': 9.0, 'lock_ms': 1313.5, 'signin_visible_ms': 538.0, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T17:57:25.289] {'cycle': 5, 'post_ms': 10.4, 'lock_ms': 1119.1, 'signin_visible_ms': 568.5, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T17:57:42.891] {'cycle': 6, 'post_ms': 24.1, 'lock_ms': 1267.4, 'signin_visible_ms': 468.6, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T17:58:00.719] {'cycle': 7, 'post_ms': 14.3, 'lock_ms': 1379.6, 'signin_visible_ms': 410.7, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T17:58:18.253] {'cycle': 8, 'post_ms': 29.9, 'lock_ms': 1414.8, 'signin_visible_ms': 402.2, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T17:58:36.242] {'cycle': 9, 'post_ms': 35.3, 'lock_ms': 1282.8, 'signin_visible_ms': 514.4, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T17:58:54.035] {'cycle': 10, 'post_ms': 11.3, 'lock_ms': 1044.5, 'signin_visible_ms': 441.4, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T17:59:12.488] {'cycle': 11, 'post_ms': 11.7, 'lock_ms': 897.8, 'signin_visible_ms': 403.3, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T17:59:31.588] {'cycle': 12, 'post_ms': 11.5, 'lock_ms': 1046.1, 'signin_visible_ms': 565.8, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T17:59:50.690] {'cycle': 13, 'post_ms': 8.8, 'lock_ms': 1014.8, 'signin_visible_ms': 385.7, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T18:00:10.583] {'cycle': 14, 'post_ms': 21.1, 'lock_ms': 1265.6, 'signin_visible_ms': 397.3, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T18:00:30.599] {'cycle': 15, 'post_ms': 8.0, 'lock_ms': 1114.4, 'signin_visible_ms': 485.1, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T18:00:50.851] {'cycle': 16, 'post_ms': 22.0, 'lock_ms': 1274.7, 'signin_visible_ms': 401.6, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T18:01:11.840] {'cycle': 17, 'post_ms': 9.9, 'lock_ms': 1415.6, 'signin_visible_ms': 407.9, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T18:01:33.388] {'cycle': 18, 'post_ms': 33.2, 'lock_ms': 1148.8, 'signin_visible_ms': 424.5, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T18:01:55.057] {'cycle': 19, 'post_ms': 7.5, 'lock_ms': 1383.5, 'signin_visible_ms': 425.7, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T18:02:17.203] {'cycle': 20, 'post_ms': 8.2, 'lock_ms': 999.0, 'signin_visible_ms': 386.9, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T18:02:38.651] {'cycle': 21, 'post_ms': 9.5, 'lock_ms': 1064.0, 'signin_visible_ms': 444.5, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T18:03:01.655] {'cycle': 22, 'post_ms': 23.8, 'lock_ms': 1518.2, 'signin_visible_ms': 517.9, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T18:03:24.769] {'cycle': 23, 'post_ms': 8.1, 'lock_ms': 1471.1, 'signin_visible_ms': 412.9, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T18:03:48.494] {'cycle': 24, 'post_ms': 8.3, 'lock_ms': 1257.9, 'signin_visible_ms': 535.0, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T18:04:11.234] {'cycle': 25, 'post_ms': 16.8, 'lock_ms': 1352.4, 'signin_visible_ms': 423.7, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T18:04:35.078] {'cycle': 26, 'post_ms': 10.6, 'lock_ms': 1097.6, 'signin_visible_ms': 412.4, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T18:05:00.725] {'cycle': 27, 'post_ms': 10.9, 'lock_ms': 1528.3, 'signin_visible_ms': 415.4, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T18:05:24.189] {'cycle': 28, 'post_ms': 7.6, 'lock_ms': 1266.4, 'signin_visible_ms': 422.8, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T18:05:48.067] {'cycle': 29, 'post_ms': 9.7, 'lock_ms': 1144.7, 'signin_visible_ms': 399.2, 'ack': 'applied', 'cancel': 'applied', 'signin_after_cancel': True, 'stays_unlocked': True}
+[2026-12-28T18:05:48.146] offset at end -6.0 ms (min rtt 1.0 ms)
+[2026-12-28T18:05:49.500] lock_ms: n=30 p50=1265.6 p95=1518.2 max=1528.3
+[2026-12-28T18:05:49.500] signin_visible_ms: n=30 p50=423.7 p95=565.8 max=568.5
+[2026-12-28T18:05:49.500] stays unlocked after cancel: 30/30

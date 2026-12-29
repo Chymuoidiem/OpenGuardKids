@@ -1,0 +1,8 @@
+[2026-12-29T17:22:37.739] run1: guest-host clock offset -2.8 ms
+[2026-12-29T17:22:37.770] server quota view before sign-in: {"day": "2026-12-29", "pause_until": 0, "pools": {"common": {"base": 180, "reward": 0, "consumed": 0, "reserved": 0, "available": 180}}, "reservations": []}
+[2026-12-29T17:22:40.320] child signs in (Enter sent)
+[2026-12-29T17:22:44.758] session 1, watcher rows [(1798539764.5285, 0)]
+[2026-12-29T17:28:11.367] Windows locked: None; elapsed since T0 None s (expected 180 s of counted use)
+[2026-12-29T17:28:15.390] server quota view after: {"day": "2026-12-29", "pause_until": 0, "pools": {"common": {"base": 180, "reward": 0, "consumed": 47, "reserved": 13, "available": 120}}, "reservations": [{"id": "9eb29807-7f6a-4ad2-bb16-156808e5fc60", "device_id": "240ab8aa-1f8b-4162-b7b8-60b1cc3d3653", "mode": "online", "expired_unsettled": false}, {"id": "4cf87291-5348-4375-881b-27a2742a04df", "device_id": "240ab8aa-1f8b-4162-b7b8-60b1cc3d3653", "mode": "online", "expired_unsettled": false}]}
+[2026-12-29T17:28:15.397] server events: 17:27:27 app_start explorer.exe 0
+[2026-12-29T17:28:15.430] watch rows: [(1798539764.5285, 0)]

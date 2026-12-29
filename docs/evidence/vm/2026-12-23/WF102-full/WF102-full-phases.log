@@ -1,0 +1,8 @@
+﻿[2026-12-23T23:46:28.2132579+07:00] heartbeat recorder pid 8744 started (3780 s)
+[2026-12-23T23:46:28.2177650+07:00] PHASE 1 active start (jiggler running)
+[2026-12-24T00:01:28.2291988+07:00] PHASE 2 idle start (jiggler stopped, no input)
+[2026-12-24T00:11:28.2733280+07:00] PHASE 3 locked start (Win+L)
+[2026-12-24T00:21:31.1216701+07:00] PHASE 4 unlock typed; active start
+[2026-12-24T00:21:31.3492605+07:00] jiggler restarted pid 42444
+[2026-12-24T00:46:27.7375414+07:00] END of phases
+[2026-12-24T00:49:29.0209995+07:00] recorder finished

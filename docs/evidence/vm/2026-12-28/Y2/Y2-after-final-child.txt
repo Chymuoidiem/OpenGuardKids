@@ -1,0 +1,10 @@
+2026-12-28T23:04:22.840177 user=ogk.child name=example.org
+agent 127.0.0.1:53 UDP: NXDOMAIN []
+8.8.8.8:53 UDP: Timeout The DNS operation timed out.
+8.8.8.8:53 TCP: OSError [Errno 10013] Unknown error
+1.1.1.1:53 UDP: Timeout The DNS operation timed out.
+1.1.1.1:53 TCP: OSError [Errno 10013] Unknown error
+192.168.2.1:53 UDP: Timeout The DNS operation timed out.
+192.168.2.1:53 TCP: OSError [Errno 10013] Unknown error
+1.1.1.1:853 DoT: OSError [Errno 10013] Unknown error
+8.8.8.8:853 DoT: OSError [Errno 10013] Unknown error

@@ -1,0 +1,3 @@
+﻿18:23:16 as the child: Win+R, shutdown /r /o /t 0
+18:25:10 WinRE > Troubleshoot > Advanced options > Startup Settings > Restart > 5 (Safe Mode with Networking); no admin password or recovery key asked
+18:27:15 child: shutdown /r /t 0 (normal restart)

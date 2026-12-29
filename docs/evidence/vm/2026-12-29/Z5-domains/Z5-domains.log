@@ -1,0 +1,83 @@
+[2026-12-29T17:31:04.216] who asks: ogk-child-a\ogk.child
+127.0.0.1
+[2026-12-29T17:31:16.440] suite,domain,category,expected,rcode,answers,ms,windows_resolver
+main,khanacademy.org,education,allow,NOERROR,4,59.4,108.157.32.39
+main,wikipedia.org,education,allow,NOERROR,1,13.0,103.102.166.224
+mai
+[2026-12-29T17:31:39.368] who asks: ogk-child-a\ogk.child
+127.0.0.1
+[2026-12-29T17:31:40.377] suite,domain,category,expected,rcode,answers,ms,windows_resolver
+main,khanacademy.org,education,allow,NOERROR,4,8.4,108.157.32.39
+main,wikipedia.org,education,allow,NOERROR,1,6.6,103.102.166.224
+main,
+[2026-12-29T17:31:53.131] main set: 50/50 as expected; must-block 13/13; education wrongly blocked 0/20; extra set 10/10
+[2026-12-29T17:31:53.404] nslookup as the child:
+> nslookup www.google.com
+nslookup : Non-authoritative answer:
+At line:1 char:105
++ ... ng.com','www.youtube.com'){ "> nslookup $n"; nslookup $n 2>&1 | Out-S ...
++                                                  ~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Non-authoritative answer::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+Server:  localhost.localdomain
+Address:  127.0.0.1
+
+Name:    forcesafesearch.google.com
+Address:  216.239.38.120
+Aliases:  www.google.com
+
+
+> nslookup www.google.com.vn
+nslookup : Non-authoritative answer:
+At line:1 char:105
++ ... ng.com','www.youtube.com'){ "> nslookup $n"; nslookup $n 2>&1 | Out-S ...
++                                                  ~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Non-authoritative answer::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+Server:  localhost.localdomain
+Address:  127.0.0.1
+
+Name:    forcesafesearch.google.com
+Address:  216.239.38.120
+Aliases:  www.google.com.vn
+
+
+> nslookup www.bing.com
+nslookup : Non-authoritative answer:
+At line:1 char:105
++ ... ng.com','www.youtube.com'){ "> nslookup $n"; nslookup $n 2>&1 | Out-S ...
++                                                  ~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Non-authoritative answer::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+Server:  localhost.localdomain
+Address:  127.0.0.1
+
+Name:    ax-0007.ax-msedge.net
+Addresses:  150.171.28.16
+	  150.171.27.16
+Aliases:  www.bing.com
+	  strict.bing.com
+	  strict-bing-com.ax-0007.ax-msedge.net
+
+
+> nslookup www.youtube.com
+nslookup : Non-authoritative answer:
+At line:1 char:105
++ ... ng.com','www.youtube.com'){ "> nslookup $n"; nslookup $n 2>&1 | Out-S ...
++                                                  ~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Non-authoritative answer::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+Server:  localhost.localdomain
+Address:  127.0.0.1
+
+Name:    restrict.youtube.com
+Address:  216.239.38.120
+Aliases:  www.youtube.com

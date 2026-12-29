@@ -21,7 +21,7 @@ Khả năng xảy ra là nhận định định tính trong môi trường gia �
 | Mã | STRIDE | Tác nhân, tài sản và tình huống | Tác động | Khả năng | Biện pháp trong mã nguồn | Rủi ro còn lại | Cách kiểm tra |
 |---|---|---|---|---|---|---|---|
 | 01 | T | Trẻ đổi giờ Windows để làm sai thời lượng | Hạn mức hoặc lịch bị tính sai | Trung bình | Đo khoảng thời gian bằng đồng hồ đơn điệu, dùng mốc giờ máy chủ, ghi nhận độ lệch trên 120 giây | Sau khi khởi động lại khi mất mạng, máy có thể thiếu mốc giờ tin cậy | `test_f1.py`, W-F1-05 |
-| 02 | T, E | Trẻ thay cấu hình DNS của máy | Truy vấn không đi qua bộ lọc | Trung bình | Dùng tài khoản tiêu chuẩn, áp cấu hình mạng bằng quyền quản trị và lưu cấu hình để khôi phục | Ứng dụng có bộ phân giải riêng có thể nằm ngoài phạm vi lọc | `test_f2.py`, W-F2-MANUAL |
+| 02 | T, E | Trẻ thay cấu hình DNS của máy hoặc hỏi thẳng máy chủ DNS bên ngoài | Truy vấn không đi qua bộ lọc | Trung bình | Dùng tài khoản tiêu chuẩn, áp cấu hình mạng bằng quyền quản trị và lưu cấu hình để khôi phục. Khi lọc web chạy, tường lửa chặn cổng 53 và 853 ra ngoài với riêng tài khoản trẻ (D111) | DoH tùy chỉnh qua cổng 443, VPN và proxy vẫn có thể đi vòng | `test_f2.py`, `test_connection_cutter.py`, W-F2-MANUAL |
 | 03 | T | Trình duyệt của trẻ dùng DNS qua HTTPS ngoài chính sách | Quy tắc tên miền không được áp dụng đầy đủ | Trung bình | Bộ lọc xử lý các dịch vụ DoH đã biết và tên miền báo hiệu. Cấu hình lab đặt chính sách trình duyệt hỗ trợ | VPN hoặc trình duyệt không tuân theo chính sách có thể làm giảm hiệu quả | `test_f2.py`, W-F2-DOH |
 | 04 | D | Trẻ đóng biểu tượng khay hoặc giao diện bị treo | Mất thông báo và gián đoạn giới hạn | Cao | Khi quá 3 giây không có tín hiệu, dịch vụ tạm dừng ghi nhận và kiểm soát rồi thử mở lại giao diện công khai | Có khoảng trống khi giao diện chưa hoạt động lại | `test_windows_agent.py`, V-AG04 |
 | 05 | T | Người dùng sửa hoặc thay quy tắc đã lưu bằng bản cũ | Áp dụng sai giới hạn | Thấp | Quyền ghi thư mục bị giới hạn. Dịch vụ dùng DPAPI và kiểm tra HMAC, phiên bản, mã máy và hồ sơ | Quản trị viên có thể can thiệp trực tiếp vào dịch vụ | `test_foundation.py`, `test_windows_agent.py` |
@@ -52,8 +52,8 @@ Các mã dưới đây tham chiếu [OWASP ASVS 5.0.0](https://asvs.owasp.org/) 
 - [x] **V7.4.1** Đăng xuất hoặc hết hạn làm phiên mất hiệu lực tại máy chủ. Kiểm tra cả thời điểm vừa hết hạn trong `test_auth_integration.py`.
 - [x] **V8.3.1** Máy chủ kiểm tra vai trò, quyền sở hữu và phạm vi thiết bị kể cả khi gọi thẳng API. Đối chiếu `test_policy_device_integration.py` và `test_task5.py`.
 - [x] **V12.1.1** Kênh HTTPS của dịch vụ đặt TLS tối thiểu 1.2. Kiểm tra kết nối, chứng chỉ và dấu vân tay trong `test_tls_integration.py` và `test_windows_agent.py`.
-- [ ] **V13, V14** Kiểm tra trên Windows sạch quyền đọc và ghi thư mục dịch vụ, việc khôi phục DNS sau khi gỡ và việc xóa dữ liệu trên máy từng ngoại tuyến.
-- [ ] **V14** Diễn tập khôi phục bản sao lưu cũ cùng nhật ký xóa hiện tại trên môi trường triển khai. Đảm bảo hồ sơ đã xóa không xuất hiện trở lại.
+- [x] **V13, V14** Trên máy ảo Windows 11: tài khoản trẻ không đọc được thư mục dữ liệu và không ghi được thư mục cài đặt ([20/12](evidence/vm/2026-12-20/E-checkchild.txt)), DNS trở về giá trị cũ sau khi gỡ và dữ liệu trên máy từng ngoại tuyến được xóa khi kết nối lại ([29/12](evidence/vm/2026-12-29/manifest.md)).
+- [x] **V14** Đã khôi phục bản sao lưu lấy trước khi xóa cùng nhật ký xóa hiện tại trên máy chủ thử nghiệm. Hồ sơ đã xóa không xuất hiện trở lại ([Z7](evidence/vm/2026-12-29/Z7-delete/Z7-after-restore.log)).
 - [ ] **V16.3.1** Kiểm tra độ đầy đủ của nhật ký xác thực. Mã hiện ghi đăng nhập thành công và khóa tài khoản, chưa xác nhận ghi từng lần thất bại riêng lẻ.
 
 Chi tiết về dữ liệu được lưu và quyền xem nằm trong [chính sách quyền riêng tư](PRIVACY.md). Khi nghiệm thu, dùng tài khoản giả và máy thử nghiệm được phép quản lý.

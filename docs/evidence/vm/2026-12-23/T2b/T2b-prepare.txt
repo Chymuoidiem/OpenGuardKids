@@ -1,0 +1,4 @@
+﻿guest time before: 2026-12-23T23:33:49.5603642+07:00
+W32Time before: state=Running start=Auto
+W32Time now: state=Stopped start=Disabled
+guest time after: 2026-12-23T23:33:50.4018107+07:00

@@ -1,0 +1,37 @@
+[2026-12-28T18:06:10.355] == A expiry: lock_now ttl 60
+[2026-12-28T18:06:11.454] ack applied, expires in 59 s
+[2026-12-28T18:06:21.120] A during the lock: sign-in events [('18:06:14.085', 'unlocked'), ('18:06:14.490', 'LOCKED')]; now LOCKED
+[2026-12-28T18:07:22.698] A after expiry: sign-in events [('18:07:15.640', 'unlocked')]; now unlocked
+[2026-12-28T18:07:22.698] A after expiry: PASS
+[2026-12-28T18:07:22.698] == B network loss: lock_now ttl 1200, then NIC off
+[2026-12-28T18:07:24.139] ack applied
+[2026-12-28T18:07:24.423] NIC DISCONNECTED
+[2026-12-28T18:07:54.156] B offline +20 s: sign-in events [('18:07:47.075', 'unlocked'), ('18:07:47.464', 'LOCKED')]; now LOCKED
+[2026-12-28T18:07:54.157] B offline sign-in: PASS (locked again)
+[2026-12-28T18:08:33.954] B offline +60 s: sign-in events [('18:08:26.845', 'unlocked'), ('18:08:27.254', 'LOCKED')]; now LOCKED
+[2026-12-28T18:08:33.954] B offline sign-in: PASS (locked again)
+[2026-12-28T18:08:34.376] == C reboot without network while the lock runs
+[2026-12-28T18:08:34.376] guest reboot
+[2026-12-28T18:09:14.914] guest is back
+[2026-12-28T18:09:19.282] signed in: True
+[2026-12-28T18:09:43.044] C events after first sign-in: [('18:09:22.600', 'unlocked'), ('18:09:27.353', 'LOCKED')]
+[2026-12-28T18:09:55.693] C second sign-in: sign-in events [('18:09:45.655', 'unlocked'), ('18:09:46.050', 'LOCKED')]; now LOCKED
+[2026-12-28T18:09:55.693] C second sign-in: PASS (locked again)
+[2026-12-28T18:09:56.129] == D back online, cancel
+[2026-12-28T18:09:56.501] NIC CONNECTED
+[2026-12-28T18:09:58.993] D cancel ack applied
+[2026-12-28T18:10:08.685] D: sign-in events [('18:10:01.632', 'unlocked')]; now unlocked
+[2026-12-28T18:10:08.685] D after cancel: PASS
+[2026-12-28T18:10:08.707] == T4 reboot without network, no lock
+[2026-12-28T18:10:08.852] NIC DISCONNECTED
+[2026-12-28T18:10:13.853] guest reboot
+[2026-12-28T18:10:54.662] guest is back
+[2026-12-28T18:10:59.049] signed in: True
+[2026-12-28T18:11:47.314] T4 events: [('18:11:01.938', 'unlocked')]
+[2026-12-28T18:11:47.741] T4 agent.log: 2026-12-28 18:10:14,060 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-28 18:10:14,155 WARNING Stopping the service because the tray is unavailable.
+2026-12-28 18:11:06,928 ERROR Could not point Ethernet DNS at the agent: CalledProcessError
+2026-12-28 18:11:06,928 INFO Service started under LocalSystem.
+2026-12-28 18:11:06,940 INFO Backend operation unavailable: OSError
+[2026-12-28T18:11:47.977] NIC CONNECTED
+[2026-12-28T18:12:02.983] end; heartbeat check active

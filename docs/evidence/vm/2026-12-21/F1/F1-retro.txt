@@ -1,0 +1,14 @@
+﻿collected at 2026-12-21T04:21:16.7085116+07:00
+== LogonUI processes (Id, SessionId, StartTime)
+2928 session=2 start=2026-12-20T19:54:14.6680015+07:00
+== query user
+ USERNAME              SESSIONNAME        ID  STATE   IDLE TIME  LOGON TIME
+ ogkadmin                                  2  Disc         8:27  12/12/2026 4:23 PM
+ ogk.child             console             3  Active      none   12/20/2026 7:54 PM
+
+== Security log 4800/4801 (workstation locked/unlocked) since 04:10
+no 4800/4801 events: No events were found that match the specified selection criteria.
+== agent.log 2026-12-21 04:10:00 .. 04:22:00
+2026-12-21 04:12:22,432 INFO Backend operation unavailable: OSError
+2026-12-21 04:15:13,878 INFO Backend operation unavailable: TimeoutError
+2026-12-21 04:18:05,187 INFO Backend operation unavailable: TimeoutError

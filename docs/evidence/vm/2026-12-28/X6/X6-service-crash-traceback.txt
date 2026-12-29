@@ -1,0 +1,46 @@
+﻿=== 2026-12-28 20:42:36
+The instance's SvcRun() method failed 
+Traceback (most recent call last):
+  File "C:\Program Files\OpenGuardKids\.venv\Lib\site-packages\win32\lib\win32serviceutil.py", line 1062, in SvcRun
+    self.SvcDoRun()
+  File "C:\Program Files\OpenGuardKids\agent\windows_service.py", line 365, in SvcDoRun
+    agent.run()
+  File "C:\Program Files\OpenGuardKids\agent\runtime.py", line 1251, in run
+    self._send_pending()
+  File "C:\Program Files\OpenGuardKids\agent\runtime.py", line 637, in _send_pending
+    batch = self.store.batch(stamp)
+            ^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\OpenGuardKids\agent\storage.py", line 117, in batch
+    self._prune(db, trusted_now)
+  File "C:\Program Files\OpenGuardKids\agent\storage.py", line 107, in _prune
+    db.execute("""DELETE FROM queued WHERE ts <= ? OR batch_id IN
+sqlite3.OperationalError: database is locked
+ 
+%2: %3
+=== 2026-12-28 16:26:35
+The instance's SvcRun() method failed 
+Traceback (most recent call last):
+  File "C:\Program Files\OpenGuardKids\.venv\Lib\site-packages\win32\lib\win32serviceutil.py", line 1062, in SvcRun
+    self.SvcDoRun()
+  File "C:\Program Files\OpenGuardKids\agent\windows_service.py", line 365, in SvcDoRun
+    agent.run()
+  File "C:\Program Files\OpenGuardKids\agent\runtime.py", line 1235, in run
+    self._controls(heartbeat=True)
+  File "C:\Program Files\OpenGuardKids\agent\runtime.py", line 438, in _controls
+    queued_events=self.store.count(), quota_used_sec=used)
+                  ^^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\OpenGuardKids\agent\storage.py", line 102, in count
+    with closing(self.connection()) as db:
+                 ^^^^^^^^^^^^^^^^^
+  File "C:\Program Files\OpenGuardKids\agent\storage.py", line 48, in connection
+    db.execute("PRAGMA synchronous=FULL")
+sqlite3.OperationalError: database is locked
+ 
+%2: %3
+=== SCM 7031 history
+2026-12-28 20:42:36
+2026-12-28 16:26:35
+2026-12-21 04:07:02
+2026-12-21 04:06:03
+2026-12-21 04:05:23
+

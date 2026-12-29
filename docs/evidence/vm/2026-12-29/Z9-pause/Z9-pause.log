@@ -1,0 +1,9 @@
+[2026-12-29T17:52:23.284] flush as administrator: exit 0
+[2026-12-29T17:52:23.476] www.google.com after the flush: forcesafesearch.google.com
+[2026-12-29T17:52:23.520] before: example.org refused
+[2026-12-29T17:52:23.541] pause: HTTP 200 {"id": "9f4fa6ce-f501-4f0f-8dde-65f8e50c9457", "ends_at": 1798548743, "cancelled": false}
+[2026-12-29T17:52:23.795] example.org resolves 0.25 s after the pause
+[2026-12-29T17:52:48.305] common quota used: before 1351, 4 s after 1351, 24 s after 1351 s
+[2026-12-29T17:52:48.334] cancel: HTTP 200
+[2026-12-29T17:52:48.793] example.org refused again 0.44 s after the cancel
+[2026-12-29T17:52:48.799] audit: 17:52:23 quota.pause; 17:52:48 quota.pause_cancelled

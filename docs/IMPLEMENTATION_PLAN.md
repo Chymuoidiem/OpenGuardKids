@@ -425,7 +425,7 @@ Mỗi phase ghi trong PROGRESS: đầu vào/dependency, files changed, tests com
 
 ## Trạng thái sau Task 6 (2026-11-14)
 
-P01–P12 đã hiện thực và có kiểm thử tự động; P13 (đo lường/đường vòng) và P14 (cài trên máy sạch, nghiệm thu) còn **BLOCKED** vì chưa có VM Windows. Task 6 không đổi kiến trúc hay schema; các bản sửa và quyết định D44–D51 ở [DECISIONS](DECISIONS.md), danh sách việc còn lại ở [các ca nghiệm thu Windows](TEST_PLAN.md#nghiệm-thu-trên-windows).
+P01–P12 đã hiện thực và có kiểm thử tự động; P13 (đo lường, đường vòng) đã đo trên máy ảo Windows 11 từ 20 đến 29/12/2026 ([bằng chứng](evidence/vm/README.md)). P14 đã cài gói Máy Con và nghiệm thu các ca chính trên máy ảo ([kết quả](REQUIREMENTS_MATRIX.md#nghiệm-thu-trên-máy-ảo-windows-11-từ-20-đến-29122026)); chưa bấm giờ cài đặt 15 phút trên máy sạch và chưa thử hai máy ảo cùng lúc. Task 6 không đổi kiến trúc hay schema; các bản sửa và quyết định D44–D51 ở [DECISIONS](DECISIONS.md), danh sách việc còn lại ở [các ca nghiệm thu Windows](TEST_PLAN.md#nghiệm-thu-trên-windows).
 
 ## Cập nhật giao diện và chính sách (2026-11-22)
 

@@ -1,0 +1,4 @@
+﻿guest time before: 2026-12-21T04:31:09.9125738+07:00
+w32time status: The following error occurred: The service has not been started. (0x80070426)
+action: back3h -> Set-Date returned 2026-12-21T01:31:09.9125738+07:00
+guest time after: 2026-12-21T01:31:09.9161635+07:00

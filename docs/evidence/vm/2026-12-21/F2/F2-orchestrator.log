@@ -1,0 +1,26 @@
+[2026-12-21T04:23:00.215] run 1: waiting for a fresh heartbeat and a running server
+[2026-12-21T04:23:00.232] run 1: server up=True, last heartbeat 1797801759 state active
+[2026-12-21T04:23:00.888] run 1: KILLED server tree roots [44224, 52616] (all pids [(44224, 14056), (8536, 44224), (52616, 50076), (52896, 52616)])
+[2026-12-21T04:23:02.217] run 1: HTTPS down confirmed (+1.33 s); remaining server pids []
+[2026-12-21T04:23:45.571] run 1: queued guest probe F2-r1-probe
+[2026-12-21T04:23:46.294] run 1: console saved C:\Users\Admin\Documents\Coding\Project MMT\OpenGuardKids-report\docs\evidence\vm\2026-12-21\F2\F2-r1-console-plus50s.png (1572868 bytes raw)
+[2026-12-21T04:24:00.579] run 1: START server pid 47928 (down for 60.0 s)
+[2026-12-21T04:24:03.534] run 1: HTTPS ready +2.96 s after start
+[2026-12-21T04:24:05.567] run 1: first heartbeat 1797801844 -> +0.5 s after ready (+3.4 s after start), state active; first lease 1797801844 -> +0.5 s after ready (+3.4 s after start) (server time, 1 s resolution)
+[2026-12-21T04:25:20.568] run 2: waiting for a fresh heartbeat and a running server
+[2026-12-21T04:25:20.618] run 2: server up=True, last heartbeat 1797801904 state active
+[2026-12-21T04:25:21.333] run 2: KILLED server tree roots [5980, 47928] (all pids [(47928, 52852), (4936, 47928), (5980, 15676), (31324, 5980)])
+[2026-12-21T04:25:22.662] run 2: HTTPS down confirmed (+1.39 s); remaining server pids []
+[2026-12-21T04:26:05.957] run 2: queued guest probe F2-r2-probe
+[2026-12-21T04:26:20.965] run 2: START server pid 10004 (down for 60.0 s)
+[2026-12-21T04:26:23.919] run 2: HTTPS ready +2.96 s after start
+[2026-12-21T04:26:25.441] run 2: first heartbeat 1797801984 -> +0.1 s after ready (+3.0 s after start), state active; first lease 1797801984 -> +0.1 s after ready (+3.0 s after start) (server time, 1 s resolution)
+[2026-12-21T04:27:40.442] run 3: waiting for a fresh heartbeat and a running server
+[2026-12-21T04:27:40.457] run 3: server up=True, last heartbeat 1797802042 state active
+[2026-12-21T04:27:41.139] run 3: KILLED server tree roots [10004, 46452] (all pids [(10004, 52852), (38824, 10004), (46452, 4676), (46088, 46452)])
+[2026-12-21T04:27:42.469] run 3: HTTPS down confirmed (+1.36 s); remaining server pids []
+[2026-12-21T04:28:25.784] run 3: queued guest probe F2-r3-probe
+[2026-12-21T04:28:40.792] run 3: START server pid 15960 (down for 60.0 s)
+[2026-12-21T04:28:43.739] run 3: HTTPS ready +2.95 s after start
+[2026-12-21T04:28:45.263] run 3: first heartbeat 1797802123 -> -0.7 s after ready (+2.2 s after start), state active; first lease 1797802124 -> +0.3 s after ready (+3.2 s after start) (server time, 1 s resolution)
+[2026-12-21T04:30:00.264] F2 done; final server pid 15960 keeps running while this process lives

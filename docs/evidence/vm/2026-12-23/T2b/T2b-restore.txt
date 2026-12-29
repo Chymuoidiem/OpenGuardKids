@@ -1,0 +1,4 @@
+﻿guest time before: 2026-12-24T23:39:10.1440976+07:00
+Set-Date -> 2026-12-23T23:39:10.0230000+07:00
+W32Time restored: state=Running start=Auto
+guest time after: 2026-12-23T23:39:10.5561598+07:00

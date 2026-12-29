@@ -1,5 +1,19 @@
 # Tiến độ OpenGuard Kids
 
+## Nghiệm thu trên máy ảo và hoàn thiện hồ sơ (29/12/2026)
+
+- Mã được đo: commit `9669fd3` (nhánh `fix/dns-offline-boot-db-locked` sau khi gộp `main`). Kiểm thử tự động đạt 406/406 ca.
+- Đã đo trên máy ảo Windows 11 bằng tài khoản trẻ: hạn mức 3 phút, cảnh báo 10/5/1 phút, khóa ngoài lịch, ngân sách nhóm, chặn theo mã băm, bộ 60 tên miền, SafeSearch, xin giờ và báo chặn nhầm, tạm nghỉ, xóa hồ sơ, gỡ cài đặt. Số liệu ở [ma trận yêu cầu](REQUIREMENTS_MATRIX.md#nghiệm-thu-trên-máy-ảo-windows-11-từ-20-đến-29122026), dữ liệu thô ở [bản kê 29/12](evidence/vm/2026-12-29/manifest.md).
+- Tệp đã đổi: `docs/AI_USAGE.md`, `docs/REQUIREMENTS_MATRIX.md`, `docs/TEST_PLAN.md`, `docs/WINDOWS_AGENT.md`, `docs/THREATMODEL.md`, `docs/IMPLEMENTATION_PLAN.md`, `docs/evidence/vm/2026-12-29/`, `lab/m-scripts/`.
+- Vấn đề phép đo phát hiện:
+  - Bộ lọc web mặc định chặn cả máy chủ phụ của trang học tập (kastatic.org, cloudfront, gstatic, googlevideo), nên một số trang hiển thị thiếu.
+  - Cảnh báo giờ và lời giải thích chặn ứng dụng chỉ hiện qua thông báo Windows và bảng của trẻ. Nếu trẻ tắt thông báo thì phải mở bảng mới thấy.
+  - Ở mốc cảnh báo sau, nội dung cũ hiện lại khoảng 5 s (`agent/runtime.py`).
+  - Mở giới hạn và cộng 15 phút có 1/30 mẫu vượt 5 s, do máy chủ giới hạn số yêu cầu.
+  - Sự kiện `unlock_request` và `override_granted` chưa được ghi.
+  - Gỡ cài đặt để sót thư mục chương trình ở lần chạy đầu (`scripts/Install-WindowsAgent.ps1`).
+- Còn lại: hết hạn chính sách sau 72 giờ, hai thiết bị cùng ngoại tuyến, lọc đường dẫn HTTPS trên máy ảo, xoay pin, ngủ/thức, VPN, nhiệm vụ thưởng giờ.
+
 ## Kiểm tra lại sau khi sửa WebSocket (đợt chạy bắt đầu 28/12/2026)
 
 Đã cập nhật `README.md`, `agent/transport.py` và `tests/test_windows_agent.py` trong Bright và bản nộp. Đã ghi kết quả vào [kế hoạch kiểm thử](TEST_PLAN.md), cập nhật quyết định kỹ thuật, kế hoạch triển khai và ma trận yêu cầu.
@@ -554,7 +568,7 @@ Hai nhóm website ghi rõ phạm vi lọc web. Danh sách ứng dụng của tr�
 
 ## Giờ học riêng cho tab website (2026-11-23)
 
-Thêm tiện ích Chrome và Edge, kiểm tra tín hiệu tab bằng PID và tài khoản của cửa sổ tiền cảnh, dùng chung pool học riêng với ứng dụng học được duyệt. Khi mất tín hiệu hoặc đổi tab, Agent quay về hạn mức chung. Dashboard phân biệt thời lượng học riêng và đồng hồ hạn mức chung. [Cài tiện ích](../README.md#giờ-học-riêng-cho-website-trên-windows) · [Quyết định D59](DECISIONS.md#bố-cục-danh-mục-website-2026-11-23)
+Thêm tiện ích Chrome và Edge, kiểm tra tín hiệu tab bằng PID và tài khoản của cửa sổ tiền cảnh, dùng chung pool học riêng với ứng dụng học được duyệt. Khi mất tín hiệu hoặc đổi tab, Agent quay về hạn mức chung. Dashboard phân biệt thời lượng học riêng và đồng hồ hạn mức chung. [Cài tiện ích](../README.md) · [Quyết định D59](DECISIONS.md#bố-cục-danh-mục-website-2026-11-23)
 
 **19 ca pytest tập trung đạt** sau thay đổi kiểm tra SID, gồm hồi quy chuyển quota, giờ học khi quota chung đã hết và chặn tín hiệu thiếu xác nhận. Chrome headless với hồ sơ tạm đi qua hai trang HTTPS local, xác nhận tín hiệu chỉ là tên miền và từ chối SID sai. Kiểm tra tích hợp Chrome với Agent ghi nhận 2 giây hạn mức chung và 5 giây hạn mức học riêng, đồng thời chặn tab thường khi hết giờ chung và tiếp tục được khi quay lại tab học. Lượt pytest toàn dự án đạt **186 ca** trước đợt siết xác minh SID. Còn nghiệm thu SCM, Edge và cài đặt tiện ích trên Windows guest. Bản tiện ích giải nén dành cho thử nghiệm có kiểm soát. Người dùng cùng Windows SID có quyền thay tiện ích khi trình duyệt cho phép chế độ nhà phát triển.
 
@@ -584,7 +598,7 @@ Chrome trên HTTPS loopback với hồ sơ demo kiểm tra bố cục ở 320, 3
 
 ## Tích hợp server LAN/VM với giao diện trẻ (2026-11-25)
 
-Tích hợp trình khởi chạy LAN, tham số PowerShell, tài liệu và kiểm thử từ nhánh Adding-Lan-Conection-Suport vào bản có giao diện trẻ 7485280. Chế độ LAN hỗ trợ HTTPS IPv4/IPv6, gói cài đặt cho máy trẻ cùng SPKI pin, cơ sở dữ liệu và mật khẩu demo riêng. [Hướng dẫn LAN](../README.md#3-bật-máy-chủ-trong-openguard-kids)
+Tích hợp trình khởi chạy LAN, tham số PowerShell, tài liệu và kiểm thử từ nhánh Adding-Lan-Conection-Suport vào bản có giao diện trẻ 7485280. Chế độ LAN hỗ trợ HTTPS IPv4/IPv6, gói cài đặt cho máy trẻ cùng SPKI pin, cơ sở dữ liệu và mật khẩu demo riêng. [Hướng dẫn LAN](../README.md)
 
 Kiểm thử trên Windows với HTTPS loopback đã xác minh chứng chỉ đa SAN, xuất gói cài đặt, ghép đôi hai client mô phỏng, đồng bộ hạn mức và hành vi hiện tại của giao diện trẻ. Kết nối từ máy trẻ qua mạng LAN vật lý vẫn chờ thử với hai thiết bị.
 
@@ -751,9 +765,55 @@ Giới hạn còn lại: chưa thử khóa Windows thật và chưa đo lại b�
 ## Đồng bộ bản nộp (28/12/2026)
 
 - Đồng bộ mã nguồn và kiểm thử từ `09323d9`. Giữ riêng hướng dẫn chạy từ thư mục nộp bài, kịch bản demo và bằng chứng 381 ca của bản cũ.
-- D109. Gộp hướng dẫn giao diện vào [API](API.md#thao-tác-trên-dashboard) và [kế hoạch kiểm thử](TEST_PLAN.md#nghiệm-thu-dashboard). Bỏ ba tài liệu UI cũ, sửa README và loại ghi chú cài VM cá nhân khỏi tài liệu F1.
+- D112. Gộp hướng dẫn giao diện vào [API](API.md#thao-tác-trên-dashboard) và [kế hoạch kiểm thử](TEST_PLAN.md#nghiệm-thu-dashboard). Bỏ ba tài liệu UI cũ, sửa README và loại ghi chú cài VM cá nhân khỏi tài liệu F1.
 - Đã chạy 394 ca trên bản sao nộp bài. Lượt đầu thiếu thư viện ở thư mục khởi động Agent. Sandbox cũng hạn chế ghi bộ nhớ đệm uv, mở named pipe và đọc trạng thái phiên Windows. Chạy lại các nhóm liên quan trong môi trường riêng đã đạt. Phép thử khóa thật và đo thời gian trên VM vẫn cần máy được phép.
 
 ## Dọn tài liệu Bright theo bản nộp (28/12/2026)
 
 Đã gộp phần giao thức chính sách vào API, chuyển các ca nghiệm thu Windows sang kế hoạch kiểm thử và bỏ checklist demo khỏi mã nguồn. Đã kiểm tra liên kết Markdown và đối chiếu nội dung thư mục kiểm thử. Các ca nghiệm thu Windows và video demo được theo dõi riêng.
+
+## Đo lại trên VM (28/12/2026)
+
+Agent `97d8878`, máy chủ `50f96cd`, VM OGK-Child-A. Không đổi mã nguồn. Bằng chứng: worktree báo cáo, `docs/evidence/vm/2026-12-28/`.
+
+- D103: lưu chính sách 30 lần trong 70 s, Windows không bị khóa. Độ trễ ở client p50 653 ms, p95 2251 ms.
+- D104: hai lần tiến đồng hồ 1 ngày có hai dòng audit, không có ledger ngày mới.
+- D105: W-F1-02 một giờ hụt 9,5 s (0,33 %), đạt ±30 s.
+- D106: khóa Windows thật 30/30 chu kỳ. Lệnh tới lúc khóa p50 1266 ms, p95 1518 ms; trẻ đăng nhập lại thì bị khóa lại sau p50 424 ms, p95 566 ms. Đã thử hết giờ khóa, rút mạng, khởi động lại không mạng và gỡ khóa (mỗi ca một lần), đều đúng.
+- D107: bảng của trẻ khi phóng to hiển thị đúng.
+- `unlock` và `add_15_minutes`: 60/60 được áp dụng, p95 4,4 s, lớn nhất 13,2 s.
+
+Lỗi mới, **chưa sửa**: khởi động máy khi không có mạng thì `enable_auto_dns` (`agent/windows_service.py`) lỗi một lần và không thử lại. Khi có mạng, DNS của card vẫn trỏ về router nên lọc website tắt cho tới khi Service khởi động lại.
+
+Giới hạn còn lại: Safe Mode vượt được kiểm soát từ tài khoản trẻ (chấp nhận, không chống gỡ). Khay khởi động lại 4–5 s sau khi trả đồng hồ về đúng, chưa rõ nguyên nhân. Chưa thử ngủ/đánh thức (VM không hỗ trợ) và VPN. Bước tiếp theo: cho agent thử đặt lại DNS khi mạng trở lại.
+
+Đợt đo thứ hai (20:35–20:49, cùng bản):
+
+- CPU agent p95 6,2 % lúc rảnh, 10,9 % lúc cao điểm; RAM 90–92 MiB. DNS cache ấm qua agent p50 6,6 ms, đi thẳng 1,4 ms (30 tên, 90 mẫu).
+- Tắt khay: tên bị chặn phân giải được trong khoảng 1,8 s (3 lần).
+- Chrome: DoH bị khóa tắt, trang bị chặn không mở được.
+- Vượt được bằng tài khoản trẻ: client DoT thật (cổng 853) và proxy CONNECT.
+- Lỗi mới, **chưa sửa**: `sqlite3.OperationalError: database is locked` trong `agent/storage.py` làm Service dừng (16:26:35 và 20:42:36). SCM bật lại; lần sau lọc web hoạt động lại sau khoảng 11 s. Bước tiếp theo: bắt lỗi này và thử lại.
+
+## Lọc web sau khi khởi động không mạng, SQLite bị khóa, DNS trực tiếp (28/12/2026)
+
+- D109: `database is locked` không còn làm Service dừng (`agent/storage.py`, `agent/runtime.py`).
+- D110: lọc web tự bật khi card có mạng, kể cả khi máy khởi động lúc rút mạng (`agent/windows_service.py`).
+- D111: firewall chặn cổng 53/853 ra ngoài với tài khoản trẻ (`agent/connection_cutter.py`, `agent/windows_service.py`, `scripts/Install-WindowsAgent.ps1`).
+- Kiểm thử mới: `tests/test_offline_boot_and_locked_db.py` (9 ca; 8 ca đầu đều thất bại trên mã cũ) và một ca trong `tests/test_connection_cutter.py`. Toàn bộ: 404/404 ca đạt (6 nhóm song song).
+
+Đo trên VM OGK-Child-A (28/12/2026, 22:33–23:07; bằng chứng ở worktree báo cáo, `docs/evidence/vm/2026-12-28/Y1`–`Y5c`):
+
+- D111: tài khoản trẻ hỏi thẳng `example.org` qua cổng 53/853: trước 8/8 đường vượt được, sau 0/8. Admin không bị ảnh hưởng.
+- D110: khởi động không mạng 3 lần, agent bắt đầu chặn 3,2 / 3,4 / 4,5 s sau khi có mạng.
+- D109: giữ khóa cơ sở dữ liệu 11–18 s, 3 lần: Service không dừng. DNS chậm 3,4–6,8 s trong lúc đó, một số sự kiện không được ghi.
+- M5: mất mạng và mất máy chủ không khóa máy; tắt Service thì lọc web hoạt động lại sau 12,8 / 35,9 / 35,8 s.
+- Lần đo đầu cho thấy tạo luật firewall trước làm khoảng hở lọc web dài hơn; đã cho chạy song song và đo lại.
+
+Giới hạn còn lại: sau khi khởi động lại, lọc web fail-open cho tới khi liên lạc được với máy chủ (D16). Safe Mode, proxy và VPN vẫn là đường vòng. Bước tiếp theo: commit, mở PR; điền trang bìa báo cáo.
+
+## Gộp main vào nhánh sửa lỗi (29/12/2026)
+
+- Gộp `origin/main` (`d9b4419`) vào `fix/dns-offline-boot-db-locked`. Mã nguồn tự gộp được. Xung đột chỉ nằm ở tài liệu: `docs/DECISIONS.md`, `docs/PROGRESS.md`, `docs/THREATMODEL.md` và `docs/WINDOWS_E2E_CHECKLIST.md`. Tệp cuối đã bỏ theo `main`, tiêu chí W-F2-MANUAL được chuyển sang `docs/TEST_PLAN.md`.
+- Hai bên cùng dùng số D109. Quyết định gộp tài liệu của `main` đổi thành D112. D109–D111 giữ nguyên vì mã nguồn, báo cáo kỹ thuật và bằng chứng đo đã nhắc tới.
+- Kiểm thử sau khi gộp: 406/406 ca đạt (6 nhóm song song, Windows 11).

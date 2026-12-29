@@ -1,0 +1,45 @@
+﻿2026-12-28 16:24:25,536 INFO Website filtering active on Ethernet.
+2026-12-28 16:24:25,558 INFO Service started under LocalSystem.
+2026-12-28 16:26:48,530 INFO Website filtering active on Ethernet.
+2026-12-28 16:26:48,532 INFO Service started under LocalSystem.
+2026-12-28 16:29:46,879 INFO Backend operation unavailable: HTTPError
+2026-12-28 16:30:46,221 INFO Backend operation unavailable: ConnectionRefusedError
+2026-12-28 16:49:26,283 INFO Website filtering active on Ethernet.
+2026-12-28 16:49:26,283 INFO Service started under LocalSystem.
+2026-12-28 17:20:54,859 INFO Backend operation unavailable: HTTPError
+2026-12-28 17:21:49,161 INFO Backend operation unavailable: TimeoutError
+2026-12-28 17:22:05,851 INFO Backend operation unavailable: HTTPError
+2026-12-28 17:54:24,373 INFO Website filtering active on Ethernet.
+2026-12-28 17:54:24,373 INFO Service started under LocalSystem.
+2026-12-28 17:54:44,903 INFO Website filtering active on Ethernet.
+2026-12-28 17:54:44,903 INFO Service started under LocalSystem.
+2026-12-28 18:07:25,011 INFO Backend operation unavailable: OSError
+2026-12-28 18:08:34,583 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-28 18:08:34,646 WARNING Stopping the service because the tray is unavailable.
+2026-12-28 18:08:36,012 ERROR Could not restore lab DNS: CalledProcessError
+2026-12-28 18:09:26,900 ERROR Could not point Ethernet DNS at the agent: CalledProcessError
+2026-12-28 18:09:26,900 INFO Service started under LocalSystem.
+2026-12-28 18:09:26,931 INFO Backend operation unavailable: OSError
+2026-12-28 18:10:12,823 INFO Backend operation unavailable: TimeoutError
+2026-12-28 18:10:14,060 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-28 18:10:14,155 WARNING Stopping the service because the tray is unavailable.
+2026-12-28 18:11:06,928 ERROR Could not point Ethernet DNS at the agent: CalledProcessError
+2026-12-28 18:11:06,928 INFO Service started under LocalSystem.
+2026-12-28 18:11:06,940 INFO Backend operation unavailable: OSError
+2026-12-28 18:12:50,077 INFO Backend operation unavailable: HTTPError
+2026-12-28 18:14:46,894 INFO Backend operation unavailable: HTTPError
+2026-12-28 18:16:08,460 INFO Backend operation unavailable: HTTPError
+2026-12-28 18:17:31,683 INFO Website filtering active on Ethernet.
+2026-12-28 18:17:31,683 INFO Service started under LocalSystem.
+2026-12-28 18:18:14,522 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-28 18:18:59,582 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-28 18:20:02,862 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-28 18:20:47,951 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-28 18:22:06,045 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-28 18:22:28,746 INFO Backend operation unavailable: TimeoutError
+2026-12-28 18:23:01,067 INFO Backend operation unavailable: TimeoutError
+2026-12-28 18:23:19,634 INFO Backend operation unavailable: HTTPError
+2026-12-28 18:23:20,894 WARNING The tray stopped responding 6 times in 10 minutes.
+2026-12-28 18:23:20,894 WARNING Stopping the service because the tray is unavailable.
+2026-12-28 18:28:04,034 INFO Website filtering active on Ethernet.
+2026-12-28 18:28:04,034 INFO Service started under LocalSystem.

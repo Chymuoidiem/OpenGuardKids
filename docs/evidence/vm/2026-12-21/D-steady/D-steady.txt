@@ -1,0 +1,66 @@
+﻿== 2026-12-21T04:04:39.5989297+07:00
+
+
+State     : Running
+ProcessId : 11656
+StartMode : Auto
+
+
+
+== python processes
+python.exe pid=11780 session=2 parent=5896 :: "C:\Program Files\Python312\python.exe"  install_child_agent.py
+python.exe pid=11656 session=0 parent=968 :: "C:\Program Files\Python312\python.exe" -I -S "C:\Program Files\OpenGuardKids\agent_bootstrap.py" service
+pythonw.exe pid=14196 session=3 parent=11656 :: "C:\Program Files\Python312\pythonw.exe" -I -S "C:\Program Files\OpenGuardKids\agent_bootstrap.py" tray 3 8b41d81dda568e522218d51b7798f7d0532f7651edb8dffb085fb5f579a68484
+== LogonUI
+
+   Id SessionId StartTime            
+   -- --------- ---------            
+ 2928         2 12/20/2026 7:54:14 PM
+13124         3 12/21/2026 3:44:28 AM
+
+
+
+== DNS via agent
+
+Name                                           Type   TTL   Section    IPAddress                  
+----                                           ----   ---   -------    ---------                  
+wikipedia.org                                  AAAA   60    Answer     2001:df2:e500:ed1a::1      
+wikipedia.org                                  A      60    Answer     103.102.166.224            
+
+
+
+benchmark name: ogk-benchmark.invalid : DNS name does not exist
+== adapter DNS
+127.0.0.1
+== query user
+ USERNAME              SESSIONNAME        ID  STATE   IDLE TIME  LOGON TIME
+ ogkadmin                                  2  Disc         8:10  12/12/2026 4:23 PM
+ ogk.child             console             3  Active      none   12/20/2026 7:54 PM
+== agent.log tail 60
+2026-12-20 19:54:52,507 INFO Website filtering active on Ethernet.
+2026-12-20 19:54:52,507 INFO Service started under LocalSystem.
+2026-12-20 19:55:48,285 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-20 19:56:03,173 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-20 20:00:50,517 INFO Closing open connections to a newly blocked site.
+2026-12-20 20:00:50,517 INFO Closing open connections to a newly blocked site.
+2026-12-20 20:00:50,517 INFO Closing open connections to a newly blocked site.
+2026-12-20 20:03:52,703 INFO Backend operation unavailable: ConnectionRefusedError
+2026-12-20 20:44:05,913 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-20 23:18:06,855 INFO Backend operation unavailable: ConnectionRefusedError
+2026-12-21 03:23:49,602 INFO Backend operation unavailable: HTTPError
+2026-12-21 03:43:36,472 INFO Backend operation unavailable: HTTPError
+2026-12-21 03:43:36,694 INFO Closing open connections to a newly blocked site.
+2026-12-21 03:43:36,694 INFO Closing open connections to a newly blocked site.
+2026-12-21 03:43:36,694 INFO Closing open connections to a newly blocked site.
+2026-12-21 03:43:36,694 INFO Closing open connections to a newly blocked site.
+2026-12-21 03:43:36,694 INFO Closing open connections to a newly blocked site.
+2026-12-21 03:43:36,694 INFO Closing open connections to a newly blocked site.
+2026-12-21 03:43:36,694 INFO Closing open connections to a newly blocked site.
+2026-12-21 03:43:36,694 INFO Closing open connections to a newly blocked site.
+2026-12-21 03:43:36,694 INFO Closing open connections to a newly blocked site.
+2026-12-21 03:43:36,694 INFO Closing open connections to a newly blocked site.
+2026-12-21 03:43:36,694 INFO Closing open connections to a newly blocked site.
+2026-12-21 03:44:35,052 INFO Backend operation unavailable: HTTPError
+2026-12-21 03:45:35,190 INFO Backend operation unavailable: HTTPError
+2026-12-21 03:46:36,369 INFO Backend operation unavailable: HTTPError
+2026-12-21 03:47:36,584 INFO Backend operation unavailable: HTTPError

@@ -1,0 +1,4 @@
+﻿sessions before:  USERNAME              SESSIONNAME        ID  STATE   IDLE TIME  LOGON TIME |  ogk.child             console             1  Active          .  12/23/2026 11:08 PM
+user exists: False
+profile exists: False
+sessions after:  USERNAME              SESSIONNAME        ID  STATE   IDLE TIME  LOGON TIME |  ogk.child             console             1  Active          .  12/23/2026 11:08 PM

@@ -1,0 +1,4 @@
+﻿run 1 : system not steady before kill
+run 2 : system not steady before kill
+run 3 : system not steady before kill
+

@@ -8,6 +8,10 @@ TCP connections from the child's session to those addresses are reset for a shor
 window outlasts the capped DNS answer TTL, so the browser's next lookup gets NXDOMAIN. QUIC
 (UDP 443) cannot be reset this way, so it is blocked by a firewall rule while filtering runs and
 browsers fall back to TCP.
+
+A second rule stops the child's own programs from asking an outside resolver directly (plain DNS on
+port 53, DNS over TLS/QUIC on port 853). It is bound to the child's SID: the agent, Windows services
+and other accounts are not affected, and loopback queries to the agent still work (D111).
 """
 from collections import OrderedDict
 import ctypes
@@ -16,6 +20,7 @@ import ipaddress
 import logging
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 from threading import Lock
@@ -26,6 +31,7 @@ MIB_TCP_STATE_DELETE_TCB = 12
 CUT_STATES = frozenset({"ESTABLISHED", "SYN_SENT"})
 WEB_PORTS = frozenset({80, 443})
 QUIC_RULE = "OpenGuard Kids - QUIC (UDP 443)"
+DNS_RULE = "OpenGuard Kids - direct DNS (53, 853)"
 
 
 class MIB_TCPROW(ctypes.Structure):
@@ -151,3 +157,24 @@ def block_quic(run=_netsh):
 
 def allow_quic(run=_netsh):
     run("delete", "rule", f"name={QUIC_RULE}", check=False)
+
+
+def _powershell(command):
+    exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    return subprocess.run([str(exe), "-NoProfile", "-NonInteractive", "-Command", command], check=True, timeout=40,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def block_direct_dns(sid, run=_netsh, powershell=_powershell):
+    """netsh cannot bind a rule to a user, so New-NetFirewallRule adds one rule per protocol."""
+    if not re.fullmatch(r"S-1-5-21(-\d{1,10}){4}", sid):
+        raise ValueError("Unexpected child SID")
+    allow_direct_dns(run)
+    powershell("$ErrorActionPreference='Stop'; foreach ($protocol in 'UDP','TCP') { "
+               f"New-NetFirewallRule -DisplayName '{DNS_RULE}' -Direction Outbound -Action Block "
+               f"-Protocol $protocol -RemotePort 53,853 -Profile Any -LocalUser 'D:(A;;CC;;;{sid})' | Out-Null }}")
+
+
+def allow_direct_dns(run=_netsh):
+    run("delete", "rule", f"name={DNS_RULE}", check=False)

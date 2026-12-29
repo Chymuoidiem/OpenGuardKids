@@ -22,6 +22,7 @@ from .browser_study import browser_peer
 from .filter_policy import Decision, approved_study_rule, decide_app, event_domain, study_access_open, study_slot_open
 from .notices import CANCEL_UNLOCK_NOTICE, DISCONNECTED_NOTICE, LOCK_ENDED_NOTICE, RECONNECTED_NOTICE, UNLOCK_NOTICE, lock_notice
 from .protocol import AGENT_APP_NAME, ChildRequestCreate, Control, EventReceipt, RequestHistory, Transparency
+from .storage import StoreBusy
 from .transport import HTTPError
 
 LOG = logging.getLogger("ogk.agent")
@@ -218,6 +219,7 @@ class Agent:
         self.recent_blocks = {}
         self.offline_since = None
         self.offline_notice_shown = False
+        self.unsaved = None  # a write the locked database refused; run() repeats it first
 
     @property
     def credentials(self):
@@ -269,7 +271,11 @@ class Agent:
                                  "closed": {}, "warning_outbox": [], "daily_consumed": {}}
             self.counter.segment = None
             self.counter.credit = 0
-            self.store.clear(pending)
+            busy = None
+            try:
+                self.store.clear(pending)
+            except StoreBusy as exc:
+                busy, self.unsaved = exc, lambda: self.store.clear(pending)
         self.recent_blocks.clear()
         self.website_balances = None
         self.quota_view = {}
@@ -285,6 +291,8 @@ class Agent:
             self.browser_study.clear()
         self._set_identity()
         self.notice = "Quyền kết nối đã hết hoặc đã bị thu hồi. Hãy nhờ phụ huynh ghép đôi lại."
+        if busy:
+            raise busy  # deletion must not be acknowledged while data is still on disk
 
     def _deletion_control(self):
         pending = self.state.get("deletion")
@@ -317,7 +325,14 @@ class Agent:
             raise
         if str(pair.device_id) != self.credentials["device_id"]:
             raise ValueError("Refresh scope mismatch")
-        self._save(credentials={**self.credentials, **pair.model_dump(mode="json")})
+        credentials = {**self.credentials, **pair.model_dump(mode="json")}
+        try:
+            self._save(credentials=credentials)
+        except StoreBusy:
+            # The server already retired the old refresh token. Dropping the new pair would end
+            # the pairing, so keep it in memory; run() writes it once the database is free.
+            self.state = {**self.state, "credentials": credentials}
+            self.unsaved = self._save
         self.access_deadline = self.clock() + 840
         self._set_identity()
 
@@ -1201,72 +1216,89 @@ class Agent:
         reanchor_due = quota_due = 0
         errors = 0
         retry_due = prune_due = deletion_due = 0
+        busy = False
         try:
             while not self.stop.is_set():
-                current = self.clock()
-                self._tick_lock()
-                self.publish()
-                self.cut_blocked_connections()
-                if current >= prune_due:
-                    try:
-                        self.store.prune(self.now() or max(self.server_floor, int(time.time())))
-                    except OSError:
-                        LOG.warning("Local activity retention could not run")
-                    prune_due = current + 900
-                if (current >= deletion_due and not self.credentials
-                        and (self.state.get("deletion") or self.state.get("retired_proof"))):
-                    try:
-                        self._deletion_control()
-                        deletion_due = current + 60
-                    except WORK_ERRORS:
-                        deletion_due = current + 5
-                if current >= retry_due and self.process_job():
-                    heartbeat_due = poll_due = view_due = 0
-                    retry_due = 0
-                if not self.credentials or current < retry_due:
-                    self.stop.wait(0.1)
-                    continue
                 try:
-                    was_changed = self.changed.is_set()
-                    if was_changed:
-                        self.changed.clear()
-                        self._view_dirty = True
-                    if current >= heartbeat_due or (self.anchor is None and current >= reanchor_due):
-                        self._controls(heartbeat=True)
-                        next_state = self.publish()
-                        if self.last_heartbeat_state in ("fail_open", "waiting_policy") and next_state in ("active", "locked"):
-                            heartbeat_due = 0
-                        else:
-                            heartbeat_due = current + HEARTBEAT_SECONDS
-                        reanchor_due = current + 3
-                        poll_due = current + (25 if self.ws_ready.is_set() else POLL_SECONDS)
-                    elif current >= poll_due or was_changed:
-                        self._controls(heartbeat=False)
-                        poll_due = current + (25 if self.ws_ready.is_set() else POLL_SECONDS)
-                    if not self.credentials:
+                    current = self.clock()
+                    if self.unsaved:
+                        self.unsaved()
+                        self.unsaved = None
+                    self._tick_lock()
+                    self.publish()
+                    self.cut_blocked_connections()
+                    if current >= prune_due:
+                        try:
+                            self.store.prune(self.now() or max(self.server_floor, int(time.time())))
+                        except OSError:
+                            LOG.warning("Local activity retention could not run")
+                        prune_due = current + 900
+                    if (current >= deletion_due and not self.credentials
+                            and (self.state.get("deletion") or self.state.get("retired_proof"))):
+                        try:
+                            self._deletion_control()
+                            deletion_due = current + 60
+                        except WORK_ERRORS:
+                            deletion_due = current + 5
+                    if current >= retry_due and self.process_job():
+                        heartbeat_due = poll_due = view_due = 0
+                        retry_due = 0
+                    if not self.credentials or current < retry_due:
+                        self.stop.wait(0.1)
                         continue
-                    needs_ack = any(not item["acked"] for item in self.state.get("results", {}).values())
-                    if needs_ack or current >= flush_due or (self.quota_needed.is_set() and current >= quota_due):
-                        self.quota_needed.clear()
-                        self._send_pending()
-                        self.rotate_policy_key()
-                        flush_due = current + 1.0
-                        quota_due = current + 0.25
-                        if self.credentials:
-                            self.sync_quota()
-                    if self.credentials and self.bridge.presence()[0] and (self._view_dirty or current >= view_due):
-                        self.refresh_view()
-                        self._view_dirty = False
-                        view_due = current + 12
-                    errors = 0
-                except WORK_ERRORS as exc:
-                    errors += 1
-                    if self.offline_since is None:
-                        self.offline_since = self.clock()
-                    retry_due = self.clock() + min(20, 2 ** min(errors - 1, 5))
-                    if errors == 1:
-                        LOG.info("Backend operation unavailable: %s", type(exc).__name__)
-                self.stop.wait(0.1)
+                    try:
+                        was_changed = self.changed.is_set()
+                        if was_changed:
+                            self.changed.clear()
+                            self._view_dirty = True
+                        if current >= heartbeat_due or (self.anchor is None and current >= reanchor_due):
+                            self._controls(heartbeat=True)
+                            next_state = self.publish()
+                            if self.last_heartbeat_state in ("fail_open", "waiting_policy") and next_state in ("active", "locked"):
+                                heartbeat_due = 0
+                            else:
+                                heartbeat_due = current + HEARTBEAT_SECONDS
+                            reanchor_due = current + 3
+                            poll_due = current + (25 if self.ws_ready.is_set() else POLL_SECONDS)
+                        elif current >= poll_due or was_changed:
+                            self._controls(heartbeat=False)
+                            poll_due = current + (25 if self.ws_ready.is_set() else POLL_SECONDS)
+                        if not self.credentials:
+                            continue
+                        needs_ack = any(not item["acked"] for item in self.state.get("results", {}).values())
+                        if needs_ack or current >= flush_due or (self.quota_needed.is_set() and current >= quota_due):
+                            self.quota_needed.clear()
+                            self._send_pending()
+                            self.rotate_policy_key()
+                            flush_due = current + 1.0
+                            quota_due = current + 0.25
+                            if self.credentials:
+                                self.sync_quota()
+                        if self.credentials and self.bridge.presence()[0] and (self._view_dirty or current >= view_due):
+                            self.refresh_view()
+                            self._view_dirty = False
+                            view_due = current + 12
+                        errors = 0
+                        busy = False
+                    except StoreBusy:
+                        raise
+                    except WORK_ERRORS as exc:
+                        errors += 1
+                        if self.offline_since is None:
+                            self.offline_since = self.clock()
+                        retry_due = self.clock() + min(20, 2 ** min(errors - 1, 5))
+                        if errors == 1:
+                            LOG.info("Backend operation unavailable: %s", type(exc).__name__)
+                    self.stop.wait(0.1)
+                except StoreBusy:
+                    # Not a network failure: stay online and retry shortly. A confirmed lock whose
+                    # record failed is confirmed again from the current session state.
+                    self.lock_attempt = None
+                    self.changed.set()
+                    if not busy:
+                        LOG.warning("Local database is locked; retrying.")
+                    busy = True
+                    self.stop.wait(0.5)
         finally:
             self.bridge.set_action(None)
             self.bridge.set_quota_action(None)

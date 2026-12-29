@@ -1,0 +1,43 @@
+[2026-12-28T22:52:26.666] steady: heartbeat age 13 s, state active
+[2026-12-28T22:52:28.494] run 1: server killed ['10872', '48056', '37332', '49184'], HTTPS down +1.67 s
+[2026-12-28T22:53:09.164] run 1 probe at +42 s:
+LogonUI sessions: 
+Tray: 1
+Service: Running pid 6592
+Adapter DNS: 127.0.0.1
+example.org via agent: example.org : DNS name does not exist
+wikipedia.org via agent: 103.102.166.224
+2026-12-28 22:48:56,759 INFO Backend operation unavailable: OSError
+2026-12-28 22:50:43,149 INFO Backend operation unavailable: TimeoutError
+2026-12-28 22:52:30,180 INFO Backend operation unavailable: ConnectionRefusedError
+[2026-12-28T22:53:30.195] run 1: start command after 60.0 s; HTTPS ready +3.37 s after it
+[2026-12-28T22:53:32.368] run 1 after the start command: first heartbeat +4.2 s state active; first lease +4.2 s (server time, 1 s resolution)
+[2026-12-28T22:53:40.388] steady: heartbeat age 9 s, state active
+[2026-12-28T22:53:42.081] run 2: server killed ['11428', '24632', '45572', '48564'], HTTPS down +1.57 s
+[2026-12-28T22:54:22.349] run 2 probe at +42 s:
+LogonUI sessions: 
+Tray: 1
+Service: Running pid 6592
+Adapter DNS: 127.0.0.1
+example.org via agent: example.org : DNS name does not exist
+wikipedia.org via agent: 103.102.166.224
+2026-12-28 22:50:43,149 INFO Backend operation unavailable: TimeoutError
+2026-12-28 22:52:30,180 INFO Backend operation unavailable: ConnectionRefusedError
+2026-12-28 22:53:43,808 INFO Backend operation unavailable: ConnectionRefusedError
+[2026-12-28T22:54:43.277] run 2: start command after 60.0 s; HTTPS ready +2.77 s after it
+[2026-12-28T22:54:46.061] run 2 after the start command: first heartbeat +4.5 s state active; first lease +4.5 s (server time, 1 s resolution)
+[2026-12-28T22:54:54.084] steady: heartbeat age 9 s, state active
+[2026-12-28T22:54:55.807] run 3: server killed ['1600', '53748', '45668', '52340'], HTTPS down +1.57 s
+[2026-12-28T22:55:36.055] run 3 probe at +42 s:
+LogonUI sessions: 
+Tray: 1
+Service: Running pid 6592
+Adapter DNS: 127.0.0.1
+example.org via agent: example.org : DNS name does not exist
+wikipedia.org via agent: 103.102.166.224
+2026-12-28 22:52:30,180 INFO Backend operation unavailable: ConnectionRefusedError
+2026-12-28 22:53:43,808 INFO Backend operation unavailable: ConnectionRefusedError
+2026-12-28 22:54:57,225 INFO Backend operation unavailable: ConnectionRefusedError
+[2026-12-28T22:55:57.592] run 3: start command after 60.0 s; HTTPS ready +3.36 s after it
+[2026-12-28T22:55:59.458] run 3 after the start command: first heartbeat +3.8 s state active; first lease +3.8 s (server time, 1 s resolution)
+[2026-12-28T22:56:07.458] done

@@ -1,0 +1,4 @@
+2026-12-28T20:41:43.743814 user=ogk.child mode=dot
+example.org via agent 127.0.0.1: NXDOMAIN []
+example.org DoT 1.1.1.1:853: ValueError invalid verify string
+example.org DoT 8.8.8.8:853: ValueError invalid verify string

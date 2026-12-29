@@ -1,0 +1,8 @@
+﻿X1c-0-warm {"n": 28, "p50": 35.197, "p95": 863.787, "max": 1560.209, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1c-0-warm.csv"} WARNING: fewer than 30 samples; M4 requires at least 30.
+X1c-0-direct {"n": 30, "p50": 1.394, "p95": 979.27, "max": 2451.434, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1c-0-direct.csv"}
+X1c-1-warm {"n": 30, "p50": 6.371, "p95": 12.109, "max": 14.542, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1c-1-warm.csv"}
+X1c-1-direct {"n": 30, "p50": 1.391, "p95": 3.785, "max": 5.175, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1c-1-direct.csv"}
+X1c-2-warm {"n": 30, "p50": 6.797, "p95": 8.945, "max": 20.135, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1c-2-warm.csv"}
+X1c-2-direct {"n": 30, "p50": 1.393, "p95": 3.683, "max": 4.468, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1c-2-direct.csv"}
+X1c-3-warm {"n": 30, "p50": 6.505, "p95": 8.859, "max": 19.606, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1c-3-warm.csv"}
+X1c-3-direct {"n": 30, "p50": 1.457, "p95": 3.823, "max": 4.462, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1c-3-direct.csv"}

@@ -1,0 +1,101 @@
+﻿[2026-12-21T03:33:43.2607083+07:00] Run as guest admin through PowerShell Direct. A DNS query is a network operation: the result is the same for the Standard User, because no firewall rule restricts port 53 (documented limit).
+[2026-12-21T03:33:43.2644992+07:00] B1b: nslookup simulated-block-01.test 127.0.0.1
+nslookup : *** localhost.localdomain can't find simulated-block-01.test: Non-existent domain
+At C:\lab\jobs\B-safe.job.ps1:11 char:10
++         (nslookup $name $server 2>&1 | Out-String) | Out-File $f -App ...
++          ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (*** localhost.l...existent domain:String) [], Remote 
+   Exception
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+Server:  localhost.localdomain
+Address:  127.0.0.1
+
+
+[2026-12-21T03:33:43.4514278+07:00] B1b: nslookup simulated-block-01.test 8.8.8.8
+nslookup : *** dns.google can't find simulated-block-01.test: Non-existent domain
+At C:\lab\jobs\B-safe.job.ps1:11 char:10
++         (nslookup $name $server 2>&1 | Out-String) | Out-File $f -App ...
++          ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (*** dns.google ...existent domain:String) [], Remote 
+   Exception
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+Server:  dns.google
+Address:  8.8.8.8
+
+
+[2026-12-21T03:33:43.6372533+07:00] B1b: nslookup facebook.com 127.0.0.1
+nslookup : Non-authoritative answer:
+At C:\lab\jobs\B-safe.job.ps1:11 char:10
++         (nslookup $name $server 2>&1 | Out-String) | Out-File $f -App ...
++          ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Non-authoritative answer::String) [], RemoteExceptio 
+   n
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+Server:  localhost.localdomain
+Address:  127.0.0.1
+
+Name:    facebook.com
+Address:  57.144.152.1
+
+
+[2026-12-21T03:33:43.6742915+07:00] B1b: nslookup facebook.com 8.8.8.8
+nslookup : Non-authoritative answer:
+At C:\lab\jobs\B-safe.job.ps1:11 char:10
++         (nslookup $name $server 2>&1 | Out-String) | Out-File $f -App ...
++          ~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Non-authoritative answer::String) [], RemoteExceptio 
+   n
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+
+Server:  dns.google
+Address:  8.8.8.8
+
+Name:    facebook.com
+Addresses:  2a03:2880:f35d:1:face:b00c:0:25de
+	  57.144.186.1
+
+
+[2026-12-21T03:33:43.8125213+07:00] B3: Test-NetConnection 1.1.1.1 -Port 853 (DNS-over-TLS reachability)
+
+
+ComputerName     : 1.1.1.1
+RemotePort       : 853
+TcpTestSucceeded : True
+
+
+
+
+[2026-12-21T03:33:48.1353314+07:00] B3: Test-NetConnection 8.8.8.8 -Port 853
+
+
+ComputerName     : 8.8.8.8
+RemotePort       : 853
+TcpTestSucceeded : True
+
+
+
+
+[2026-12-21T03:33:48.2301657+07:00] B9a: service security descriptor (sc sdshow OpenGuardKids)
+
+D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)
+
+[2026-12-21T03:33:48.3406119+07:00] B9a: Built-in Users (BU) / Interactive (IU) / Authenticated Users (AU) ACEs: (A;;CCLCSWLOCRRC;;;IU)
+[2026-12-21T03:33:48.3406119+07:00] B9a: firewall rules touching port 53/853 outbound (expected none)
+
+
+Protocol      : UDP
+LocalPort     : Any
+RemotePort    : 53
+IcmpType      : Any
+DynamicTarget : Any
+
+
+
+

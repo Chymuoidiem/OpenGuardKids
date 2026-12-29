@@ -1,0 +1,18 @@
+﻿guest time: 2026-12-21T05:47:24.6436681+07:00
+w32tm source: VM IC Time Synchronization Provider
+service: state=Running pid=8312 start=Auto
+tray processes: 1
+adapter: Up; DNS 127.0.0.1
+DNS via agent (wikipedia.org): OK
+DNS via agent (simulated-block-01.test): simulated-block-01.test : DNS name does not exist
+LogonUI sessions: 2@19:54:14
+sessions:  USERNAME              SESSIONNAME        ID  STATE   IDLE TIME  LOGON TIME |  ogkadmin                                  2  Disc         9:53  12/12/2026 4:23 PM |  ogk.child             console             3  Active      none   12/20/2026 7:54 PM
+agent.log tail:
+2026-12-21 04:12:22,432 INFO Backend operation unavailable: OSError
+2026-12-21 04:15:13,878 INFO Backend operation unavailable: TimeoutError
+2026-12-21 04:18:05,187 INFO Backend operation unavailable: TimeoutError
+2026-12-21 04:23:00,317 INFO Backend operation unavailable: ConnectionRefusedError
+2026-12-21 04:25:18,383 INFO Backend operation unavailable: RemoteDisconnected
+2026-12-21 04:27:38,130 INFO Backend operation unavailable: RemoteDisconnected
+2026-12-21 01:31:14,866 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-21 04:39:02,285 WARNING The tray stopped responding; monitoring paused while it restarts.

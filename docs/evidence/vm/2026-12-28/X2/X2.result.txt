@@ -1,0 +1,17 @@
+﻿run 1 2026-12-28T20:38:52.891077 killed [4404] new [5556]: polls 433, not-blocked 83 first 52 ms last 1836 ms, answers ['NOERROR']
+run 2 2026-12-28T20:39:17.908487 killed [5556] new [5408]: polls 394, not-blocked 81 first 36 ms last 1769 ms, answers ['NOERROR']
+run 3 2026-12-28T20:39:42.965962 killed [5408] new [5804]: polls 437, not-blocked 83 first 37 ms last 1822 ms, answers ['NOERROR']
+--- agent.log
+2026-12-28 18:23:20,894 WARNING The tray stopped responding 6 times in 10 minutes.
+2026-12-28 18:23:20,894 WARNING Stopping the service because the tray is unavailable.
+2026-12-28 18:28:04,034 INFO Website filtering active on Ethernet.
+2026-12-28 18:28:04,034 INFO Service started under LocalSystem.
+2026-12-28 18:28:36,947 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-28 18:28:37,039 WARNING Stopping the service because the tray is unavailable.
+2026-12-28 18:28:38,940 ERROR Could not restore lab DNS: CalledProcessError
+2026-12-28 20:37:00,534 INFO Website filtering active on Ethernet.
+2026-12-28 20:37:00,536 INFO Service started under LocalSystem.
+2026-12-28 20:38:52,918 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-28 20:39:17,938 WARNING The tray stopped responding; monitoring paused while it restarts.
+2026-12-28 20:39:43,013 WARNING The tray stopped responding; monitoring paused while it restarts.
+DNS 127.0.0.1

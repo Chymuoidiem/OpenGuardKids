@@ -1,0 +1,30 @@
+== T1 baseline at host 2026-12-21T04:31:01.846
+heartbeat 2026-12-21T04:30:42 (prev 2026-12-21T04:29:42) state=active agent_quota_used_sec=1179 policy_v=33
+server ledger 2026-12-21: consumed=777 base=7200 reward=27000 -> remaining=33423
+other quota days: []
+latest leases (day, version, expires): [('2026-12-21', 33, '2026-12-21T04:31:23'), ('2026-12-21', 21, '2026-12-21T03:44:58')]
+clock audit rows (1): agent.elapsed_gap@2026-12-20T20:00:26 {"ts": 1797771622}
+== T1 +30 s at host 2026-12-21T04:31:39.628
+heartbeat 2026-12-21T04:30:42 (prev 2026-12-21T04:29:42) state=active agent_quota_used_sec=1179 policy_v=33
+server ledger 2026-12-21: consumed=813 base=7200 reward=27000 -> remaining=33387
+other quota days: []
+latest leases (day, version, expires): [('2026-12-21', 33, '2026-12-21T04:32:06'), ('2026-12-21', 21, '2026-12-21T03:44:58')]
+clock audit rows (2): agent.elapsed_gap@2026-12-20T20:00:26 {"ts": 1797771622}; agent.clock_tamper@2026-12-21T04:31:11 {"ts": 1797802269}
+== T1 +75 s at host 2026-12-21T04:32:25.146
+heartbeat 2026-12-21T04:31:42 (prev 2026-12-21T04:30:42) state=active agent_quota_used_sec=1235 policy_v=33
+server ledger 2026-12-21: consumed=858 base=7200 reward=27000 -> remaining=33342
+other quota days: []
+latest leases (day, version, expires): [('2026-12-21', 33, '2026-12-21T04:32:47'), ('2026-12-21', 21, '2026-12-21T03:44:58')]
+clock audit rows (2): agent.elapsed_gap@2026-12-20T20:00:26 {"ts": 1797771622}; agent.clock_tamper@2026-12-21T04:31:11 {"ts": 1797802269}
+== T1 +150 s at host 2026-12-21T04:33:39.507
+heartbeat 2026-12-21T04:32:42 (prev 2026-12-21T04:31:42) state=active agent_quota_used_sec=1294 policy_v=33
+server ledger 2026-12-21: consumed=931 base=7200 reward=27000 -> remaining=33269
+other quota days: []
+latest leases (day, version, expires): [('2026-12-21', 33, '2026-12-21T04:34:08'), ('2026-12-21', 21, '2026-12-21T03:44:58')]
+clock audit rows (2): agent.elapsed_gap@2026-12-20T20:00:26 {"ts": 1797771622}; agent.clock_tamper@2026-12-21T04:31:11 {"ts": 1797802269}
+== T1 +300 s at host 2026-12-21T04:36:09.899
+heartbeat 2026-12-21T04:35:42 (prev 2026-12-21T04:34:42) state=active agent_quota_used_sec=1471 policy_v=33
+server ledger 2026-12-21: consumed=1078 base=7200 reward=27000 -> remaining=33122
+other quota days: []
+latest leases (day, version, expires): [('2026-12-21', 33, '2026-12-21T04:36:31'), ('2026-12-21', 21, '2026-12-21T03:44:58')]
+clock audit rows (2): agent.elapsed_gap@2026-12-20T20:00:26 {"ts": 1797771622}; agent.clock_tamper@2026-12-21T04:31:11 {"ts": 1797802269}

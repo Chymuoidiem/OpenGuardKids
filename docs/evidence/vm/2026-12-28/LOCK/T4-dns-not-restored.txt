@@ -1,0 +1,17 @@
+Finding (28/12/2026): website filtering stays OFF after a boot without network, also when the network comes back.
+18:10:08.852 host: VM NIC disconnected; 18:10:13 guest reboot; 18:10:59 child signed in
+18:11:06,928 agent.log: ERROR Could not point Ethernet DNS at the agent: CalledProcessError
+18:11:47.977 host: VM NIC connected again
+18:12:13 guest: adapter DNS 192.168.2.1 (router), not 127.0.0.1
+   simulated-block-01.test  default: does not exist (reserved .test name)   127.0.0.1: does not exist
+   example.com              default: ANSWERED (192.168.1.1)                 127.0.0.1: does not exist (agent blocks it)
+   wikipedia.org            default: 103.102.166.224                       127.0.0.1: 103.102.166.224
+18:12:23 guest: adapter DNS still 192.168.2.1, no new agent.log line
+Code (agent/windows_service.py, SvcDoRun -> enable_auto_dns): called once at service start, no retry.
+Same error at 18:09:26 after the reboot of test C.
+Note: 192.168.1.1 for example.com is what the router returned at that moment; not investigated.
+18:17:24 before service restart: adapter DNS 192.168.2.1
+18:17:40 after service restart: adapter DNS 127.0.0.1
+2026-12-28 18:16:08,460 INFO Backend operation unavailable: HTTPError
+2026-12-28 18:17:31,683 INFO Website filtering active on Ethernet.
+2026-12-28 18:17:31,683 INFO Service started under LocalSystem.

@@ -1,0 +1,11 @@
+﻿Launcher mode: lan-parent; lan_host: 192.168.2.216; port: 8443
+Server processes:
+  pid 44516 start 12/20/2026 20:06:39: serve --host 0.0.0.0 --port 8443 --cert "C:\Users\Admin\Documents\Coding\Project MMT\OpenGuardKids-main\data\lan-cert.pem" --key "C:\Users\Admin\Documents\Coding\Project MMT\OpenGuardKids-main\data\lan.key"
+  pid 21232 start 12/20/2026 20:06:39: serve --host 0.0.0.0 --port 8443 --cert "C:\Users\Admin\Documents\Coding\Project MMT\OpenGuardKids-main\data\lan-cert.pem" --key "C:\Users\Admin\Documents\Coding\Project MMT\OpenGuardKids-main\data\lan.key"
+Host IPv4:
+  vEthernet (OGK-LAN): 192.168.2.216/24
+  vEthernet (Default Switch): 172.21.192.1/20
+  NordLynx: 10.5.0.2/16
+  OpenVPN Data Channel Offload for NordVPN: 10.100.0.2/22
+  Wi-Fi: 192.168.2.50/24
+VM OGK-Child-A adapter: switch OGK-LAN (External, bridged to Realtek 2.5GbE), guest IPs: 192.168.2.45, fe80::da3a:4ed9:3013:b10d Ping guest from host: False TCP host 192.168.2.216:8443 reachable from host: True

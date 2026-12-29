@@ -1,0 +1,25 @@
+﻿
+
+CsManufacturer              : Micro-Star International Co., Ltd.
+CsModel                     : MS-7E13
+CsProcessors                : {Intel(R) Core(TM) i7-14700}
+CsNumberOfLogicalProcessors : 28
+CsTotalPhysicalMemory       : 34112798720
+OsName                      : Microsoft Windows 11 Pro
+OsVersion                   : 10.0.26200
+OsBuildNumber               : 26200
+OSDisplayVersion            : 25H2
+WindowsVersion              : 2009
+OsArchitecture              : 64-bit
+
+
+
+
+
+Name                      : Intel(R) Core(TM) i7-14700
+NumberOfCores             : 20
+NumberOfLogicalProcessors : 28
+MaxClockSpeed             : 2100
+
+
+

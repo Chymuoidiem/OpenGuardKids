@@ -1,0 +1,5 @@
+﻿svc.State=[Running]
+Tray type=Microsoft.Management.Infrastructure.CimInstance count=[] (Tray).Count=[] measure=1
+DnsOk=[True]
+all=[False]
+5.1.26100.9444

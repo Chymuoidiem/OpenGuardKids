@@ -1,0 +1,76 @@
+% Phần mở đầu dùng chung cho BaoCao.tex và BaoCaoKyThuatMang.tex
+% Biên dịch bằng XeLaTeX:  latexmk -xelatex BaoCao.tex
+\usepackage{fontspec}
+\IfFontExistsTF{TeX Gyre Termes}{\setmainfont{TeX Gyre Termes}}{\setmainfont{DejaVu Serif}}
+\IfFontExistsTF{TeX Gyre Heros}{\setsansfont{TeX Gyre Heros}}{\setsansfont{DejaVu Sans}}
+\setmonofont{DejaVu Sans Mono}[Scale=0.82]
+\usepackage{polyglossia}
+\setdefaultlanguage{vietnamese}
+
+\usepackage[a4paper,left=3cm,right=2cm,top=2.5cm,bottom=2.5cm]{geometry}
+\usepackage{setspace}\setstretch{1.2}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{booktabs,longtable,tabularx,array,multirow}
+\usepackage{enumitem}\setlist{itemsep=2pt,topsep=4pt}
+\usepackage{caption}\captionsetup{font=small,labelfont=bf}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{amsmath}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,calc,backgrounds}
+\usepackage[most]{tcolorbox}
+\usepackage{listings}
+\PassOptionsToPackage{obeyspaces,spaces}{url}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{ogkblue}{HTML}{1F4E79}
+\definecolor{ogkgreen}{HTML}{2E7D32}
+\definecolor{ogkred}{HTML}{C62828}
+\definecolor{ogkamber}{HTML}{B26A00}
+\definecolor{ogkgrey}{HTML}{F2F4F7}
+
+\titleformat{\section}{\Large\bfseries\color{ogkblue}}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\large\bfseries\color{ogkblue}}{\thesubsection.}{0.5em}{}
+\titleformat{\subsubsection}{\normalsize\bfseries}{\thesubsubsection.}{0.4em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small OpenGuard Kids}
+\fancyhead[R]{\small\leftmark}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\lstset{basicstyle=\ttfamily\small,breaklines=true,frame=single,
+  backgroundcolor=\color{ogkgrey},columns=fullflexible,keepspaces=true}
+
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\renewcommand{\arraystretch}{1.25}
+
+% Trạng thái nghiệm thu — dùng thống nhất trong toàn bộ báo cáo
+\newcommand{\pass}{\textcolor{ogkgreen}{\textbf{PASS}}}
+\newcommand{\partly}{\textcolor{ogkamber}{\textbf{MỘT PHẦN}}}
+\newcommand{\blocked}{\textcolor{ogkred}{\textbf{BLOCKED}}}
+\newcommand{\nottested}{\textcolor{ogkred}{\textbf{NOT TESTED}}}
+\urlstyle{tt}
+\makeatletter
+\g@addto@macro{\UrlBreaks}{\do\_\do\-\do\.\do\/\do\=\do\(\do\,}
+\makeatother
+\Urlmuskip=0mu plus 1mu
+\newcommand{\code}[1]{\nolinkurl{#1}}
+
+% Ô "cần bổ sung": mọi số đo, ảnh chụp, thông tin nhóm chưa có bằng chứng thật
+\newtcolorbox{todobox}{colback=ogkred!6,colframe=ogkred,boxrule=0.6pt,arc=2pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,fontupper=\small,
+  title={CẦN BỔ SUNG trước khi nộp},fonttitle=\small\bfseries}
+\newcommand{\fillin}[1]{\textcolor{ogkred}{\textbf{[#1]}}}
+
+\newtcolorbox{notebox}[1][]{colback=ogkblue!5,colframe=ogkblue,boxrule=0.5pt,arc=2pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,fontupper=\small,#1}
+
+% Ô đặt chỗ cho hình chụp màn hình/ảnh Wireshark chưa có
+\newcommand{\shotplaceholder}[2]{%
+  \begin{center}\fbox{\parbox[c][#1][c]{0.9\linewidth}{\centering\color{ogkred}\small
+  \textbf{ẢNH CHỤP THẬT CHƯA CÓ}\\[2pt]#2}}\end{center}}

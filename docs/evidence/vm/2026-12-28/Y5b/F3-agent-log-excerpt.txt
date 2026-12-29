@@ -1,0 +1,6 @@
+﻿2026-12-28 22:57:16,569 INFO Service started under LocalSystem.
+2026-12-28 22:57:18,127 INFO Website filtering active on Ethernet.
+2026-12-28 22:58:15,899 INFO Service started under LocalSystem.
+2026-12-28 22:58:17,562 INFO Website filtering active on Ethernet.
+2026-12-28 22:59:17,632 INFO Service started under LocalSystem.
+2026-12-28 22:59:19,574 INFO Website filtering active on Ethernet.

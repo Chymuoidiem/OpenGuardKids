@@ -1,0 +1,50 @@
+﻿
+
+Name                        : OGK-Child-A
+State                       : Running
+Generation                  : 2
+Version                     : 12.0
+ProcessorCount              : 4
+MemoryStartupGB             : 6
+DynamicMemoryEnabled        : False
+Uptime                      : 00:48:04.1140000
+CheckpointType              : Standard
+AutomaticCheckpointsEnabled : False
+
+
+
+
+Name                    Enabled PrimaryStatusDescription
+----                    ------- ------------------------
+Guest Service Interface    True OK                      
+Heartbeat                  True OK                      
+Key-Value Pair Exchange    True OK                      
+Shutdown                   True OK                      
+Time Synchronization       True OK                      
+VSS                        True OK                      
+
+
+
+
+Name        : Network Adapter
+SwitchName  : OGK-LAN
+MacAddress  : 00155D000202
+IPAddresses : 192.168.2.45, fe80::da3a:4ed9:3013:b10d
+Status      : {Ok}
+
+
+
+
+Name           SwitchType NetAdapterInterfaceDescription         
+----           ---------- ------------------------------         
+OGK-LAN          External Realtek Gaming 2.5GbE Family Controller
+Default Switch   Internal                                        
+
+
+
+Name        CreationTime        CheckpointType
+----        ------------        --------------
+agent-ready 12/12/2026 16:28:30       Standard
+clean-ready 20/12/2026 19:41:00       Standard
+
+

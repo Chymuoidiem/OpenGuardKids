@@ -1,0 +1,12 @@
+[2026-12-29T17:52:56.337] guest-host clock offset -7.0 ms
+[2026-12-29T17:52:58.752] day 1 slot 36 (18:00) switched off, quota 14400 s so that only the schedule can lock; version 8, acknowledged after 0.69 s
+[2026-12-29T18:00:00.620] boundary 2026-12-29T18:00:00; Windows locked 2026-12-29T18:00:00.379; delay 0.38 s (limit 5 s)
+[2026-12-29T18:00:32.360] sign-in 1: unlocked -> locked again after None s
+[2026-12-29T18:01:04.018] sign-in 2: unlocked -> locked again after None s
+[2026-12-29T18:01:35.704] sign-in 3: unlocked -> locked again after None s
+[2026-12-29T18:02:07.338] sign-in 4: unlocked -> locked again after None s
+[2026-12-29T18:02:39.024] sign-in 5: unlocked -> locked again after None s
+[2026-12-29T18:02:39.024] relock n=0/5, max None s
+[2026-12-29T18:02:42.031] server events: 18:00:00 locked OpenGuard Kids 0
+[2026-12-29T18:02:42.708] slot switched on again; version 10, acknowledged after 0.67 s
+[2026-12-29T18:03:14.474] signed in again, still unlocked 6 s later: False

@@ -1,0 +1,18 @@
+[2026-12-29T17:47:00.006] flush: 1; opens https://www.google.com/safesearch
+[2026-12-29T17:47:12.601] Name                        Type NameHost                   IPAddress     
+----                        ---- --------                   ---------     
+www.google.com             CNAME forcesafesearch.google.com               
+forcesafesearch.google.com     A                            216.239.38.120
+[2026-12-29T17:47:12.617] flush: 1; opens https://www.youtube.com/check_content_restrictions
+[2026-12-29T17:47:24.960] Name                  Type NameHost             IPAddress     
+----                  ---- --------             ---------     
+www.youtube.com      CNAME restrict.youtube.com               
+restrict.youtube.com     A                      216.239.38.120
+[2026-12-29T17:47:24.975] flush: 1; opens https://www.bing.com/account/general
+[2026-12-29T17:47:37.327] Name                                   Type NameHost                              IPAddress    
+----                                   ---- --------                              ---------    
+www.bing.com                          CNAME strict.bing.com                                    
+strict.bing.com                       CNAME strict-bing-com.ax-0007.ax-msedge.net              
+strict-bing-com.ax-0007.ax-msedge.net CNAME ax-0007.ax-msedge.net                              
+ax-0007.ax-msedge.net                     A                                       150.171.27.16
+ax-0007.ax-msedge.net                     A                                       150.171.28.16

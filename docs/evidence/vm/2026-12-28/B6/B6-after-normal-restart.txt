@@ -1,0 +1,13 @@
+﻿18:28:23 after normal restart
+SAFEBOOT: 
+service Running
+tray: 1
+adapter DNS 127.0.0.1
+example.com: example.com : DNS name does not exist
+2026-12-28 18:23:01,067 INFO Backend operation unavailable: TimeoutError
+2026-12-28 18:23:19,634 INFO Backend operation unavailable: HTTPError
+2026-12-28 18:23:20,894 WARNING The tray stopped responding 6 times in 10 minutes.
+2026-12-28 18:23:20,894 WARNING Stopping the service because the tray is unavailable.
+2026-12-28 18:28:04,034 INFO Website filtering active on Ethernet.
+2026-12-28 18:28:04,034 INFO Service started under LocalSystem.
+service in SafeBoot keys: False

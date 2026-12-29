@@ -1,0 +1,28 @@
+﻿1. \Device\NPF_{8661812E-477A-48A9-BC18-335CF8A61F4A} (Ethernet)
+2. \Device\NPF_Loopback (Adapter for loopback traffic capture)
+3. etwdump (Event Tracing for Windows (ETW) reader)
+loopback=\Device\NPF_Loopback ethernet=\Device\NPF_{8661812E-477A-48A9-BC18-335CF8A61F4A}
+[2026-12-23T23:16:38.0438362+07:00] queries start
+simulated-block-01.test : simulated-block-01.test : DNS name does not exist
+
+Name          Type TTL Section IPAddress      
+----          ---- --- ------- ---------      
+wikipedia.org A    60  Answer  103.102.166.224
+
+
+
+
+Name           Type  TTL Section NameHost                  
+----           ----  --- ------- --------                  
+www.google.com CNAME 30  Answer  forcesafesearch.google.com
+
+Name       : forcesafesearch.google.com
+QueryType  : A
+TTL        : 60
+Section    : Answer
+IP4Address : 216.239.38.120
+
+
+
+
+[2026-12-23T23:16:41.4174863+07:00] queries end

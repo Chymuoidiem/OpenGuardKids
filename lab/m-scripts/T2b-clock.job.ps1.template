@@ -1,0 +1,21 @@
+$id = '__ID__'; $out = "C:\lab\out\$id"; New-Item -ItemType Directory -Force -Path $out | Out-Null
+$lines = @("guest time before: $((Get-Date).ToString('o'))")
+switch ('__ACTION__') {
+  'prepare' {
+    $svc = Get-CimInstance Win32_Service -Filter "Name='W32Time'"
+    $lines += "W32Time before: state=$($svc.State) start=$($svc.StartMode)"
+    Set-Content C:\lab\w32time-startmode.txt $svc.StartMode
+    Stop-Service W32Time -Force -ErrorAction SilentlyContinue; Set-Service W32Time -StartupType Disabled
+    $svc = Get-CimInstance Win32_Service -Filter "Name='W32Time'"; $lines += "W32Time now: state=$($svc.State) start=$($svc.StartMode)"
+  }
+  'fwd1d' { $r = Set-Date -Date (Get-Date).AddDays(1); $lines += "Set-Date -> $($r.ToString('o'))" }
+  'restore' {
+    $r = Set-Date -Date ([DateTimeOffset]::FromUnixTimeMilliseconds([int64]'__HOSTMS__').LocalDateTime); $lines += "Set-Date -> $($r.ToString('o'))"
+    $mode = (Get-Content C:\lab\w32time-startmode.txt -ErrorAction SilentlyContinue); if (-not $mode) { $mode = 'Manual' }
+    $map = @{ 'Auto' = 'Automatic'; 'Manual' = 'Manual'; 'Disabled' = 'Disabled' }
+    Set-Service W32Time -StartupType $map[$mode]; Start-Service W32Time -ErrorAction SilentlyContinue
+    $svc = Get-CimInstance Win32_Service -Filter "Name='W32Time'"; $lines += "W32Time restored: state=$($svc.State) start=$($svc.StartMode)"
+  }
+}
+$lines += "guest time after: $((Get-Date).ToString('o'))"
+$lines | Out-File (Join-Path $out "$id.txt") -Encoding utf8; $lines

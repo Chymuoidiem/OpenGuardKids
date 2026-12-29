@@ -1,0 +1,12 @@
+﻿2026-12-28T20:37:27.5228356+07:00 X1-1-direct-first server=192.168.2.1
+{"n": 44, "p50": 28.989, "p95": 787.447, "max": 1534.569, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1-1-direct-first.csv"}
+2026-12-28T20:37:36.9140001+07:00 X1-2-direct server=192.168.2.1
+{"n": 45, "p50": 1.427, "p95": 6.313, "max": 33.267, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1-2-direct.csv"}
+2026-12-28T20:37:37.1983459+07:00 X1-3-agent-cold server=127.0.0.1
+{"n": 45, "p50": 17.445, "p95": 25.139, "max": 71.202, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1-3-agent-cold.csv"}
+2026-12-28T20:37:38.1529314+07:00 X1-4-agent-warm server=127.0.0.1
+{"n": 45, "p50": 15.665, "p95": 21.932, "max": 47.1, "unit": "ms", "raw": "C:\\lab\\out\\X1\\X1-4-agent-warm.csv"}
+2026-12-28T20:37:39.0090193+07:00 idle 60 x 1 s
+{"n": 60, "p50": 90.640625, "p95": 90.69921875, "max": 90.72265625, "unit": "MiB", "raw": "C:\\lab\\out\\X1\\X1-process-idle.rss.csv"}
+{"n": 60, "p50": 3.1, "p95": 6.2, "max": 10.9, "unit": "cpu_percent", "raw": "C:\\lab\\out\\X1\\X1-process-idle.csv"}
+2026-12-28T20:38:39.1222390+07:00 END

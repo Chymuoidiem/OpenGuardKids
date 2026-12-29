@@ -1,0 +1,1 @@
+heartbeats 63 from 2026-12-23T23:47:05 to 2026-12-24T00:49:10: elapsed 3725 s; agent used +348 s (error -3377 s); server ledger +431 s (error -3294 s); states ['active', 'locked']

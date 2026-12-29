@@ -1,0 +1,8 @@
+[2026-12-28T22:47:10.690] run 1: kill at 2026-12-28T22:44:39.8365427+07:00; first DNS failure +0.12s; service running again +6.4s; new tray +8.35s; DNS resolves again +11.41s; manual Start-Service at +s
+run 2: kill at 2026-12-28T22:45:16.5714138+07:00; first DNS failure +0.12s; service running again +30.84s; new tray +32.37s; DNS resolves again +34.31s; manual Start-Service at +s
+run 3: kill at 2026-12-28T22:46:16.1910787+07:00; first DNS failure +0.11s; service running again +31.03s; new tray +32.57s; DNS resolves again +34.11s; manual Start-Service at +s
+[2026-12-28T22:47:12.096] OpenGuard Kids - QUIC (UDP 443)
+OpenGuard Kids - direct DNS (53, 853)
+OpenGuard Kids - direct DNS (53, 853)
+ USERNAME              SESSIONNAME        ID  STATE   IDLE TIME  LOGON TIME  ogk.child             console             1  Active      none   12/28/2026 10:43 PM
+[2026-12-28T22:47:12.096] done

@@ -1,0 +1,8 @@
+﻿[2026-12-21T04:45:10.0755449+07:00] START sampler: process --service OpenGuardKids --samples 60 --interval 1
+[2026-12-21T04:45:20.1284780+07:00] DNS pass 1 (30 allowed names via 127.0.0.1)
+WARNING: fewer than 30 samples; M4 requires at least 30.
+{"n": 28, "p50": 42.211, "p95": 1638.565, "max": 1664.934, "unit": "ms", "raw": "C:\\lab\\out\\P2-peak\\P2-dns-load-pass1.csv"}
+[2026-12-21T04:45:35.1189350+07:00] DNS pass 2 (30 allowed names via 127.0.0.1)
+{"n": 30, "p50": 5.909, "p95": 18.06, "max": 20.09, "unit": "ms", "raw": "C:\\lab\\out\\P2-peak\\P2-dns-load-pass2.csv"}
+[2026-12-21T04:46:10.2502620+07:00] END sampler exit=
+[2026-12-21T04:46:10.2682388+07:00] edge processes in session 3: 19

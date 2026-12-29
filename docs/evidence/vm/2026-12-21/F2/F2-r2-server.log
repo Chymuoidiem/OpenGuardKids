@@ -1,0 +1,24 @@
+====================================================
+       KHỞI CHẠY HỆ THỐNG OPENGUARD KIDS            
+====================================================
+[1/6] Kiểm tra môi trường & đồng bộ thư viện...
+ -> Dùng uv tại C:\Users\Admin\AppData\Roaming\Python\Python314\Scripts\uv.exe (chưa có trong PATH).
+Resolved 50 packages in 0.92ms
+Checked 48 packages in 2ms
+[2/6] Thiết lập khóa mã hóa (Master Key)...
+[3/6] Kiểm tra chứng chỉ HTTPS (TLS)...
+[4/6] Cập nhật Database & Tài khoản Demo...
+Already exists: demo.parent
+[5/6] Lên lịch tự động mở Web Dashboard...
+[6/6] Khởi động OpenGuard Kids Server tại https://192.168.2.216:8443 (listen 0.0.0.0:8443)...
+----------------------------------------------------
+Dashboard URL  : https://192.168.2.216:8443
+Tài khoản demo : demo.parent
+(Nhấn Ctrl+C để dừng server)
+----------------------------------------------------
+INFO:     Started server process [46088]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on https://0.0.0.0:8443 (Press CTRL+C to quit)
+INFO:     192.168.2.45:62461 - "WebSocket /api/v1/ws/device/5551861f-89df-416c-b040-1868e8d546e2" [accepted]
+INFO:     connection open

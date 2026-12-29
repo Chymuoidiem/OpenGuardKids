@@ -1,0 +1,8 @@
+[2026-12-29T17:27:25.800] run2: guest-host clock offset -5.3 ms
+[2026-12-29T17:27:25.809] server quota view before sign-in: {"day": "2026-12-29", "pause_until": 0, "pools": {"common": {"base": 180, "reward": 0, "consumed": 0, "reserved": 0, "available": 180}}, "reservations": []}
+[2026-12-29T17:27:27.004] session 1, watcher rows [(1798540046.831, 0)]
+[2026-12-29T17:27:27.231] first mouse click on the desktop: the child starts using the PC
+[2026-12-29T17:30:29.390] Windows locked: 2026-12-29T17:30:28.560; elapsed since T0 181.33 s (expected 180 s of counted use)
+[2026-12-29T17:30:33.412] server quota view after: {"day": "2026-12-29", "pause_until": 0, "pools": {"common": {"base": 180, "reward": 0, "consumed": 180, "reserved": 0, "available": 0}}, "reservations": []}
+[2026-12-29T17:30:33.420] server events: 17:27:27 app_start explorer.exe 0; 17:27:27 app_stop explorer.exe 180; 17:29:27 quota_warning OpenGuard Kids 0; 17:30:28 locked OpenGuard Kids 0
+[2026-12-29T17:30:33.466] watch rows: [(1798540046.831, 0), (1798540228.555, 1)]
